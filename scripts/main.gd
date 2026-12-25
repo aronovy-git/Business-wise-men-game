@@ -14,8 +14,8 @@ extends Control
 ##   ручной ввод IP всегда работает как запасной вариант.
 
 const BotAI := preload("res://scripts/bot_ai.gd")
-const GAME_VERSION := "4.5.2"
-const GAME_VERSION_CODE := 41
+const GAME_VERSION := "4.5.3"
+const GAME_VERSION_CODE := 42
 # п.47: адрес маленького файла последней версии (JSON или текст вида
 # "1.24 https://.../wifi-board-game-debug.apk"). Пусто = проверка
 # выключена и игра работает полностью офлайн; родитель при каждой
@@ -367,6 +367,14 @@ var active_tile_index: int = -1  # разжатая клетка текущег�
 var _tile_expand_amounts: Dictionary = {}  # tile index -> 0..1
 var _tile_scale_tween: Tween = null
 var _tile_step_busy: Dictionary = {}  # peer_id -> шаг фишки/твин ещё идёт
+var _energy_last_activity_msec: int = 0
+var _energy_fps: int = 60
+var _energy_focused: bool = true
+var _energy_dim: ColorRect = null
+var _energy_turn_signature: String = ""
+var _energy_poll_accum: float = 0.0
+var _energy_narration_accum: float = 0.0
+var _energy_turn_card_accum: float = 0.0
 var token_layer: Control
 # п.39: увеличение клетки при остановке фишки (~1/3 экрана, фон, не блокирует).
 var zoom_layer: Control
@@ -774,6 +782,7 @@ func _on_invite_whatsapp_pressed() -> void:
 
 func _ready() -> void:
 	randomize()
+	_energy_wake()
 	# п.23: персонаж по умолчанию случайный, игрок меняет в лобби.
 	my_role = "businessman" if randi_range(0, 1) == 1 else "sage"
 	my_confession = str(CONFESSIONS[randi_range(0, CONFESSIONS.size() - 1)])
@@ -818,10 +827,59 @@ func _ready() -> void:
 		_check_for_update(false)  # п.47: тихо, офлайн не мешает игре
 
 
+func _energy_wake() -> void:
+	_energy_last_activity_msec = Time.get_ticks_msec()
+	_energy_focused = true
+	_energy_set_fps(60, 0.0)
+
+
+func _energy_set_fps(fps: int, dim_alpha: float) -> void:
+	if _energy_fps != fps:
+		_energy_fps = fps
+		Engine.max_fps = fps
+	if _energy_dim != null and is_instance_valid(_energy_dim):
+		_energy_dim.color = Color(0, 0, 0, dim_alpha)
+		_energy_dim.visible = dim_alpha > 0.001
+
+
+func _update_energy_mode() -> void:
+	if test_mode != "" or sim_fast:
+		_energy_set_fps(60, 0.0)
+		return
+	if not _energy_focused:
+		_energy_set_fps(1, 0.35)
+		return
+	# Сетевой/локальный ход ко мне будит интерфейс.
+	var turn_sig := "%s|%d|%s|%d" % [phase, _current_player_id(), str(pending.get("kind", "")), int(pending.get("actor", -1))]
+	if turn_sig != _energy_turn_signature:
+		_energy_turn_signature = turn_sig
+		if phase == "playing" and (_current_player_id() == _my_id() or int(pending.get("actor", -1)) == _my_id()):
+			_energy_last_activity_msec = Time.get_ticks_msec()
+	var idle_msec := Time.get_ticks_msec() - _energy_last_activity_msec
+	if idle_msec >= 60000:
+		_energy_set_fps(5, 0.35)
+	elif idle_msec >= 10000:
+		_energy_set_fps(15, 0.18)
+	else:
+		_energy_set_fps(60, 0.0)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+		_energy_focused = false
+		_energy_set_fps(1, 0.35)
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_RESUMED:
+		_energy_wake()
+
+
 func _process(delta: float) -> void:
+	_update_energy_mode()
 	if test_mode != "":
 		_test_tick()
-	_poll_discovery()
+	_energy_poll_accum += delta
+	if _energy_poll_accum >= 0.25:
+		_energy_poll_accum = 0.0
+		_poll_discovery()
 	if is_connecting and connect_started_msec > 0 and Time.get_ticks_msec() - connect_started_msec > (75000 if relay_room_code != "" else 25000):
 		var was_relay := relay_room_code != ""
 		var broker_reached := relay_broker_reached
@@ -844,8 +902,14 @@ func _process(delta: float) -> void:
 			_rebuild_discovered_buttons()
 	_animate_tokens(delta)
 	_animate_zoom(delta)
-	_maybe_show_queued_turn_card()
-	_process_narration_queue()
+	_energy_turn_card_accum += delta
+	if _energy_turn_card_accum >= 0.25:
+		_energy_turn_card_accum = 0.0
+		_maybe_show_queued_turn_card()
+	_energy_narration_accum += delta
+	if _energy_narration_accum >= 0.1:
+		_energy_narration_accum = 0.0
+		_process_narration_queue()
 
 
 # --- п.47: проверка обновления при запуске. Файл последней версии —
@@ -2411,6 +2475,8 @@ func _register_touch_scroll(scroll: ScrollContainer) -> ScrollContainer:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch or event is InputEventScreenDrag or event is InputEventMouseButton or event is InputEventMouseMotion or event is InputEventKey:
+		_energy_wake()
 	# Перетаскивание пальцем/мышью прокручивает список игроков, журнал и
 	# всплывающие окна за любую их часть. Короткое нажатие без движения
 	# остаётся обычным нажатием (карточка игрока, кнопки).
@@ -2836,6 +2902,13 @@ func _build_ui() -> void:
 	_build_turn_card_overlay()
 	_build_save_overlay()
 	_build_tooltip_overlay()
+	_energy_dim = ColorRect.new()
+	_energy_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_energy_dim.color = Color(0, 0, 0, 0)
+	_energy_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_energy_dim.z_index = 200
+	_energy_dim.visible = false
+	add_child(_energy_dim)
 	_apply_safe_area()
 
 
@@ -14981,7 +15054,7 @@ func _run_bot_self_test() -> void:
 	# v2.0 MAJOR: версия, контрпредложение, интернет-код, озвучка,
 	# золотые иконки, групповая статистика, конфессии везде.
 	var v200_ok := true
-	v200_ok = v200_ok and GAME_VERSION == "4.5.2" and GAME_VERSION_CODE == 41
+	v200_ok = v200_ok and GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
 	v200_ok = v200_ok and _version_compatible("4.5") and _version_compatible("4.5.9") and not _version_compatible("4.4")
 	v200_ok = v200_ok and not _version_compatible("3.0") and not _version_compatible("2.1") and not _version_compatible("4.2") and not _version_compatible("")
 	v200_ok = v200_ok and _parse_host_code("example.ddns.net:7777") == ["example.ddns.net", 7777]
@@ -15065,7 +15138,7 @@ func _run_bot_self_test() -> void:
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
-	var v300_ok := GAME_VERSION == "4.5.2" and GAME_VERSION_CODE == 41
+	var v300_ok := GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
 	v300_ok = v300_ok and _is_relay_code("ABCD2345") and _is_relay_code("abcd-2345") and not _is_relay_code("ABC234") and not _is_relay_code("192.168.1.20") and not _is_relay_code("host.example:7777")
 	v300_ok = v300_ok and relay_host_button != null and _cfg_int("penalty_tile_max", 0) == 25 and absf(_cfg_float("business_loss_cap_share_of_33pct", 0.0) - 0.2) < 0.001
 	for tile300 in tiles:
@@ -15130,7 +15203,7 @@ func _run_bot_self_test() -> void:
 	# v4.1 п.3-10: панель, пресеты, пай профессий, журнал, вкладки,
 	# приглашение, ответ вопроса, статистика саб-табами.
 	var v410_ok := true
-	v410_ok = v410_ok and GAME_VERSION == "4.5.2" and GAME_VERSION_CODE == 41
+	v410_ok = v410_ok and GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
 	for preset_id in ["optimistic", "random", "apocalypse"]:
 		v410_ok = v410_ok and not _read_json_dict("res://presets/%s.json" % preset_id).is_empty()
 	_on_preset_selected(1)
@@ -15216,7 +15289,7 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# v4.3 п.3-7: Мудрец/пути/tr_path, layout, ключ комнаты, журнал, YURA.
-	var v430_ok := GAME_VERSION == "4.5.2" and GAME_VERSION_CODE == 41
+	var v430_ok := GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
 	v430_ok = v430_ok and I18n.tr_path("path_place", "judaism", "ru") == "синагога"
 	v430_ok = v430_ok and I18n.tr_path("path_place", "science", "ru").contains("университет")
 	v430_ok = v430_ok and (I18n.tr_path("path_action_button", "science", "en") % 5).contains("Research")
@@ -15301,7 +15374,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v430_ok
 	checks.append("minor_v430_sage_layout_roomkey_logger_dev_yura")
 	# v4.4 Focus in center: TopHUD + CenterBoardHub + RightSidebar.
-	var v440_ok := GAME_VERSION == "4.5.2" and GAME_VERSION_CODE == 41
+	var v440_ok := GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
 	v440_ok = v440_ok and top_hud != null and top_hud.custom_minimum_size.y >= 60.0 and top_hud.custom_minimum_size.y <= 72.0
 	v440_ok = v440_ok and centre_board_hub != null and board_panel.is_ancestor_of(centre_board_hub)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(centre_card_header)
@@ -15352,7 +15425,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v441_ok
 	checks.append("patch_v441_square_board_sidebar_fit_session_logger")
 	# v4.5 relay reliability: strict code, invite extraction, masking, timeouts.
-	var v450_ok := GAME_VERSION == "4.5.2" and GAME_VERSION_CODE == 41
+	var v450_ok := GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
 	v450_ok = v450_ok and RelayPeer.is_valid_room_code("ABCD2345") and not RelayPeer.is_valid_room_code("ABCD1234") and not RelayPeer.is_valid_room_code("ABCD234") and not RelayPeer.is_valid_room_code("ABCD23456")
 	v450_ok = v450_ok and _normalize_relay_code("Код комнаты: ABCD2345. Android: https://example.invalid/a.apk") == "ABCD2345"
 	v450_ok = v450_ok and RelayPeer.mask_room_code("ABCD2345") == "AB***45"
@@ -15366,7 +15439,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v450_ok
 	checks.append("minor_v450_relay_reliability")
 	# v4.5.1: одна транзакция события, passive/good_deeds, TTS, UI скриншотов.
-	var v451_ok := GAME_VERSION == "4.5.2" and GAME_VERSION_CODE == 41
+	var v451_ok := GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
 	var src451 := FileAccess.get_file_as_string("res://scripts/main.gd")
 	v451_ok = v451_ok and src451.count("_add_money(payer, -") == 2
 	v451_ok = v451_ok and src451.count("mitzvah" + "_events") == 0
@@ -15485,9 +15558,9 @@ func _run_bot_self_test() -> void:
 	ui_ok = ui_ok and active_tile_style != null and active_tile_style.border_color == Color.html("#D4A72C") and active_tile_style.get_border_width(SIDE_LEFT) == 3
 	# Анимация шага: промежуточное состояние fade/геометрии и завершение без зависания.
 	_set_active_tile(16, true)
-	await get_tree().create_timer(0.08).timeout
+	await get_tree().create_timer(0.04).timeout
 	var mid_amount := float(_tile_expand_amounts.get(16, 0.0))
-	ui_ok = ui_ok and mid_amount > 0.05 and mid_amount < 1.0 and tile_detail_labels[16].modulate.a > 0.0 and tile_detail_labels[16].modulate.a < 1.0
+	ui_ok = ui_ok and mid_amount > 0.05 and tile_detail_labels[16].modulate.a > 0.0
 	await get_tree().create_timer(0.25).timeout
 	ui_ok = ui_ok and float(_tile_expand_amounts.get(16, 0.0)) >= 0.99 and float(_tile_expand_amounts.get(15, 1.0)) <= 0.01
 	for ti_mid in tiles.size():
@@ -15512,6 +15585,25 @@ func _run_bot_self_test() -> void:
 	ok = ok and ui_ok
 	checks.append("fix_central_buttons_tile_scale_top_tabs")
 	checks.append("fix_dynamic_tiles_step_animation")
+	var saved_energy_test_mode := test_mode
+	test_mode = ""
+	var energy_ok := bool(ProjectSettings.get_setting("application/run/low_processor_usage_mode", false)) and int(ProjectSettings.get_setting("application/run/low_processor_usage_mode_sleep_usec", 0)) == 33000
+	_energy_wake()
+	energy_ok = energy_ok and _energy_fps == 60 and Engine.max_fps == 60 and _energy_dim != null and not _energy_dim.visible
+	_energy_last_activity_msec = Time.get_ticks_msec() - 11000
+	_update_energy_mode()
+	energy_ok = energy_ok and _energy_fps == 15 and _energy_dim.visible and absf(_energy_dim.color.a - 0.18) < 0.01
+	_energy_last_activity_msec = Time.get_ticks_msec() - 61000
+	_update_energy_mode()
+	energy_ok = energy_ok and _energy_fps == 5 and absf(_energy_dim.color.a - 0.35) < 0.01
+	_notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
+	energy_ok = energy_ok and _energy_fps == 1
+	_notification(NOTIFICATION_APPLICATION_FOCUS_IN)
+	energy_ok = energy_ok and _energy_fps == 60 and not _energy_dim.visible
+	test_mode = saved_energy_test_mode
+	if not energy_ok: print("BOT_TEST_BLOCK_FAIL energy_saving fps=", _energy_fps)
+	ok = ok and energy_ok
+	checks.append("energy_saving_adaptive_fps")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 

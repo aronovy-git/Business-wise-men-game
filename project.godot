@@ -11,15 +11,22 @@ config_version=5
 [application]
 
 config/name="The Sage and the Businessman"
-config/version="4.5.2"
+config/version="4.5.3"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
 config/icon="res://icon.svg"
+run/low_processor_usage_mode=true
+run/low_processor_usage_mode_sleep_usec=33000
+run/max_fps=60
 boot_splash/bg_color=Color(0.91, 0.95, 0.91, 1)
 
 [autoload]
 
 GameLogger="*res://scripts/game_logger.gd"
+
+[physics]
+
+common/physics_ticks_per_second=30
 
 [display]
 
