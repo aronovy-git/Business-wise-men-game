@@ -564,6 +564,7 @@ var suppress_themed_register: bool = false
 var _players_signature: String = ""
 var _action_signature: String = ""
 var _tile_style_keys: Array = []
+var _style_cache: Dictionary = {}  # StyleBoxFlat по параметрам, сброс в _apply_theme
 var _token_style_keys: Dictionary = {}
 
 
@@ -1847,7 +1848,10 @@ func _player_colour(colour_index: int) -> Color:
 	return _adjust(palette[clampi(colour_index, 0, palette.size() - 1)])
 
 
-func _panel_style(bg: Color, border: Color, border_width: int = 1, radius: int = 8) -> StyleBoxFlat:
+func _panel_style(bg: Color, border: Color, border_width: int = 1, radius: int = 8, margin_left: float = 14.0, margin_right: float = 14.0, margin_top: float = 7.0, margin_bottom: float = 7.0) -> StyleBoxFlat:
+	var cache_key := "%s|%s|%s|%d|%d|%f|%f|%f|%f" % [theme_name, bg.to_html(true), border.to_html(true), border_width, radius, margin_left, margin_right, margin_top, margin_bottom]
+	if _style_cache.has(cache_key):
+		return _style_cache[cache_key] as StyleBoxFlat
 	var style := StyleBoxFlat.new()
 	style.bg_color = bg
 	style.border_color = border
@@ -1868,10 +1872,11 @@ func _panel_style(bg: Color, border: Color, border_width: int = 1, radius: int =
 		style.shadow_offset = Vector2(0, 3)
 	style.set_corner_radius_all(radius)
 	# v4.2 UX: единый внутренний отступ, иконки/текст не липнут к углам.
-	style.content_margin_left = 14.0
-	style.content_margin_right = 14.0
-	style.content_margin_top = 7.0
-	style.content_margin_bottom = 7.0
+	style.content_margin_left = margin_left
+	style.content_margin_right = margin_right
+	style.content_margin_top = margin_top
+	style.content_margin_bottom = margin_bottom
+	_style_cache[cache_key] = style
 	return style
 
 
@@ -1898,6 +1903,14 @@ func _scrollbar_colours() -> Array:
 
 
 func _style_button(button: Button) -> void:
+	var margin_left := 14.0
+	var margin_right := 14.0
+	if button.has_meta("icon_kind"):
+		var compact0 := bool(button.get_meta("compact_top", false))
+		var icon_margin0 := 38.0 if compact0 else 46.0
+		var far_margin0 := 6.0 if compact0 else 10.0
+		margin_left = far_margin0 if language == "he" else icon_margin0
+		margin_right = icon_margin0 if language == "he" else far_margin0
 	var accent := _theme_colour("accent")
 	var panel := _theme_colour("panel")
 	var primary := bool(button.get_meta("primary", false))
@@ -1906,10 +1919,10 @@ func _style_button(button: Button) -> void:
 		accent = _adjust(Color.html(str(button.get_meta("accent_colour"))))
 	if bool(button.get_meta("primary_yellow", false)):
 		var yellow := _adjust(Color.html("#f2b33d"))
-		button.add_theme_stylebox_override("normal", _panel_style(yellow, yellow.darkened(0.25), 2, 12))
-		button.add_theme_stylebox_override("hover", _panel_style(yellow.lightened(0.08), yellow.darkened(0.25), 2, 12))
-		button.add_theme_stylebox_override("pressed", _panel_style(yellow.darkened(0.10), yellow.darkened(0.3), 2, 12))
-		button.add_theme_stylebox_override("disabled", _panel_style(yellow.darkened(0.35), yellow.darkened(0.4), 1, 12))
+		button.add_theme_stylebox_override("normal", _panel_style(yellow, yellow.darkened(0.25), 2, 12, margin_left, margin_right, 10.0, 10.0))
+		button.add_theme_stylebox_override("hover", _panel_style(yellow.lightened(0.08), yellow.darkened(0.25), 2, 12, margin_left, margin_right, 10.0, 10.0))
+		button.add_theme_stylebox_override("pressed", _panel_style(yellow.darkened(0.10), yellow.darkened(0.3), 2, 12, margin_left, margin_right, 10.0, 10.0))
+		button.add_theme_stylebox_override("disabled", _panel_style(yellow.darkened(0.35), yellow.darkened(0.4), 1, 12, margin_left, margin_right, 10.0, 10.0))
 		button.add_theme_color_override("font_color", Color.html("#201604"))
 		button.add_theme_color_override("font_hover_color", Color.html("#201604"))
 		button.add_theme_color_override("font_pressed_color", Color.html("#201604"))
@@ -1927,19 +1940,19 @@ func _style_button(button: Button) -> void:
 		pressed_bg = _adjust(Color.html(str(_theme_dict()["accent_pressed"])))
 	if primary:
 		# П.18: главные действия — плотная акцентная заливка.
-		button.add_theme_stylebox_override("normal", _panel_style(pressed_bg, accent, 1, _theme_radius(14)))
-		button.add_theme_stylebox_override("hover", _panel_style(pressed_bg.lightened(0.10), accent, 1, _theme_radius(14)))
-		button.add_theme_stylebox_override("pressed", _panel_style(pressed_bg.darkened(0.12), accent, 1, _theme_radius(14)))
+		button.add_theme_stylebox_override("normal", _panel_style(pressed_bg, accent, 1, _theme_radius(14), margin_left, margin_right, 10.0, 10.0))
+		button.add_theme_stylebox_override("hover", _panel_style(pressed_bg.lightened(0.10), accent, 1, _theme_radius(14), margin_left, margin_right, 10.0, 10.0))
+		button.add_theme_stylebox_override("pressed", _panel_style(pressed_bg.darkened(0.12), accent, 1, _theme_radius(14), margin_left, margin_right, 10.0, 10.0))
 	else:
 		# Второстепенные — прозрачный фон и тонкая рамка.
 		# Вторичная: нейтральная заливка/прозрачность + тонкая рамка.
 		var ghost := _theme_colour("secondary")
 		ghost.a = 0.55 if theme_name == "neo" else 0.92
-		button.add_theme_stylebox_override("normal", _panel_style(ghost, _theme_colour("border"), 1, _theme_radius(14)))
-		button.add_theme_stylebox_override("hover", _panel_style(panel.lightened(0.08), accent, 1, _theme_radius(14)))
-		button.add_theme_stylebox_override("pressed", _panel_style(pressed_bg, accent, 1, _theme_radius(14)))
+		button.add_theme_stylebox_override("normal", _panel_style(ghost, _theme_colour("border"), 1, _theme_radius(14), margin_left, margin_right, 10.0, 10.0))
+		button.add_theme_stylebox_override("hover", _panel_style(panel.lightened(0.08), accent, 1, _theme_radius(14), margin_left, margin_right, 10.0, 10.0))
+		button.add_theme_stylebox_override("pressed", _panel_style(pressed_bg, accent, 1, _theme_radius(14), margin_left, margin_right, 10.0, 10.0))
 	var disabled_colours := _disabled_colours()
-	button.add_theme_stylebox_override("disabled", _panel_style(disabled_colours[0], disabled_colours[2], 1, _theme_radius(14)))
+	button.add_theme_stylebox_override("disabled", _panel_style(disabled_colours[0], disabled_colours[2], 1, _theme_radius(14), margin_left, margin_right, 10.0, 10.0))
 	var primary_font := _readable_on(pressed_bg)
 	var normal_font := primary_font if primary else _theme_colour("text")
 	# п.6: шрифт hover считается по фону hover, а не по обычному фону.
@@ -1954,14 +1967,6 @@ func _style_button(button: Button) -> void:
 		if child is TileIcon:
 			(child as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), normal_font)
 	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	if not button.has_meta("icon_kind"):
-		for state_name in ["normal", "hover", "pressed", "disabled"]:
-			var sb0 := button.get_theme_stylebox(state_name)
-			if sb0 != null:
-				sb0.content_margin_left = 14.0
-				sb0.content_margin_right = 14.0
-				sb0.content_margin_top = 10.0
-				sb0.content_margin_bottom = 10.0
 	if button.has_meta("icon_kind"):
 		# Текст не залезает под иконку даже в многострочных кнопках.
 		# п.38: кнопки верхнего ряда компактнее, чтобы имя хода не обрезалось.
@@ -1969,13 +1974,6 @@ func _style_button(button: Button) -> void:
 		var compact := bool(button.get_meta("compact_top", false))
 		var icon_margin := 38.0 if compact else 46.0
 		var far_margin := 6.0 if compact else 10.0
-		for state_name in ["normal", "hover", "pressed", "disabled"]:
-			var sb := button.get_theme_stylebox(state_name)
-			if sb != null:
-				sb.content_margin_left = far_margin if language == "he" else icon_margin
-				sb.content_margin_right = icon_margin if language == "he" else far_margin
-				sb.content_margin_top = 10.0
-				sb.content_margin_bottom = 10.0
 		for child in button.get_children():
 			if child is TileIcon:
 				var icon := child as TileIcon
@@ -1996,6 +1994,7 @@ func _style_button(button: Button) -> void:
 
 
 func _apply_theme() -> void:
+	_style_cache.clear()
 	suppress_themed_register = false
 	_players_signature = ""
 	_action_signature = ""
@@ -2037,11 +2036,7 @@ func _apply_theme() -> void:
 		lobby_tabs.add_theme_stylebox_override("tab_unselected", _panel_style(_theme_colour("panel"), _theme_colour("border"), 1, _theme_radius(12)))
 		lobby_tabs.add_theme_stylebox_override("tab_hovered", _panel_style(_theme_colour("secondary"), _theme_colour("accent"), 1, _theme_radius(12)))
 	if centre_panel != null:
-		var centre_style := _panel_style(_theme_colour("centre"), _theme_colour("border"), 1, _theme_radius(16))
-		centre_style.content_margin_left = 8.0
-		centre_style.content_margin_right = 8.0
-		centre_style.content_margin_top = 5.0
-		centre_style.content_margin_bottom = 5.0
+		var centre_style := _panel_style(_theme_colour("centre"), _theme_colour("border"), 1, _theme_radius(16), 8.0, 8.0, 5.0, 5.0)
 		centre_panel.add_theme_stylebox_override("panel", centre_style)
 		if player_info_panel != null:
 			player_info_panel.add_theme_stylebox_override("panel", centre_style)
@@ -5913,7 +5908,8 @@ func _add_money(peer_id: int, delta: int, category: String) -> void:
 	if category == "passive_income_in":
 		_stat_p(peer_id, "money_events_in", delta)  # совместимость статистики событий
 		_stat_p(peer_id, "money_penalty_in", delta)
-	_logger().debug("ECONOMY", "player=%d money: %d -> %d (delta %+d, reason %s)" % [peer_id, before, before + delta, delta, category])
+	if not sim_fast:
+		_logger().debug("ECONOMY", "player=%d money: %d -> %d (delta %+d, reason %s)" % [peer_id, before, before + delta, delta, category])
 	if before > 0 and before + delta <= 0:
 		stats["negative_occurrences"] = int(stats.get("negative_occurrences", 0)) + 1
 		_stat_p(peer_id, "negative_count", 1)
@@ -6555,7 +6551,8 @@ func _host_buy_card(peer_id: int, card_id: String) -> bool:
 	stats["cards_bought"] = int(stats.get("cards_bought", 0)) + 1
 	stats["card_spend"] = int(stats.get("card_spend", 0)) + price
 	_stat_p(peer_id, "cards_bought_count", 1)
-	_logger().debug("DECISION", "player=%d action=buy_card card=%s amount=%d reason=lap_advantage" % [peer_id, card_id, price])
+	if not sim_fast:
+		_logger().debug("DECISION", "player=%d action=buy_card card=%s amount=%d reason=lap_advantage" % [peer_id, card_id, price])
 	_log_key("card_bought", [{"player": peer_id}, {"card": card_id}, price])
 	_queue_narration("narr_card_bought_detail", [{"player": peer_id}, {"card": card_id}, price])
 	if card_id == "all_fixed":
@@ -9028,6 +9025,8 @@ func _finalize_turn_card() -> void:
 
 
 func _log_key(key: String, args: Array = []) -> void:
+	if sim_fast:
+		return
 	# Структурированная запись журнала: хост синхронизирует ключ шаблона и
 	# аргументы-ссылки, каждое устройство рендерит на своём языке.
 	var entry := {"lap": _current_log_lap(), "key": key, "args": args.duplicate(true)}
@@ -9428,7 +9427,8 @@ func _add_points(peer_id: int, delta: int, source: String = "") -> void:
 	var points := before + delta
 	players[peer_id]["points"] = clampi(points, -50, 9999)
 	if int(players[peer_id]["points"]) != before:
-		_logger().debug("ECONOMY", "player=%d wisdom: %d -> %d (delta %+d, reason %s)" % [peer_id, before, int(players[peer_id]["points"]), int(players[peer_id]["points"]) - before, source])
+		if not sim_fast:
+			_logger().debug("ECONOMY", "player=%d wisdom: %d -> %d (delta %+d, reason %s)" % [peer_id, before, int(players[peer_id]["points"]), int(players[peer_id]["points"]) - before, source])
 	if source != "":
 		_stat_p(peer_id, "points_" + source, int(players[peer_id]["points"]) - before)
 	_update_choice_queues()
@@ -9540,7 +9540,8 @@ func _host_ability(peer_id: int, action: String, ability: String, replace_abilit
 		var price := _ability_price(ability, level + 1)
 		if money <= price:
 			return false
-		_logger().debug("DECISION", "player=%d action=promote_ability ability=%s amount=%d reason=income_or_wisdom" % [peer_id, ability, price])
+		if not sim_fast:
+			_logger().debug("DECISION", "player=%d action=promote_ability ability=%s amount=%d reason=income_or_wisdom" % [peer_id, ability, price])
 		_add_money(peer_id, -price, "money_abilities_out")
 		levels[ability] = level + 1
 		_sim_ability_add(ability, "promoted", 1)
@@ -9562,7 +9563,8 @@ func _host_ability(peer_id: int, action: String, ability: String, replace_abilit
 			levels.erase(replace_ability)
 		elif replace_ability != "":
 			return false
-		_logger().debug("DECISION", "player=%d action=acquire_ability ability=%s amount=%d reason=income_or_wisdom" % [peer_id, ability, price])
+		if not sim_fast:
+			_logger().debug("DECISION", "player=%d action=acquire_ability ability=%s amount=%d reason=income_or_wisdom" % [peer_id, ability, price])
 		_add_money(peer_id, -price, "money_abilities_out")
 		owned.append(ability)
 		levels[ability] = 1
@@ -9764,8 +9766,10 @@ func _host_roll(peer_id: int) -> void:
 	var raw_position := old_position + total
 	var new_position := raw_position % tiles.size()
 	players[peer_id]["position"] = new_position
-	_logger().debug("DICE", "player=%d dice=%d+%d sum=%d coeff=%.2f lap=%d" % [peer_id, die_a, die_b, total, _player_coefficient(peer_id), int(players[peer_id].get("laps", 0)) + 1])
-	_logger().debug("MOVE", "player=%d %d -> %d tile=%s" % [peer_id, old_position, new_position, _tile_name(new_position)])
+	if not sim_fast:
+		_logger().debug("DICE", "player=%d dice=%d+%d sum=%d coeff=%.2f lap=%d" % [peer_id, die_a, die_b, total, _player_coefficient(peer_id), int(players[peer_id].get("laps", 0)) + 1])
+	if not sim_fast:
+		_logger().debug("MOVE", "player=%d %d -> %d tile=%s" % [peer_id, old_position, new_position, _tile_name(new_position)])
 	_log_key("dice_move", [{"player": peer_id}, die_a, die_b, {"tile": new_position}])
 	_queue_narration("narr_roll_detail", [{"player": peer_id}, die_a, die_b, {"tile": new_position}, _player_coefficient(peer_id)])
 	if raw_position >= tiles.size():
@@ -10260,7 +10264,8 @@ func _negotiation_outcome(peer_id: int, tile_index: int, percent: int, roll: flo
 
 
 func _execute_share_purchase(peer_id: int, tile_index: int, percent: int, cost: int) -> bool:
-	_logger().debug("DECISION", "player=%d action=buy_shares tile=%d percent=%d amount=%d reason=%s" % [peer_id, tile_index, percent, cost, "high_cash_reserve" if int(players[peer_id].get("money", 0)) > cost * 2 else "majority_or_income"])
+	if not sim_fast:
+		_logger().debug("DECISION", "player=%d action=buy_shares tile=%d percent=%d amount=%d reason=%s" % [peer_id, tile_index, percent, cost, "high_cash_reserve" if int(players[peer_id].get("money", 0)) > cost * 2 else "majority_or_income"])
 	var nominal := _buy_nominal(tile_index, percent)
 	var base := _enterprise_base_value(tile_index)
 	var free_pool := maxi(base - _enterprise_owned_total(tile_index), 0)
@@ -10983,7 +10988,8 @@ func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -
 		if _shares_of(peer_id, tile_index) < share_amount:
 			return false
 		share_value = _share_money_value(tile_index, share_amount)
-	_logger().debug("DECISION", "player=%d action=donate amount=%d reason=%s" % [peer_id, cash + share_value, "high_cash_reserve" if int(players[peer_id].get("money", 0)) > 1200 else "wisdom_gain"])
+	if not sim_fast:
+		_logger().debug("DECISION", "player=%d action=donate amount=%d reason=%s" % [peer_id, cash + share_value, "high_cash_reserve" if int(players[peer_id].get("money", 0)) > 1200 else "wisdom_gain"])
 	var total_value := cash + share_value
 	var points_value := cash + int(floor(float(share_value) * 0.7))
 	var points_gain := _spiritual_gain(peer_id, _donate_points_for_value(points_value, true, peer_id))  # п.5
@@ -11304,7 +11310,8 @@ func _on_end_turn_pressed() -> void:
 
 
 func _on_action_choice_pressed(choice: String) -> void:
-	_logger().debug("DECISION", "player=%d choice=%s pending=%s" % [_my_id(), choice, str(pending.get("kind", ""))])
+	if not sim_fast:
+		_logger().debug("DECISION", "player=%d choice=%s pending=%s" % [_my_id(), choice, str(pending.get("kind", ""))])
 	_interrupt_narration_for_local_action()
 	if test_run_active:
 		return
@@ -15178,6 +15185,15 @@ func _run_bot_self_test() -> void:
 	if not i18n_clean_ok: print("BOT_TEST_BLOCK_FAIL i18n_cleanup_duplicates")
 	ok = ok and i18n_clean_ok
 	checks.append("chore_i18n_cleanup_duplicates")
+	var perf_ok := _panel_style(Color.RED, Color.BLUE, 1, 8) == _panel_style(Color.RED, Color.BLUE, 1, 8)
+	perf_ok = perf_ok and _panel_style(Color.RED, Color.BLUE, 1, 8, 38.0) != _panel_style(Color.RED, Color.BLUE, 1, 8)
+	if _logger() != null:
+		_logger().disable_file_logging = true
+		perf_ok = perf_ok and _logger().start_match_log("PERF") == ""
+		_logger().disable_file_logging = false
+	if not perf_ok: print("BOT_TEST_BLOCK_FAIL perf_stylebox_cache")
+	ok = ok and perf_ok
+	checks.append("perf_fast_simulations_stylebox_cache")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
@@ -15219,6 +15235,8 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 	# [--simulate-strategy extreme]  # Праведник только «Заповедь», Бизнесмен только «Бизнес»
 	suppress_bot_auto = true
 	sim_fast = true
+	if _logger() != null:
+		_logger().disable_file_logging = true
 	dice_audit_move = [0, 0, 0, 0, 0, 0]
 	dice_audit_business = [0, 0, 0]
 	business_pct_sum = 0
@@ -15430,7 +15448,10 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 			game_index + 1, winner_role, steps, str(standings), int(stats["dividends"]),
 			int(stats["contracts"]), int(stats["prison"]), int(stats["trades"]), majority_peers.size(),
 			int(stats.get("donations", 0)), int(stats.get("donation_points", 0)), game_negative.size(), game_min_money])
-		await get_tree().process_frame
+		if (game_index + 1) % 20 == 0:
+			await get_tree().process_frame
+	if _logger() != null:
+		_logger().disable_file_logging = false
 	var summary := {}
 	for role in ["sage", "businessman"]:
 		var n := maxi(int(role_games[role]), 1)
