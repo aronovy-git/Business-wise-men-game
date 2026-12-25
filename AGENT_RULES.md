@@ -28,3 +28,4 @@ PR duplicates: before new PR search open/closed unmerged similar; reopen and con
 
 PR State Machine: DRAFT wip iterative/preview no APK, reopen closed unmerged similar to Draft; NEEDS_REVIEW needs-visual-review/needs-review after preview/headless, user changes back Draft same branch; VERIFIED ready-to-merge only user approval+headless, merge user confirmation/autonomy; TERMINAL merged never reopen new PR link previous, closed unmerged postponed reopen on resume.
 PR state machine labels: wip = Draft, no APK; needs-visual-review / needs-review = awaiting Yuri review; ready-to-merge = Yuri approval + headless checks pass; merged = never reopen; closed/postponed = reopen and continue when task returns.
+GitHub Actions agent-ops: use workflow_dispatch/push agent/** staging/** as one approval package for create_pr/update_branch/merge_prs/run_tests_and_build; separate approval only final release/merge to main.
