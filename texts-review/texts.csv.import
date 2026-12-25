@@ -1,0 +1,17 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://baox2m87rtrsi"
+
+[deps]
+
+files=["res://texts-review/texts.Группа.translation", "res://texts-review/texts.Где / предназначение.translation", "res://texts-review/texts.Ключ.translation", "res://texts-review/texts.Русский.translation", "res://texts-review/texts.Иврит.translation", "res://texts-review/texts.Английский.translation"]
+
+source_file="res://texts-review/texts.csv"
+dest_files=["res://texts-review/texts.Группа.translation", "res://texts-review/texts.Где / предназначение.translation", "res://texts-review/texts.Ключ.translation", "res://texts-review/texts.Русский.translation", "res://texts-review/texts.Иврит.translation", "res://texts-review/texts.Английский.translation"]
+
+[params]
+
+compress=true
+delimiter=0

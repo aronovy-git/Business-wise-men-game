@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#123a5c"/><stop offset="1" stop-color="#0b6b5c"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff0a6"/><stop offset="0.45" stop-color="#f7c948"/><stop offset="1" stop-color="#b7791f"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="488" height="488" rx="96" fill="url(#bg)"/>
+  <!-- wings -->
+  <g fill="url(#gold)" stroke="#6b4203" stroke-width="8" stroke-linejoin="round">
+    <path d="M238 250 L54 150 L112 286 L42 250 L118 350 L226 322 Z"/>
+    <path d="M274 250 L458 150 L400 286 L470 250 L394 350 L286 322 Z"/>
+  </g>
+  <!-- halo -->
+  <ellipse cx="256" cy="104" rx="92" ry="28" fill="none" stroke="url(#gold)" stroke-width="24"/>
+  <ellipse cx="256" cy="104" rx="92" ry="28" fill="none" stroke="#6b4203" stroke-width="4"/>
+  <!-- coin -->
+  <circle cx="256" cy="272" r="126" fill="url(#gold)" stroke="#6b4203" stroke-width="10"/>
+  <circle cx="256" cy="272" r="98" fill="none" stroke="#fff3b0" stroke-width="8"/>
+  <g fill="none" stroke="#6b4203" stroke-width="26" stroke-linecap="round">
+    <path d="M256 176 L256 372"/>
+    <path d="M312 218 C292 192 220 196 214 238 C208 282 306 270 302 316 C298 360 220 360 198 326"/>
+  </g>
+  <!-- scales base -->
+  <g stroke="url(#gold)" stroke-width="16" stroke-linecap="round">
+    <path d="M256 402 L256 452"/><path d="M176 462 L336 462"/>
+  </g>
+  <path d="M256 424 C232 398 196 414 204 442 C210 462 238 474 256 490 C274 474 302 462 308 442 C316 414 280 398 256 424Z" fill="#c62828" stroke="#6b4203" stroke-width="6"/>
+</svg>

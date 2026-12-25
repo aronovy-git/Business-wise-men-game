@@ -1,0 +1,57 @@
+# Godot 4.x
+.godot/
+.nomedia
+*.translation
+*.import.bak
+
+# Exported builds / archives (never commit binaries of the game)
+build/
+exports/
+*.apk
+*.aab
+*.exe
+*.dmg
+*.pck
+*.zip
+
+# Generated Android/Gradle build trees and caches
+android/
+.gradle/
+**/.gradle/
+**/build/
+local.properties
+
+# Local artifacts: snapshots, screenshots, logs, test/sim output
+snapshots/
+screenshots/
+screenshots-*/
+screenshots*/
+logs/
+match_logs/
+*.log
+sim_*.txt
+host_*.txt
+join_*.txt
+.test_hashes.json
+
+# Secrets and signing material — never commit
+.env
+.env.*
+!.env.example
+*credentials*
+export_credentials.cfg
+*.keystore
+*.jks
+*.key
+*.pem
+*.p12
+id_rsa*
+id_ed25519*
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~

@@ -1,0 +1,1620 @@
+{
+  "_comment": "Оптимистичная сбалансированная модель игры «Праведник и Бизнесмен» v0.2. Унифицирована под 4 конфессии, готова к подключению в движок.",
+  "model_version": "0.2-optimistic-v4.0",
+  "based_on_game_version": "4.0",
+  "inheritance": {
+    "_comment": "Параметры наследуются по цепочке game -> tile_type -> tile.explicit. Поля в explicit переопределяют базовые значения типа клетки.",
+    "order": [
+      "game",
+      "tile_type",
+      "tile.explicit"
+    ]
+  },
+  "game": {
+    "max_players": 8,
+    "laps_options": [
+      3,
+      5,
+      10
+    ],
+    "laps_default": 10,
+    "dice": {
+      "count": 2,
+      "sides": 6
+    },
+    "winner": "наибольшая мораль; при равенстве — наличные + рыночная стоимость акций",
+    "randomizer": {
+      "money_spread": 0.2,
+      "_comment": "платы и бонусы варьируются на ±20% вокруг базы, если не задано иное"
+    }
+  },
+  "morality": {
+    "name_ru": "мораль",
+    "replaces": "очки праведности",
+    "can_be_negative": true,
+    "equal_start": {
+      "_comment": "Оптимистичный равный стартовый бюджет: 2400 монет эквивалента, курс 1 мораль = 15 монет.",
+      "total_budget": 2400,
+      "coins_per_morality": 15,
+      "righteous": {
+        "morality_range": [
+          18,
+          30
+        ],
+        "morality_typical": 26,
+        "money_formula": "2400 - 15 * morality",
+        "money_typical": 2010
+      },
+      "businessman": {
+        "morality_range": [
+          0,
+          8
+        ],
+        "morality_typical": 4,
+        "money_formula": "2400 - 15 * morality",
+        "money_typical": 2340
+      }
+    }
+  },
+  "roles": {
+    "righteous": {
+      "name_ru": "Праведник",
+      "correct_answer_morality_bonus": 1,
+      "spiritual_track": true,
+      "spiritual_coeff": 1.3333333
+    },
+    "businessman": {
+      "name_ru": "Бизнесмен",
+      "business_profit_multiplier": 1.5,
+      "profession_track": true
+    }
+  },
+  "confessions": {
+    "judaism": {
+      "name_ru": "Иудаизм",
+      "questions": 36,
+      "skills": {
+        "cantor": "Кантор",
+        "teacher": "Учитель (Меламед)",
+        "healer_ritual": "Моэль",
+        "scribe": "Софер",
+        "dietary_master": "Шохет",
+        "leader": "Цадик"
+      },
+      "places": {
+        "prayer_house": "Синагога",
+        "purity_shop": "Кошерный магазин",
+        "study_house": "Дом учёбы (Бейт-мидраш)"
+      },
+      "events": {
+        "start_blessing": "Благословение в дорогу",
+        "school_lesson": "Урок Торы",
+        "shop_check": "Проверка кашрута",
+        "prayer_ceremony": "Свадьба / бар-мицва",
+        "bakery_check": "Кошерная выпечка",
+        "hospital_rite": "Обрезание (брит-мила)",
+        "market_check": "Кошерный убой",
+        "study_session": "Занятие в доме учёбы",
+        "kindergarten_lesson": "Занятие с детьми",
+        "workshop_inscription": "Мезуза для мастерской",
+        "library_scroll": "Проверка свитка",
+        "bookshop_check": "Проверка мезузы",
+        "cafe_kitchen": "Кошерная кухня ресторана",
+        "community_advice": "Совет цадика",
+        "pharmacy_rite": "Помощь при брит-миле",
+        "post_prayer": "Молитва с кантором",
+        "charity_help": "Помощь ближнему",
+        "bank_blessing": "Благословение бизнеса",
+        "station_prayer": "Дорожная молитва",
+        "fund_distribution": "Распределение цдаки",
+        "factory_canteen": "Кошерная столовая",
+        "mall_foodcourt": "Кошерный фуд-корт",
+        "prayer_hall_service": "Молитва с кантором",
+        "publishing_scroll": "Проверка свитка Торы",
+        "construction_mezuzah": "Мезузы для нового дома",
+        "commandments_question": "Вопрос цадику",
+        "hotel_kitchen": "Кошерная кухня гостиницы",
+        "farm_check": "Кошерный убой на ферме",
+        "good_deeds_lesson": "Урок добрых дел",
+        "jewellery_inscription": "Надпись на ювелирном изделии",
+        "oldcity_prayer": "Молитва в старом городе"
+      }
+    },
+    "islam": {
+      "name_ru": "Ислам",
+      "questions": 36,
+      "skills": {
+        "cantor": "Муэдзин",
+        "teacher": "Устаз (Наставник)",
+        "healer_ritual": "Мутахар / Хатиб",
+        "scribe": "Хаттат (Каллиграф)",
+        "dietary_master": "Эксперт Халяль",
+        "leader": "Имам"
+      },
+      "places": {
+        "prayer_house": "Мечеть",
+        "purity_shop": "Халяль-маркет",
+        "study_house": "Медресе"
+      },
+      "events": {
+        "start_blessing": "Дуа в дорогу",
+        "school_lesson": "Урок этики и Корана",
+        "shop_check": "Сертификация халяль",
+        "prayer_ceremony": "Никах / имянаречение",
+        "bakery_check": "Халяльная выпечка",
+        "hospital_rite": "Обряд хиттан",
+        "market_check": "Контроль мяса халяль",
+        "study_session": "Занятие в медресе",
+        "kindergarten_lesson": "Воспитание детей",
+        "workshop_inscription": "Каллиграфия для мастерской",
+        "library_scroll": "Проверка рукописи",
+        "bookshop_check": "Редактура религиозных книг",
+        "cafe_kitchen": "Халяльная кухня кафе",
+        "community_advice": "Наставление имама",
+        "pharmacy_rite": "Медицинское сопровождение обряда",
+        "post_prayer": "Призыв и молитва с муэдзином",
+        "charity_help": "Помощь нуждающимся (садака)",
+        "bank_blessing": "Благословение честной сделки",
+        "station_prayer": "Молитва путника",
+        "fund_distribution": "Распределение закята",
+        "factory_canteen": "Халяльная столовая на заводе",
+        "mall_foodcourt": "Халяльный фуд-корт",
+        "prayer_hall_service": "Коллективная молитва",
+        "publishing_scroll": "Каллиграфическая сверка текста",
+        "construction_mezuzah": "Благословение нового дома",
+        "commandments_question": "Фетва и совет имама",
+        "hotel_kitchen": "Халяльная кухня гостиницы",
+        "farm_check": "Халяльный убой на ферме",
+        "good_deeds_lesson": "Урок благих дел",
+        "jewellery_inscription": "Арабская вязь на изделии",
+        "oldcity_prayer": "Молитва в историческом квартале"
+      }
+    },
+    "christianity": {
+      "name_ru": "Христианство",
+      "questions": 36,
+      "skills": {
+        "cantor": "Регент / Певчий",
+        "teacher": "Катехизатор",
+        "healer_ritual": "Диакон / Креститель",
+        "scribe": "Переписчик / Иконописец",
+        "dietary_master": "Трапезник / Эконом",
+        "leader": "Священник"
+      },
+      "places": {
+        "prayer_house": "Церковь",
+        "purity_shop": "Монастырская лавка",
+        "study_house": "Воскресная школа"
+      },
+      "events": {
+        "start_blessing": "Благословение на путь",
+        "school_lesson": "Урок Закона Божьего",
+        "shop_check": "Проверка постных продуктов",
+        "prayer_ceremony": "Венчание / крещение",
+        "bakery_check": "Выпечка просфор и хлеба",
+        "hospital_rite": "Крещение младенца / соборование",
+        "market_check": "Освящение плодов на рынке",
+        "study_session": "Беседа в воскресной школе",
+        "kindergarten_lesson": "Занятие с детьми прихода",
+        "workshop_inscription": "Роспись иконы для мастерской",
+        "library_scroll": "Реставрация древней книги",
+        "bookshop_check": "Проверка духовной литературы",
+        "cafe_kitchen": "Постное меню в кафе",
+        "community_advice": "Духовный совет священника",
+        "pharmacy_rite": "Помощь сестричества милосердия",
+        "post_prayer": "Песнопение с регентом",
+        "charity_help": "Дело милосердия",
+        "bank_blessing": "Благословение на доброе дело",
+        "station_prayer": "Молитва о путешествующих",
+        "fund_distribution": "Распределение пожертвований прихода",
+        "factory_canteen": "Благотворительная трапезная",
+        "mall_foodcourt": "Трапезная в торговом центре",
+        "prayer_hall_service": "Хор и молитва в храме",
+        "publishing_scroll": "Сверка текста Евангелия",
+        "construction_mezuzah": "Освящение нового дома",
+        "commandments_question": "Исповедь и совет пастыря",
+        "hotel_kitchen": "Гостеприимная трапеза",
+        "farm_check": "Освящение урожая на ферме",
+        "good_deeds_lesson": "Урок христианской этики",
+        "jewellery_inscription": "Гравировка креста и надписи",
+        "oldcity_prayer": "Молитва в старом храме"
+      }
+    },
+    "atheism": {
+      "name_ru": "Наука и гуманизм",
+      "questions": 36,
+      "skills": {
+        "cantor": "Лектор / Модератор",
+        "teacher": "Профессор",
+        "healer_ritual": "Биоэтик / Наставник",
+        "scribe": "Архивариус / Редактор",
+        "dietary_master": "Нутрициолог / Аудитор",
+        "leader": "Учёный"
+      },
+      "places": {
+        "prayer_house": "Научный клуб",
+        "purity_shop": "Эко-маркет",
+        "study_house": "Лекторий"
+      },
+      "events": {
+        "start_blessing": "Напутствие экспедиции",
+        "school_lesson": "Открытый урок науки",
+        "shop_check": "Экологический аудит товаров",
+        "prayer_ceremony": "Защита диссертации / симпозиум",
+        "bakery_check": "Контроль качества выпечки",
+        "hospital_rite": "Медицинский консилиум / донорство",
+        "market_check": "Санитарная проверка на рынке",
+        "study_session": "Семинар в лектории",
+        "kindergarten_lesson": "Развивающее занятие с детьми",
+        "workshop_inscription": "Сертификация мастерской",
+        "library_scroll": "Оцифровка редкого архива",
+        "bookshop_check": "Научная редактура книг",
+        "cafe_kitchen": "Проверка стандартов здорового питания",
+        "community_advice": "Консультация ведущего учёного",
+        "pharmacy_rite": "Клиническая экспертиза в аптеке",
+        "post_prayer": "Публичная лекция модератора",
+        "charity_help": "Волонтёрская помощь обществу",
+        "bank_blessing": "Этическая оценка инвестиций",
+        "station_prayer": "Научно-популярный подкаст в дорогу",
+        "fund_distribution": "Распределение грантов на науку",
+        "factory_canteen": "Аудит безопасности на заводе",
+        "mall_foodcourt": "Контроль качества фуд-корта",
+        "prayer_hall_service": "Дискуссионный клуб",
+        "publishing_scroll": "Рецензирование монографии",
+        "construction_mezuzah": "Экологический паспорт здания",
+        "commandments_question": "Экспертиза научного совета",
+        "hotel_kitchen": "Проверка стандартов гостеприимства",
+        "farm_check": "Агрономический контроль на ферме",
+        "good_deeds_lesson": "Урок гражданской этики",
+        "jewellery_inscription": "Геммологическая экспертиза",
+        "oldcity_prayer": "Историческая экскурсия по старому городу"
+      }
+    }
+  },
+  "relative_morality": {
+    "_comment": "Коэффициент от положения морали среди игроков: среднее=1.0, лидер выше, отстающий ниже.",
+    "formula": "1 + 0.25 * z",
+    "z_smoothing": 30,
+    "clamp": [
+      0.5,
+      2.0
+    ],
+    "applies_to": [
+      "business_result",
+      "accident_penalty_divisor",
+      "moral_rating",
+      "trial"
+    ],
+    "moral_rating": {
+      "range": [
+        -100,
+        100
+      ],
+      "role_adjustment": {
+        "righteous": 25,
+        "businessman": -25
+      },
+      "relative_part": "30 * z, clamp [-75, 75]"
+    }
+  },
+  "tile_types": {
+    "start": {
+      "colour": "#15803d",
+      "inherits": "mitzvah"
+    },
+    "mitzvah": {
+      "colour": "#0f766e",
+      "question": {
+        "correct_morality": {
+          "min": 5,
+          "max": 8,
+          "base": 6
+        },
+        "wrong_morality": {
+          "min": 1,
+          "max": 3,
+          "base": 2
+        }
+      },
+      "event_chance": 0.45,
+      "event": {
+        "actor_morality": {
+          "min": 5,
+          "max": 8,
+          "base": 6
+        },
+        "performer_morality_by_level": [
+          2,
+          3,
+          4
+        ],
+        "fee_split": {
+          "enterprise_owner": 0.5,
+          "performer": 0.5,
+          "missing_share_to": "municipality"
+        }
+      }
+    },
+    "business": {
+      "colour": "#d97706",
+      "choice": [
+        "mitzvah",
+        "business"
+      ],
+      "question": {
+        "correct_morality": {
+          "min": 4,
+          "max": 7,
+          "base": 5
+        },
+        "wrong_morality": {
+          "min": 1,
+          "max": 3,
+          "base": 2
+        }
+      },
+      "event_chance": 0.45,
+      "business": {
+        "result_percent_range": [
+          -35,
+          110
+        ],
+        "loss_cap_share_of_33pct_value": 0.2,
+        "non_owner_profit_cash_share": 0.6,
+        "non_owner_profit_shares_share": 0.4,
+        "majority_owner": {
+          "min_percent": 51,
+          "result": "abs(percent), min +5%",
+          "profit_paid": "cash",
+          "trial": false,
+          "service_event": false
+        }
+      },
+      "service_event": {
+        "chance": 0.25,
+        "payer_morality": {
+          "min": 2,
+          "max": 4,
+          "base": 3
+        },
+        "performer_morality_by_level": [
+          2,
+          3,
+          4
+        ],
+        "fee_scale_of_base": 0.8,
+        "fee_split": {
+          "enterprise_owner": 0.5,
+          "performer": 0.5,
+          "missing_share_to": "municipality"
+        }
+      }
+    },
+    "penalty": {
+      "colour": "#b91c1c",
+      "penalty_clamp": [
+        10,
+        25
+      ],
+      "divided_by": "accident_penalty_divisor",
+      "profession_share_by_level": [
+        0.5,
+        0.625,
+        0.75
+      ],
+      "rest_to": "municipality",
+      "prison_skip_turn_unless": "blessing",
+      "skill_insurance_refund": 0.5,
+      "allow_mitzvah_event": false
+    }
+  },
+  "tiles": [
+    {
+      "position": 0,
+      "id": 0,
+      "name_ru": "СТАРТ",
+      "type": "start",
+      "group_ru": "заповеди",
+      "icon": "start",
+      "explicit": {
+        "mitzvah_event": {
+          "skill": "leader",
+          "event_key": "start_blessing"
+        },
+        "pass_bonus": {
+          "min": 220,
+          "max": 300,
+          "average": 260,
+          "morality_bonus": 2
+        }
+      }
+    },
+    {
+      "position": 1,
+      "id": 2,
+      "name_ru": "Школа",
+      "type": "business",
+      "group_ru": "образование",
+      "icon": "school",
+      "explicit": {
+        "enterprise_value": 500,
+        "business_stake": 60,
+        "moral_profile": 80,
+        "mitzvah_event": {
+          "skill": "teacher",
+          "event_key": "school_lesson"
+        },
+        "service_event": {
+          "profession": "строитель",
+          "name_ru": "Ремонт школы"
+        }
+      }
+    },
+    {
+      "position": 2,
+      "id": 4,
+      "name_ru": "Штраф",
+      "type": "penalty",
+      "group_ru": "убытки",
+      "icon": "fine",
+      "explicit": {
+        "penalty_base": 12,
+        "prison_skip_turn": false,
+        "profession_recipient": "банкир"
+      }
+    },
+    {
+      "position": 3,
+      "id": 3,
+      "name_key": "purity_shop",
+      "name_ru": "Магазин",
+      "type": "business",
+      "group_ru": "торговля",
+      "icon": "shop",
+      "explicit": {
+        "enterprise_value": 600,
+        "business_stake": 80,
+        "moral_profile": 35,
+        "mitzvah_event": {
+          "skill": "dietary_master",
+          "event_key": "shop_check"
+        },
+        "service_event": {
+          "profession": "торговец",
+          "name_ru": "Покупки в магазине"
+        }
+      }
+    },
+    {
+      "position": 4,
+      "id": 1,
+      "name_key": "prayer_house",
+      "name_ru": "Дом собраний",
+      "type": "mitzvah",
+      "group_ru": "заповеди",
+      "icon": "synagogue",
+      "explicit": {
+        "mitzvah_event": {
+          "skill": "leader",
+          "event_key": "prayer_ceremony"
+        }
+      }
+    },
+    {
+      "position": 5,
+      "id": 6,
+      "name_ru": "Пекарня",
+      "type": "business",
+      "group_ru": "торговля",
+      "icon": "bakery",
+      "explicit": {
+        "enterprise_value": 600,
+        "business_stake": 80,
+        "moral_profile": 10,
+        "mitzvah_event": {
+          "skill": "dietary_master",
+          "event_key": "bakery_check"
+        },
+        "service_event": {
+          "profession": "повар",
+          "name_ru": "Банкет с выпечкой"
+        }
+      }
+    },
+    {
+      "position": 6,
+      "id": 8,
+      "name_ru": "Больница",
+      "type": "penalty",
+      "group_ru": "убытки",
+      "icon": "hospital",
+      "explicit": {
+        "penalty_base": 20,
+        "prison_skip_turn": false,
+        "profession_recipient": "врач",
+        "allow_mitzvah_event": true,
+        "mitzvah_event": {
+          "skill": "healer_ritual",
+          "event_key": "hospital_rite"
+        }
+      }
+    },
+    {
+      "position": 7,
+      "id": 7,
+      "name_ru": "Рынок",
+      "type": "business",
+      "group_ru": "торговля",
+      "icon": "market",
+      "explicit": {
+        "enterprise_value": 700,
+        "business_stake": 100,
+        "moral_profile": -45,
+        "mitzvah_event": {
+          "skill": "dietary_master",
+          "event_key": "market_check"
+        },
+        "service_event": {
+          "profession": "торговец",
+          "name_ru": "Покупки на рынке"
+        }
+      }
+    },
+    {
+      "position": 8,
+      "id": 5,
+      "name_key": "study_house",
+      "name_ru": "Дом учёбы",
+      "type": "mitzvah",
+      "group_ru": "заповеди",
+      "icon": "mitzvah",
+      "explicit": {
+        "mitzvah_event": {
+          "skill": "teacher",
+          "event_key": "study_session"
+        }
+      }
+    },
+    {
+      "position": 9,
+      "id": 10,
+      "name_ru": "Детский сад",
+      "type": "business",
+      "group_ru": "образование",
+      "icon": "kindergarten",
+      "explicit": {
+        "enterprise_value": 600,
+        "business_stake": 90,
+        "moral_profile": 85,
+        "mitzvah_event": {
+          "skill": "teacher",
+          "event_key": "kindergarten_lesson"
+        },
+        "service_event": {
+          "profession": "повар",
+          "name_ru": "Детский праздник с угощением"
+        }
+      }
+    },
+    {
+      "position": 10,
+      "id": 12,
+      "name_ru": "Ремонт",
+      "type": "penalty",
+      "group_ru": "убытки",
+      "icon": "repair",
+      "explicit": {
+        "penalty_base": 14,
+        "prison_skip_turn": false,
+        "profession_recipient": "строитель"
+      }
+    },
+    {
+      "position": 11,
+      "id": 11,
+      "name_ru": "Мастерская",
+      "type": "business",
+      "group_ru": "ремесло",
+      "icon": "workshop",
+      "explicit": {
+        "enterprise_value": 700,
+        "business_stake": 110,
+        "moral_profile": -5,
+        "mitzvah_event": {
+          "skill": "scribe",
+          "event_key": "workshop_inscription"
+        },
+        "service_event": {
+          "profession": "строитель",
+          "name_ru": "Заказ в мастерской"
+        }
+      }
+    },
+    {
+      "position": 12,
+      "id": 9,
+      "name_ru": "Библиотека",
+      "type": "mitzvah",
+      "group_ru": "заповеди",
+      "icon": "library",
+      "explicit": {
+        "mitzvah_event": {
+          "skill": "scribe",
+          "event_key": "library_scroll"
+        }
+      }
+    },
+    {
+      "position": 13,
+      "id": 14,
+      "name_ru": "Книжный магазин",
+      "type": "business",
+      "group_ru": "торговля",
+      "icon": "bookshop",
+      "explicit": {
+        "enterprise_value": 800,
+        "business_stake": 120,
+        "moral_profile": 65,
+        "mitzvah_event": {
+          "skill": "scribe",
+          "event_key": "bookshop_check"
+        },
+        "service_event": {
+          "profession": "торговец",
+          "name_ru": "Покупка книг"
+        }
+      }
+    },
+    {
+      "position": 14,
+      "id": 16,
+      "name_ru": "Лечение",
+      "type": "penalty",
+      "group_ru": "убытки",
+      "icon": "treatment",
+      "explicit": {
+        "penalty_base": 16,
+        "prison_skip_turn": false,
+        "profession_recipient": "врач"
+      }
+    },
+    {
+      "position": 15,
+      "id": 15,
+      "name_ru": "Кафе",
+      "type": "business",
+      "group_ru": "торговля",
+      "icon": "cafe",
+      "explicit": {
+        "enterprise_value": 800,
+        "business_stake": 130,
+        "moral_profile": -70,
+        "mitzvah_event": {
+          "skill": "dietary_master",
+          "event_key": "cafe_kitchen"
+        },
+        "service_event": {
+          "profession": "повар",
+          "name_ru": "Банкет в кафе"
+        }
+      }
+    },
+    {
+      "position": 16,
+      "id": 13,
+      "name_ru": "Общинный центр",
+      "type": "mitzvah",
+      "group_ru": "заповеди",
+      "icon": "mitzvah",
+      "explicit": {
+        "mitzvah_event": {
+          "skill": "leader",
+          "event_key": "community_advice"
+        }
+      }
+    },
+    {
+      "position": 17,
+      "id": 18,
+      "name_ru": "Аптека",
+      "type": "business",
+      "group_ru": "здоровье",
+      "icon": "pharmacy",
+      "explicit": {
+        "enterprise_value": 800,
+        "business_stake": 130,
+        "moral_profile": 75,
+        "mitzvah_event": {
+          "skill": "healer_ritual",
+          "event_key": "pharmacy_rite"
+        },
+        "service_event": {
+          "profession": "врач",
+          "name_ru": "Консультация в аптеке"
+        }
+      }
+    },
+    {
+      "position": 18,
+      "id": 20,
+      "name_ru": "Авария",
+      "type": "penalty",
+      "group_ru": "убытки",
+      "icon": "accident",
+      "explicit": {
+        "penalty_base": 18,
+        "prison_skip_turn": false,
+        "profession_recipient": "водитель"
+      }
+    },
+    {
+      "position": 19,
+      "id": 19,
+      "name_ru": "Почта",
+      "type": "business",
+      "group_ru": "город",
+      "icon": "post",
+      "explicit": {
+        "enterprise_value": 800,
+        "business_stake": 140,
+        "moral_profile": -10,
+        "mitzvah_event": {
+          "skill": "cantor",
+          "event_key": "post_prayer"
+        },
+        "service_event": {
+          "profession": "водитель",
+          "name_ru": "Доставка почты"
+        }
+      }
+    },
+    {
+      "position": 20,
+      "id": 17,
+      "name_ru": "Дом милосердия",
+      "type": "mitzvah",
+      "group_ru": "заповеди",
+      "icon": "charity",
+      "explicit": {
+        "mitzvah_event": {
+          "skill": "leader",
+          "event_key": "charity_help"
+        }
+      }
+    },
+    {
+      "position": 21,
+      "id": 22,
+      "name_ru": "Банк",
+      "type": "business",
+      "group_ru": "финансы",
+      "icon": "bank",
+      "explicit": {
+        "enterprise_value": 1000,
+        "business_stake": 170,
+        "moral_profile": -25,
+        "mitzvah_event": {
+          "skill": "leader",
+          "event_key": "bank_blessing"
+        },
+        "service_event": {
+          "profession": "банкир",
+          "name_ru": "Консультация в банке"
+        }
+      }
+    },
+    {
+      "position": 22,
+      "id": 24,
+      "name_ru": "Налоговая проверка",
+      "type": "penalty",
+      "group_ru": "убытки",
+      "icon": "tax",
+      "explicit": {
+        "penalty_base": 22,
+        "prison_skip_turn": false,
+        "profession_recipient": "банкир"
+      }
+    },
+    {
+      "position": 23,
+      "id": 23,
+      "name_ru": "Вокзал",
+      "type": "business",
+      "group_ru": "город",
+      "icon": "station",
+      "explicit": {
+        "enterprise_value": 1000,
+        "business_stake": 170,
+        "moral_profile": -40,
+        "mitzvah_event": {
+          "skill": "cantor",
+          "event_key": "station_prayer"
+        },
+        "service_event": {
+          "profession": "водитель",
+          "name_ru": "Поездка с вокзала"
+        }
+      }
+    },
+    {
+      "position": 24,
+      "id": 21,
+      "name_ru": "Благотворительный фонд",
+      "type": "mitzvah",
+      "group_ru": "заповеди",
+      "icon": "charity",
+      "explicit": {
+        "mitzvah_event": {
+          "skill": "leader",
+          "event_key": "fund_distribution"
+        }
+      }
+    },
+    {
+      "position": 25,
+      "id": 26,
+      "name_ru": "Завод",
+      "type": "business",
+      "group_ru": "ремесло",
+      "icon": "factory",
+      "explicit": {
+        "enterprise_value": 1100,
+        "business_stake": 190,
+        "moral_profile": -35,
+        "mitzvah_event": {
+          "skill": "dietary_master",
+          "event_key": "factory_canteen"
+        },
+        "service_event": {
+          "profession": "строитель",
+          "name_ru": "Заказ на заводе"
+        }
+      }
+    },
+    {
+      "position": 26,
+      "id": 28,
+      "name_ru": "Потоп",
+      "type": "penalty",
+      "group_ru": "убытки",
+      "icon": "flood",
+      "explicit": {
+        "penalty_base": 18,
+        "prison_skip_turn": false,
+        "profession_recipient": "строитель"
+      }
+    },
+    {
+      "position": 27,
+      "id": 27,
+      "name_ru": "Торговый центр",
+      "type": "business",
+      "group_ru": "торговля",
+      "icon": "mall",
+      "explicit": {
+        "enterprise_value": 1100,
+        "business_stake": 190,
+        "moral_profile": -60,
+        "mitzvah_event": {
+          "skill": "dietary_master",
+          "event_key": "mall_foodcourt"
+        },
+        "service_event": {
+          "profession": "торговец",
+          "name_ru": "Покупки в торговом центре"
+        }
+      }
+    },
+    {
+      "position": 28,
+      "id": 25,
+      "name_ru": "Зал собраний",
+      "type": "mitzvah",
+      "group_ru": "заповеди",
+      "icon": "synagogue",
+      "explicit": {
+        "mitzvah_event": {
+          "skill": "cantor",
+          "event_key": "prayer_hall_service"
+        }
+      }
+    },
+    {
+      "position": 29,
+      "id": 30,
+      "name_ru": "Издательство",
+      "type": "business",
+      "group_ru": "культура",
+      "icon": "publishing",
+      "explicit": {
+        "enterprise_value": 1100,
+        "business_stake": 200,
+        "moral_profile": 45,
+        "mitzvah_event": {
+          "skill": "scribe",
+          "event_key": "publishing_scroll"
+        },
+        "service_event": {
+          "profession": "торговец",
+          "name_ru": "Заказ в издательстве"
+        }
+      }
+    },
+    {
+      "position": 30,
+      "id": 32,
+      "name_ru": "Судебный иск",
+      "type": "penalty",
+      "group_ru": "убытки",
+      "icon": "lawsuit",
+      "explicit": {
+        "penalty_base": 25,
+        "prison_skip_turn": false,
+        "profession_recipient": "адвокат"
+      }
+    },
+    {
+      "position": 31,
+      "id": 31,
+      "name_ru": "Строительная фирма",
+      "type": "business",
+      "group_ru": "ремесло",
+      "icon": "construction",
+      "explicit": {
+        "enterprise_value": 1200,
+        "business_stake": 200,
+        "moral_profile": -20,
+        "mitzvah_event": {
+          "skill": "scribe",
+          "event_key": "construction_mezuzah"
+        },
+        "service_event": {
+          "profession": "строитель",
+          "name_ru": "Строительный заказ"
+        }
+      }
+    },
+    {
+      "position": 32,
+      "id": 29,
+      "name_ru": "Дом наставлений",
+      "type": "mitzvah",
+      "group_ru": "заповеди",
+      "icon": "mitzvah",
+      "explicit": {
+        "mitzvah_event": {
+          "skill": "leader",
+          "event_key": "commandments_question"
+        }
+      }
+    },
+    {
+      "position": 33,
+      "id": 34,
+      "name_ru": "Гостиница",
+      "type": "business",
+      "group_ru": "торговля",
+      "icon": "hotel",
+      "explicit": {
+        "enterprise_value": 1100,
+        "business_stake": 190,
+        "moral_profile": -55,
+        "mitzvah_event": {
+          "skill": "dietary_master",
+          "event_key": "hotel_kitchen"
+        },
+        "service_event": {
+          "profession": "повар",
+          "name_ru": "Банкет в гостинице"
+        }
+      }
+    },
+    {
+      "position": 34,
+      "id": 36,
+      "name_ru": "Пожар",
+      "type": "penalty",
+      "group_ru": "убытки",
+      "icon": "fire",
+      "explicit": {
+        "penalty_base": 20,
+        "prison_skip_turn": false,
+        "profession_recipient": "строитель"
+      }
+    },
+    {
+      "position": 35,
+      "id": 35,
+      "name_ru": "Ферма",
+      "type": "business",
+      "group_ru": "ремесло",
+      "icon": "farm",
+      "explicit": {
+        "enterprise_value": 1000,
+        "business_stake": 180,
+        "moral_profile": 25,
+        "mitzvah_event": {
+          "skill": "dietary_master",
+          "event_key": "farm_check"
+        },
+        "service_event": {
+          "profession": "повар",
+          "name_ru": "Угощение с фермы"
+        }
+      }
+    },
+    {
+      "position": 36,
+      "id": 33,
+      "name_ru": "Дом добрых дел",
+      "type": "mitzvah",
+      "group_ru": "заповеди",
+      "icon": "charity",
+      "explicit": {
+        "mitzvah_event": {
+          "skill": "teacher",
+          "event_key": "good_deeds_lesson"
+        }
+      }
+    },
+    {
+      "position": 37,
+      "id": 38,
+      "name_ru": "Ювелирная мастерская",
+      "type": "business",
+      "group_ru": "ремесло",
+      "icon": "jewellery",
+      "explicit": {
+        "enterprise_value": 1200,
+        "business_stake": 200,
+        "moral_profile": -50,
+        "mitzvah_event": {
+          "skill": "scribe",
+          "event_key": "jewellery_inscription"
+        },
+        "service_event": {
+          "profession": "торговец",
+          "name_ru": "Покупка ювелирной работы"
+        }
+      }
+    },
+    {
+      "position": 38,
+      "id": 37,
+      "name_ru": "Тюрьма",
+      "type": "penalty",
+      "group_ru": "убытки",
+      "icon": "prison",
+      "explicit": {
+        "penalty_base": 18,
+        "prison_skip_turn": true,
+        "profession_recipient": "адвокат"
+      }
+    },
+    {
+      "position": 39,
+      "id": 39,
+      "name_ru": "Старый город",
+      "type": "business",
+      "group_ru": "культура",
+      "icon": "oldcity",
+      "explicit": {
+        "enterprise_value": 1200,
+        "business_stake": 200,
+        "moral_profile": 55,
+        "mitzvah_event": {
+          "skill": "cantor",
+          "event_key": "oldcity_prayer"
+        },
+        "service_event": {
+          "profession": "водитель",
+          "name_ru": "Поездка по старому городу"
+        }
+      }
+    }
+  ],
+  "shares": {
+    "max_buy_percent_per_visit": 33,
+    "majority_percent": 51,
+    "dividends": {
+      "rate_range": [
+        0.1,
+        0.15
+      ],
+      "majority_bonus_rate": 0.02,
+      "of": "current share value",
+      "when": "lap end, before tithe"
+    },
+    "revaluation": {
+      "max_change": 0.2,
+      "zero_sum": true,
+      "value_bounds": [
+        200,
+        3000
+      ],
+      "when": "all active players complete lap"
+    },
+    "negotiation": {
+      "match_formula": "100 - abs(player_moral_rating - enterprise_moral_profile)",
+      "accept_probability": "clamp(0.68 + match/250, 0.20, 0.98)",
+      "refuse_probability": "clamp(0.12 - match/300, 0.01, 0.40)",
+      "counteroffer_rule": "никогда частично лучше запроса: принять по рынку / пропорционально меньше по рынку / то же количество дороже / отказ",
+      "counter_quantity_factor": [
+        0.55,
+        0.95
+      ],
+      "counter_price_premium_percent": [
+        2,
+        22
+      ],
+      "discounts_below_market": false
+    },
+    "trade": {
+      "cash_step": 50,
+      "async_offers": true,
+      "one_outgoing_offer_per_player": true
+    }
+  },
+  "abilities": {
+    "max_per_player": 3,
+    "levels": 3,
+    "level_fee_multiplier": [
+      1.0,
+      1.25,
+      1.5
+    ],
+    "performer_morality_by_level": [
+      2,
+      3,
+      4
+    ],
+    "voluntary_choice": true,
+    "replacement_allowed": true,
+    "spiritual": {
+      "unlock_by": "morality (peak)",
+      "slot_thresholds": [
+        30,
+        80,
+        120
+      ],
+      "spiritual_coeff": 1.3333333,
+      "list": [
+        {
+          "id": "cantor",
+          "kind": "spiritual",
+          "unlock_threshold": 30,
+          "prices_by_level": [
+            110,
+            90,
+            110
+          ],
+          "max_level": 3,
+          "event_fee_base": 65
+        },
+        {
+          "id": "teacher",
+          "kind": "spiritual",
+          "unlock_threshold": 30,
+          "prices_by_level": [
+            120,
+            90,
+            120
+          ],
+          "max_level": 3,
+          "event_fee_base": 60
+        },
+        {
+          "id": "healer_ritual",
+          "kind": "spiritual",
+          "unlock_threshold": 50,
+          "prices_by_level": [
+            100,
+            80,
+            100
+          ],
+          "max_level": 3,
+          "event_fee_base": 100
+        },
+        {
+          "id": "scribe",
+          "kind": "spiritual",
+          "unlock_threshold": 50,
+          "prices_by_level": [
+            130,
+            100,
+            130
+          ],
+          "max_level": 3,
+          "event_fee_base": 80
+        },
+        {
+          "id": "dietary_master",
+          "kind": "spiritual",
+          "unlock_threshold": 80,
+          "prices_by_level": [
+            140,
+            110,
+            140
+          ],
+          "max_level": 3,
+          "event_fee_base": 75
+        },
+        {
+          "id": "leader",
+          "kind": "leader",
+          "unlock_threshold": 120,
+          "prices_by_level": [
+            340,
+            260,
+            340
+          ],
+          "max_level": 3,
+          "event_fee_base": 95
+        }
+      ],
+      "applies_to": [
+        "morality_gain"
+      ]
+    },
+    "professions": {
+      "unlock_by": "share value (peak)",
+      "slot_thresholds": [
+        700,
+        1050,
+        1400
+      ],
+      "list": [
+        {
+          "id": "водитель",
+          "kind": "profession",
+          "unlock_threshold": 700,
+          "prices_by_level": [
+            130,
+            100,
+            130
+          ],
+          "max_level": 3,
+          "event_fee_base": 80
+        },
+        {
+          "id": "повар",
+          "kind": "profession",
+          "unlock_threshold": 850,
+          "prices_by_level": [
+            170,
+            130,
+            170
+          ],
+          "max_level": 3,
+          "event_fee_base": 100
+        },
+        {
+          "id": "торговец",
+          "kind": "profession",
+          "unlock_threshold": 1000,
+          "prices_by_level": [
+            190,
+            150,
+            190
+          ],
+          "max_level": 3,
+          "event_fee_base": 90
+        },
+        {
+          "id": "адвокат",
+          "kind": "profession",
+          "unlock_threshold": 1150,
+          "prices_by_level": [
+            160,
+            120,
+            160
+          ],
+          "max_level": 3,
+          "event_fee_base": 120
+        },
+        {
+          "id": "врач",
+          "kind": "profession",
+          "unlock_threshold": 1250,
+          "prices_by_level": [
+            150,
+            120,
+            150
+          ],
+          "max_level": 3,
+          "event_fee_base": 115
+        },
+        {
+          "id": "банкир",
+          "kind": "profession",
+          "unlock_threshold": 1300,
+          "prices_by_level": [
+            220,
+            170,
+            220
+          ],
+          "max_level": 3,
+          "event_fee_base": 120
+        },
+        {
+          "id": "строитель",
+          "kind": "profession",
+          "unlock_threshold": 1400,
+          "prices_by_level": [
+            220,
+            170,
+            220
+          ],
+          "max_level": 3,
+          "event_fee_base": 110
+        },
+        {
+          "id": "CEO",
+          "kind": "profession",
+          "unlock_threshold": 1400,
+          "prices_by_level": [
+            660,
+            520,
+            660
+          ],
+          "max_level": 3,
+          "coeff": 1.25,
+          "applies_to": [
+            "business profit x1.25",
+            "business loss /1.25",
+            "dividends x1.25"
+          ]
+        }
+      ]
+    }
+  },
+  "banker": {
+    "commission_rate_range": [
+      0.008,
+      0.012
+    ],
+    "paid_by": "bank side",
+    "own_operations_excluded": true,
+    "multiple_bankers": "lottery"
+  },
+  "trial": {
+    "trigger": "business loss percent < 0, non-majority",
+    "withstand": {
+      "pay": "full loss",
+      "morality_boundary": "round(lerp(6,2,(rating+100)/200))",
+      "morality_range": "1..boundary"
+    },
+    "cheat": {
+      "pay_range": [
+        0,
+        "full loss"
+      ],
+      "morality_penalty_boundary": "round(lerp(2, 16, (rating+100)/200))",
+      "morality_penalty_range": "ceil(boundary/2)..boundary",
+      "split_by_contract": false
+    },
+    "texts_count": 8
+  },
+  "tithe": {
+    "rate_range": [
+      0.08,
+      0.12
+    ],
+    "of": "net lap profit",
+    "floor": 0,
+    "pay_morality": {
+      "min": 6,
+      "max": 9,
+      "base": 7
+    },
+    "skip_morality": {
+      "min": -5,
+      "max": -3,
+      "base": -4
+    },
+    "no_profit_no_charge": true,
+    "pay_next_lap_profit_bonus": 0.05
+  },
+  "donation": {
+    "_comment": "Прогрессивная шкала за круг защищает финал от скупки морали за счёт капитала.",
+    "allow_on_final_lap": false,
+    "tiers_per_lap": [
+      {
+        "up_to_coins": 300,
+        "morality_per_100": {
+          "min": 3,
+          "max": 5,
+          "base": 4
+        }
+      },
+      {
+        "up_to_coins": 700,
+        "morality_per_100": {
+          "min": 2,
+          "max": 3,
+          "base": 2
+        }
+      },
+      {
+        "up_to_coins": null,
+        "morality_per_100": {
+          "min": 1,
+          "max": 1,
+          "base": 1
+        }
+      }
+    ],
+    "assets": [
+      "cash",
+      "shares"
+    ],
+    "shares_valuation_discount": 0.7,
+    "split_by_contract": false
+  },
+  "contract": {
+    "trigger": "money <= 0",
+    "duration_laps": [
+      1,
+      3
+    ],
+    "employer": "businessman player or bank",
+    "worker_keeps_earnings": 1.0,
+    "mitzvah_morality_split": {
+      "worker": 0.5,
+      "employer": 0.5,
+      "odd_to": "worker"
+    },
+    "early_exit_penalty": {
+      "min": 60,
+      "max": 100
+    },
+    "mutual_free_termination": true
+  },
+  "cards": {
+    "_comment": "Цена = (base + rate * капитал) * оставшаяся часть круга (минимум 40%), округление до 10. Одна покупка карточки за круг.",
+    "price_min_fraction": 0.4,
+    "list": [
+      {
+        "id": "blessing",
+        "name_ru": "Благословение",
+        "role": "righteous",
+        "base": 140,
+        "rate": 0.06,
+        "effect": "бизнес только в плюс, ответы верные, штрафы отменены"
+      },
+      {
+        "id": "good_name",
+        "name_ru": "Доброе имя",
+        "role": "righteous",
+        "base": 35,
+        "rate": 0.015,
+        "effect": "при покупке акций игнорируется конфликт морального профиля (+25% к шансу согласия)"
+      },
+      {
+        "id": "intercession",
+        "name_ru": "Заступничество",
+        "role": "righteous",
+        "base": 45,
+        "rate": 0.02,
+        "effect": "отменяет один штраф или перевод на сторону другого игрока"
+      },
+      {
+        "id": "inspiration",
+        "name_ru": "Вдохновение",
+        "role": "righteous",
+        "base": 50,
+        "rate": 0.025,
+        "effect": "следующий ответ или событие заповеди приносит x1.5 морали"
+      },
+      {
+        "id": "generous_hand",
+        "name_ru": "Щедрая рука",
+        "role": "righteous",
+        "base": 40,
+        "rate": 0.02,
+        "effect": "пожертвования в этом круге приносят +2 бонусной морали"
+      },
+      {
+        "id": "bank_friend",
+        "name_ru": "Знакомый в банке",
+        "role": "businessman",
+        "base": 25,
+        "rate": 0.012,
+        "effect": "игрок получает 50% банковских комиссий со сделок других игроков в этом круге"
+      },
+      {
+        "id": "accountant",
+        "name_ru": "Хороший бухгалтер",
+        "role": "businessman",
+        "base": 30,
+        "rate": 0.015,
+        "effect": "десятина с половины прибыли круга"
+      },
+      {
+        "id": "lawyer",
+        "name_ru": "Свой юрист",
+        "role": "businessman",
+        "base": 40,
+        "rate": 0.02,
+        "effect": "один штраф/иск отменён"
+      },
+      {
+        "id": "insider",
+        "name_ru": "Инсайдер",
+        "role": "businessman",
+        "base": 30,
+        "rate": 0.015,
+        "effect": "исход переговоров виден заранее"
+      },
+      {
+        "id": "credit_line",
+        "name_ru": "Кредитная линия",
+        "role": "businessman",
+        "base": 50,
+        "rate": 0.025,
+        "effect": "можно в минус без контракта"
+      },
+      {
+        "id": "lobbyist",
+        "name_ru": "Лоббист",
+        "role": "businessman",
+        "base": 60,
+        "rate": 0.03,
+        "effect": "предприятие принимает предложение по рынку"
+      },
+      {
+        "id": "monopolist",
+        "name_ru": "Монополист",
+        "role": "businessman",
+        "base": 70,
+        "rate": 0.035,
+        "effect": "дивиденды круга x2"
+      },
+      {
+        "id": "raider",
+        "name_ru": "Рейдер",
+        "role": "businessman",
+        "base": 80,
+        "rate": 0.04,
+        "effect": "покупка сверх 33% до большинства один раз"
+      },
+      {
+        "id": "grey_scheme",
+        "name_ru": "Серая схема",
+        "role": "businessman",
+        "base": 90,
+        "rate": 0.045,
+        "effect": "один бизнес-убыток становится прибылью, мораль -6..-10"
+      },
+      {
+        "id": "all_fixed",
+        "name_ru": "Всё схвачено",
+        "role": "businessman",
+        "base": 150,
+        "rate": 0.07,
+        "effect": "как благословение, но мораль в круге не растёт и сразу -12"
+      }
+    ]
+  },
+  "questions": {
+    "per_confession": 36,
+    "options": 3,
+    "languages": [
+      "ru",
+      "he",
+      "en"
+    ],
+    "deck_no_repeat_until_exhausted": true
+  },
+  "decisions": {
+    "penalty_clamp": [
+      10,
+      25
+    ],
+    "spiritual_coeff": "multiplies morality gain, not fee",
+    "skill_insurance_refund": "payer holding mapped profession/skill for penalty tile gets 50% refund of amount paid",
+    "morality_ranges": "righteous [18,30] typical26; businessman [0,8] typical4; budget2400",
+    "municipality": "missing performer/owner shares and penalty rest go to municipality; bank only banker commission/financial operations"
+  }
+}
