@@ -9917,7 +9917,6 @@ func _resolve_loss_tile(peer_id: int, tile_index: int) -> Dictionary:
 	if reason == "self":
 		paid = loss - cut
 	_add_money(peer_id, -paid, "money_losses_out")
-	var bank_portion := paid - (cut if recipient > 0 and recipient != peer_id else 0)
 	stats["loss_money"] = int(stats["loss_money"]) + paid
 	stats["penalty_events"] = int(stats.get("penalty_events", 0)) + 1
 	stats["penalty_payments"] = int(stats.get("penalty_payments", 0)) + paid
@@ -10061,7 +10060,6 @@ func _resolve_mitzvah_event(peer_id: int, tile_index: int) -> void:
 	# События наставника адаптируются под конфессию игрока: цадик/имам/
 	# священник и синагога/мечеть/церковь. Исполнитель получает +2 очка.
 	# Никого с навыком нет — плата в банк (банкир получает комиссию).
-	var tile: Dictionary = tiles[tile_index]
 	var skill := _event_skill_for(peer_id, tile_index)
 	if skill == "":
 		skill = _leader_skill(_confession_of(peer_id))
@@ -10599,7 +10597,6 @@ func _host_trial(peer_id: int, withstand: bool) -> void:
 		return
 	var loss := int(pending.get("loss", 0))
 	var trial_index := int(pending.get("trial_index", -1))
-	var trial_tile := int(pending.get("tile", -1))
 	var points_withstand := int(pending.get("points_withstand", TRIAL_WITHSTAND_POINTS))
 	var points_cheat := int(pending.get("points_cheat", absi(TRIAL_CHEAT_POINTS)))
 	pending = {}
@@ -13905,7 +13902,7 @@ func _run_bot_self_test() -> void:
 	_log_key("trade_done", [{"player": 1}, {"player": bot_id}, {"tile": 21}, {"tile": 22}, 0])
 	var player_log := _object_log_lines(1, -1)
 	var tile_log := _object_log_lines(-1, 21)
-	v120_ok = v120_ok and player_log.size() >= 1
+	v120_ok = v120_ok and player_log.size() >= 1 and tile_log.size() >= 1
 	v120_ok = v120_ok and _log_arg_matches([{"template": "x", "args": [{"tile": 21}]}], -1, 21)
 	v120_ok = v120_ok and not _log_arg_matches([{"player": bot_id}], 1, -1)
 	popup_tab = "shares"
@@ -15005,7 +15002,10 @@ func _run_bot_self_test() -> void:
 	var saved_animate430 := animate_bot_turns
 	animate_bot_turns = false
 	displayed_pos[1] = 0
-	_queue_token_animation(1001, 5) if players.has(1001) else _queue_token_animation(1, 5)
+	if players.has(1001):
+		_queue_token_animation(1001, 5)
+	else:
+		_queue_token_animation(1, 5)
 	animate_bot_turns = saved_animate430
 	_open_stats_overlay()
 	await get_tree().process_frame

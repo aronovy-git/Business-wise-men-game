@@ -1,0 +1,11 @@
+# Baseline for the existing codebase: style/architecture rules that fire
+# thousands of times in the large main.gd are disabled so CI stays a
+# meaningful gate. Bug-catching rules (unused-variable, unused-argument,
+# expression-not-assigned, comparison-with-itself, duplicated-load, ...)
+# remain enabled. Tighten this list as the code is cleaned up.
+disable:
+  - max-line-length
+  - class-definitions-order
+  - max-returns
+  - max-file-lines
+  - max-public-methods

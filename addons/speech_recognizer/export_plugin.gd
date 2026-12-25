@@ -17,7 +17,7 @@ class SpeechExportPlugin:
 	func _supports_platform(platform: EditorExportPlatform) -> bool:
 		return platform is EditorExportPlatformAndroid
 
-	func _get_android_libraries(platform: EditorExportPlatform, debug: bool) -> PackedStringArray:
+	func _get_android_libraries(_platform: EditorExportPlatform, debug: bool) -> PackedStringArray:
 		if debug:
 			return PackedStringArray(["res://addons/speech_recognizer/bin/debug/SpeechRecognizerPlugin.aar"])
 		return PackedStringArray(["res://addons/speech_recognizer/bin/release/SpeechRecognizerPlugin.aar"])
