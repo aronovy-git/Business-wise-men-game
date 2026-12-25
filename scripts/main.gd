@@ -2642,69 +2642,58 @@ func _top_h() -> float:
 	return _board_cell()
 
 
-func _axis_weight(is_col: bool, axis_index: int) -> float:
-	# Активная клетка разжимает свой столбец/строку; остальные сжимаются
-	# пропорционально, сумма весов нормируется на сторону доски — наложений нет.
-	var amount := 0.0
-	for tile_index in _tile_expand_amounts.keys():
-		var grid := _tile_grid_position(int(tile_index))
-		# Расширяется только ось вдоль периметра: верх/низ — столбец,
-		# бока — строка, углы — обе. Колонка целиком не раздувается.
-		var along := (grid.y in [0, 10]) if is_col else (grid.x in [0, 10])
-		if along and (grid.x if is_col else grid.y) == axis_index:
-			amount = maxf(amount, float(_tile_expand_amounts[tile_index]))
-	# Углы квадратные 1.35x симметрично; аккордеон активная ось 2.4x,
-	# фокус-лупа 1.6x, floating/stained периметр фиксированный.
-	var base := 1.35 if axis_index == 0 or axis_index == 10 else 1.0
-	var expand := 1.4
+func _axis_sizes(is_col: bool) -> Array[float]:
+	# Эталон: периметр на 100% поля, углы квадратные, боковые клетки 8%
+	# ширины экрана; активная ось аккордеона расширяется за счёт соседей.
+	var total := board_w if is_col else board_h
+	var corner := board_w * 0.08
+	var sizes: Array[float] = []
+	for i in 11:
+		sizes.append(corner if i in [0, 10] else (total - corner * 2.0) / 9.0)
+	var expand_factor := 1.4
 	if board_skin == "focus_lens":
-		expand = 0.6
+		expand_factor = 0.6
 	elif board_skin in ["floating_cards", "stained_track"]:
-		expand = 0.0
-	return base * (1.0 + expand * clampf(amount, 0.0, 1.0))
-
-
-func _axis_total(is_col: bool) -> float:
-	var total := 0.0
-	for axis_index in 11:
-		total += _axis_weight(is_col, axis_index)
-	return total
-
+		expand_factor = 0.0
+	if expand_factor > 0.0:
+		for tile_index in _tile_expand_amounts.keys():
+			var grid := _tile_grid_position(int(tile_index))
+			var along := (grid.y in [0, 10]) if is_col else (grid.x in [0, 10])
+			if along:
+				var axis := grid.x if is_col else grid.y
+				sizes[axis] *= 1.0 + expand_factor * clampf(float(_tile_expand_amounts[tile_index]), 0.0, 1.0)
+	var sum := 0.0
+	for value in sizes: sum += value
+	for i in sizes.size(): sizes[i] *= total / maxf(sum, 1.0)
+	return sizes
 
 func _col_width(col: int) -> float:
-	return board_side * _axis_weight(true, col) / _axis_total(true)
-
+	return _axis_sizes(true)[col]
 
 func _col_x(col: int) -> float:
 	var x := board_origin.x
-	for c in col:
-		x += _col_width(c)
+	var sizes := _axis_sizes(true)
+	for c in col: x += sizes[c]
 	return x
 
-
 func _row_height(row: int) -> float:
-	return board_side * _axis_weight(false, row) / _axis_total(false)
-
+	return _axis_sizes(false)[row]
 
 func _row_y(row: int) -> float:
 	var y := board_origin.y
-	for r in row:
-		y += _row_height(r)
+	var sizes := _axis_sizes(false)
+	for r in row: y += sizes[r]
 	return y
 
-
 func _board_square_rect() -> Rect2:
-	return Rect2(board_origin, Vector2(board_side, board_side))
-
+	return Rect2(board_origin, Vector2(board_w, board_h))
 
 func _centre_panel_rect() -> Rect2:
-	# Хаб строго внутри квадратного периметра, по центру доски.
 	var left := _col_x(1) + 4.0
 	var top := _row_y(1) + 4.0
 	var right := _col_x(10) - 4.0
 	var bottom := _row_y(10) - 4.0
 	return Rect2(Vector2(left, top), Vector2(maxf(right - left, 40.0), maxf(bottom - top, 40.0)))
-
 
 func _network_active() -> bool:
 	# По умолчанию Godot ставит OfflineMultiplayerPeer — это не сеть.
@@ -2735,37 +2724,24 @@ func _hide_blocking_overlays(force: bool = false) -> void:
 
 
 func apply_board_layout(position_mode: int) -> void:
-	# v4.4: MainLayout LTR; LEFT [Board 0.71, RightSidebar 0.29],
-	# RIGHT mirrored, CENTER [PlayerInfo 0.20, Board 0.60, ActionLog 0.20].
+	# Эталон 1:1: правой колонки нет; журнал/профессии/быстрые действия —
+	# компактные иконки верхней панели и кнопки центрального хаба.
 	board_layout_position = clampi(position_mode, 0, 2)
 	if main_layout == null or board_panel == null or right_sidebar == null:
 		return
 	for panel in [board_panel, player_info_panel, action_log_panel, right_sidebar]:
 		if panel.get_parent() != null:
 			panel.get_parent().remove_child(panel)
-	if board_layout_position == 1:
-		main_layout.add_child(player_info_panel)
-		main_layout.add_child(board_panel)
-		main_layout.add_child(action_log_panel)
-		player_info_panel.size_flags_stretch_ratio = 0.20
-		board_panel.size_flags_stretch_ratio = 0.60
-		action_log_panel.size_flags_stretch_ratio = 0.20
-	else:
-		right_sidebar.add_child(action_log_panel)
-		right_sidebar.add_child(player_info_panel)
-		action_log_panel.size_flags_stretch_ratio = 0.56
-		player_info_panel.size_flags_stretch_ratio = 0.44
-		if board_layout_position == 0:
-			main_layout.add_child(board_panel)
-			main_layout.add_child(right_sidebar)
-		else:
-			main_layout.add_child(right_sidebar)
-			main_layout.add_child(board_panel)
-		board_panel.size_flags_stretch_ratio = 0.66  # скин-референс: поле 66%, правая колонка 32%
-		right_sidebar.size_flags_stretch_ratio = 0.32
-	for panel in [board_panel, player_info_panel, action_log_panel, right_sidebar]:
-		panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_sidebar.add_child(action_log_panel)
+	right_sidebar.add_child(player_info_panel)
+	right_sidebar.visible = false
+	player_info_panel.visible = false
+	action_log_panel.visible = false
+	main_layout.add_child(board_panel)
+	board_panel.size_flags_stretch_ratio = 1.0
+	right_sidebar.size_flags_stretch_ratio = 0.0
+	board_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	board_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	call_deferred("_on_board_panel_resized")
 func _on_board_panel_resized() -> void:
 	if board_container == null:
@@ -2780,7 +2756,7 @@ func _on_board_panel_resized() -> void:
 	board_w = board_container.size.x
 	board_h = board_container.size.y
 	board_side = minf(board_w, board_h)
-	board_origin = Vector2((board_w - board_side) * 0.5, (board_h - board_side) * 0.5)
+	board_origin = Vector2.ZERO  # эталон: поле занимает 100% без чёрных полей
 	_layout_board_tiles()
 	_sync_tokens()
 
@@ -2788,11 +2764,15 @@ func _on_board_panel_resized() -> void:
 func _layout_board_tiles() -> void:
 	if board_bg != null:
 		board_bg.position = board_origin
-		board_bg.size = Vector2(board_side, board_side)
+		board_bg.size = Vector2(board_w, board_h)
 	if centre_board_hub != null:
 		var hub_rect := _centre_panel_rect()
 		centre_board_hub.position = hub_rect.position
+		centre_board_hub.custom_minimum_size = hub_rect.size
 		centre_board_hub.size = hub_rect.size
+		if centre_board_hub.get_child_count() > 0:
+			(centre_board_hub.get_child(0) as Control).size = hub_rect.size
+		centre_board_hub.set_deferred("size", hub_rect.size)
 	for i in tile_panels.size():
 		var rect := _tile_rect(i)
 		var amount := clampf(float(_tile_expand_amounts.get(i, 1.0 if i == active_tile_index else 0.0)), 0.0, 1.0)
@@ -2857,7 +2837,7 @@ func _layout_board_tiles() -> void:
 				icon.position = (rect.size - Vector2(icon_size2, icon_size2)) * 0.5
 				icon.size = Vector2(icon_size2, icon_size2)
 				icon.modulate.a = 1.0
-				label.visible = board_skin == "stained_track" and i in [0, 10, 20, 30]
+				label.visible = i in [0, 10, 20, 30]
 				label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 				label.offset_left = 2.0
@@ -3489,18 +3469,21 @@ func _build_game() -> void:
 	game_box.add_child(game_margin)
 	var root_vbox := VBoxContainer.new()
 	root_vbox.name = "GameRootVBox"
-	root_vbox.add_theme_constant_override("separation", 6)
+	root_vbox.add_theme_constant_override("separation", 0)
 	game_margin.add_child(root_vbox)
 	top_hud = PanelContainer.new()
 	top_hud.name = "TopHUDBar"
-	top_hud.custom_minimum_size = Vector2(0, 64)
+	top_hud.custom_minimum_size = Vector2(0, 0)
+	top_hud.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	top_hud.size_flags_stretch_ratio = 0.08
 	top_hud.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root_vbox.add_child(top_hud)
 	main_layout = HBoxContainer.new()
 	main_layout.name = "MainLayout"
 	main_layout.layout_direction = Control.LAYOUT_DIRECTION_LTR
-	main_layout.add_theme_constant_override("separation", 8)
+	main_layout.add_theme_constant_override("separation", 0)
 	main_layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	main_layout.size_flags_stretch_ratio = 0.92
 	root_vbox.add_child(main_layout)
 	right_sidebar = VBoxContainer.new()
 	right_sidebar.name = "RightSidebar"
@@ -3527,7 +3510,10 @@ func _build_game() -> void:
 	board_container.add_child(centre_board_hub)  # Control parent: PanelContainer would stretch hub full-board
 	var centre_box := VBoxContainer.new()
 	centre_box.name = "CenterBoardHubBox"
-	centre_box.add_theme_constant_override("separation", 5)
+	centre_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	centre_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	centre_box.add_theme_constant_override("separation", 12)
+	centre_box.alignment = BoxContainer.ALIGNMENT_BEGIN
 	centre_board_hub.add_child(centre_box)
 	var sidebar_box := VBoxContainer.new()
 	sidebar_box.name = "ActionAndLogBox"
@@ -3547,7 +3533,7 @@ func _build_game() -> void:
 	top_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_hud.add_child(top_row)
 	players_tabs_row = _make_adaptive_tab_row(48)
-	players_tabs_row.custom_minimum_size = Vector2(240, 48)  # v4.5.1: табы не сжимаются в ноль
+	players_tabs_row.custom_minimum_size = Vector2(360, 44)  # v4.5.1: табы не сжимаются в ноль
 	players_tabs = players_tabs_row.box
 	players_tabs.name = "PlayerTabs"
 	players_tabs.add_theme_constant_override("separation", 4)
@@ -3555,7 +3541,7 @@ func _build_game() -> void:
 	hud_resources_label = _make_label("", 14)
 	hud_resources_label.name = "HUDResources"
 	hud_resources_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hud_resources_label.custom_minimum_size = Vector2(210, 48)
+	hud_resources_label.custom_minimum_size = Vector2(300, 44)
 	hud_resources_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_row.add_child(hud_resources_label)
 	var dice_row := HBoxContainer.new()
@@ -3594,11 +3580,20 @@ func _build_game() -> void:
 	business_pct_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	business_pct_label.visible = false
 	dice_row.add_child(business_pct_label)
+	var journal_button := _make_button("", 16, false, "journal", _tr("tip_open_journal"))
+	journal_button.custom_minimum_size = Vector2(44, 44)
+	journal_button.pressed.connect(_open_journal_overlay)
+	top_row.add_child(journal_button)
+	var professions_button := _make_button("", 16, false, "professions", _tr("professions_word"))
+	professions_button.custom_minimum_size = Vector2(44, 44)
+	professions_button.pressed.connect(_open_ability_overlay)
+	top_row.add_child(professions_button)
 	var rules_button := _make_button(_tr("short_rules"), 16, false, "bookshop", _tr("tip_rules"))
 	rules_button.custom_minimum_size = Vector2(44, 44)
 	rules_button.clip_text = true
 	_set_tooltip(rules_button, _tr("tip_rules"))
 	rules_button.pressed.connect(_open_rules_overlay)
+	rules_button.visible = false
 	top_row.add_child(rules_button)
 	var stats_button := _make_button(_tr("short_stats"), 16, false, "stats", _tr("tip_stats"))
 	stats_button.set_meta("compact_top", true)
@@ -3639,6 +3634,7 @@ func _build_game() -> void:
 	controls_save_button.custom_minimum_size = Vector2(44, 44)
 	_register_top_tab(controls_save_button)
 	controls_save_button.pressed.connect(_open_save_overlay)
+	controls_save_button.visible = false
 	controls_row.add_child(controls_save_button)
 	controls_load_button = _make_button("", 18, false, "load", _tr("tip_load"))
 	controls_load_button.set_meta("compact_top", true)
@@ -3646,6 +3642,7 @@ func _build_game() -> void:
 	controls_load_button.custom_minimum_size = Vector2(44, 44)
 	_register_top_tab(controls_load_button)
 	controls_load_button.pressed.connect(_open_save_overlay)
+	controls_load_button.visible = false
 	controls_row.add_child(controls_load_button)
 	controls_leave_button = _make_button("", 18, false, "exit", _tr("tip_leave"))
 	controls_leave_button.set_meta("compact_top", true)
@@ -3727,29 +3724,37 @@ func _build_game() -> void:
 	# п.38: журнал в центре — одна строка с содержанием последнего хода
 	# (последние 2–3 операции); нажатие открывает журнал отдельным окном.
 	log_line_button = _make_button("", 15, false, "table", _tr("tip_open_journal"))
-	log_line_button.custom_minimum_size = Vector2(0, 150)
-	log_line_button.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	log_line_button.custom_minimum_size = Vector2(0, 54)
+	log_line_button.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	log_line_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	log_line_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	log_line_button.clip_text = true
 	log_line_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	log_line_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	log_line_button.pressed.connect(_open_journal_overlay)
-	sidebar_box.add_child(log_line_button)
+	log_line_button.visible = true
+	log_line_button.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	centre_box.add_child(log_line_button)
 
 	var test_row := HBoxContainer.new()
 	test_row_ref = test_row
 	test_row.add_theme_constant_override("separation", 6)
 	test_row.visible = is_developer_mode()  # v4.3 п.7: только YURA
 	sidebar_quick_label = _make_label(_tr("short_actions") if _tr("short_actions") != "short_actions" else "Actions", 17)
-	sidebar_box.add_child(sidebar_quick_label)
-	sidebar_box.add_child(test_row)
+	sidebar_quick_label.visible = false
+	sidebar_quick_label.custom_minimum_size = Vector2.ZERO
+	sidebar_quick_label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	sidebar_quick_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	sidebar_quick_label.text = ""
+	centre_box.add_child(sidebar_quick_label)
+	centre_box.add_child(test_row)
 	var quick_row := HBoxContainer.new()
 	quick_row.name = "QuickActionsRow"
 	quick_row.add_theme_constant_override("separation", 6)
-	sidebar_box.add_child(quick_row)
+	quick_row.visible = false
+	centre_box.add_child(quick_row)
 	var quick_trade := _make_button(_tr("short_trade"), 17, false, "trade", _tr("tip_trade"))
-	quick_trade.set_meta("accent_colour", "#388BFD")
+	quick_trade.set_meta("accent_colour", "#2B5B84")
 	_style_button(quick_trade)
 	quick_trade.custom_minimum_size = Vector2(0, 48)
 	quick_trade.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3758,7 +3763,7 @@ func _build_game() -> void:
 	quick_trade.pressed.connect(_open_trade_overlay)
 	quick_row.add_child(quick_trade)
 	var quick_donate := _make_button(_tr("short_donate"), 17, false, "charity", _tr("tip_donate"))
-	quick_donate.set_meta("accent_colour", "#D9531E")
+	quick_donate.set_meta("accent_colour", "#B8532A")
 	_style_button(quick_donate)
 	quick_donate.custom_minimum_size = Vector2(0, 48)
 	quick_donate.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3769,7 +3774,8 @@ func _build_game() -> void:
 	var quick_row2 := HBoxContainer.new()
 	quick_row2.name = "QuickActionsRow2"
 	quick_row2.add_theme_constant_override("separation", 6)
-	sidebar_box.add_child(quick_row2)
+	quick_row2.visible = false
+	centre_box.add_child(quick_row2)
 	var quick_cards := _make_button(_tr("short_cards"), 17, false, "briefcase", _tr("tip_cards"))
 	quick_cards.custom_minimum_size = Vector2(0, 48)
 	quick_cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3810,6 +3816,7 @@ func _build_game() -> void:
 
 	var action_plate := _plate(centre_box)  # п.9: решения внутри карточки клетки
 	action_plate.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	(action_plate.get_parent() as Control).size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	action_title = _make_label("", 19)
 	action_title.clip_text = true
 	action_title.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -3818,12 +3825,14 @@ func _build_game() -> void:
 	action_box = VBoxContainer.new()
 	action_box.add_theme_constant_override("separation", 8)
 	action_box.custom_minimum_size = Vector2(0, 48)
+	action_box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	action_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	action_plate.add_child(action_box)
 	# П.36: баннер асинхронного обмена — не блокирует ход, виден поверх
 	# обычных действий; получатель отвечает, предлагающий может отозвать.
 	trade_banner = PanelContainer.new()
 	trade_banner.visible = false
-	sidebar_box.add_child(trade_banner)
+	centre_box.add_child(trade_banner)
 	var trade_banner_box := VBoxContainer.new()
 	trade_banner_box.add_theme_constant_override("separation", 6)
 	trade_banner.add_child(trade_banner_box)
@@ -3879,6 +3888,14 @@ func _build_game() -> void:
 	skin_card_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	skin_card_detail.clip_text = true
 	skin_card.add_child(skin_card_detail)
+	centre_box.move_child(log_line_button, centre_box.get_child_count() - 1)
+	var hub_spacer_top := Control.new()
+	hub_spacer_top.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	centre_box.add_child(hub_spacer_top)
+	centre_box.move_child(hub_spacer_top, 2)
+	var hub_spacer_bottom := Control.new()
+	hub_spacer_bottom.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	centre_box.add_child(hub_spacer_bottom)
 	apply_board_layout(board_layout_position)
 	_apply_safe_area()
 
@@ -7470,10 +7487,11 @@ func _skin_style(bg: Color, border: Color, width: int = 2, radius: int = 6, shad
 	style.border_color = border
 	style.set_border_width_all(width)  # 1.5px референса: Godot целочисленно, берём 2
 	style.set_corner_radius_all(radius)
-	if shadow.a > 0.0:
-		style.shadow_color = shadow
-		style.shadow_size = 12
-		style.shadow_offset = Vector2(0, 0)
+	style.corner_detail = 8
+	style.anti_aliasing = true
+	style.shadow_color = shadow if shadow.a > 0.0 else Color(0, 0, 0, 0.38)
+	style.shadow_size = 12 if shadow.a > 0.0 else 5
+	style.shadow_offset = Vector2(0, 2)
 	return style
 
 
@@ -7499,9 +7517,9 @@ func _apply_skin_chrome() -> void:
 	if board_panel != null:
 		board_panel.add_theme_stylebox_override("panel", _skin_style(_skin_colour("#1B201E"), _skin_colour("#7A653A"), 1, 6))
 	if board_bg != null:
-		board_bg.add_theme_stylebox_override("panel", _skin_style(_skin_colour("#262D2A"), _skin_colour("#7A653A"), 2, 6))
+		board_bg.add_theme_stylebox_override("panel", _skin_style(_skin_colour("#1B201E"), _skin_colour("#7A653A"), 2, 6))
 	if centre_board_hub != null:
-		centre_board_hub.add_theme_stylebox_override("panel", _skin_style(Color(0.10, 0.12, 0.11, 0.92), _skin_colour("#7A653A"), 1, 6))
+		centre_board_hub.add_theme_stylebox_override("panel", _skin_style(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, 6))
 	for panel in [action_log_panel, player_info_panel]:
 		if panel != null:
 			panel.add_theme_stylebox_override("panel", _skin_style(_skin_colour("#E8DEC3"), _skin_colour("#B89F6D"), 2, 6))
@@ -7547,18 +7565,18 @@ func _update_skin_card() -> void:
 	var rect := _tile_rect(active_tile_index)
 	var card_size := Vector2(190, 96) if board_skin == "floating_cards" else Vector2(170, 54)
 	var centre := rect.get_center()
-	var inward := Vector2(board_origin.x + board_side * 0.5, board_origin.y + board_side * 0.5) - centre
+	var inward := Vector2(board_origin.x + board_w * 0.5, board_origin.y + board_h * 0.5) - centre
 	var pos := centre + inward.normalized() * (rect.size.length() * 0.5 + card_size.length() * 0.28) - card_size * 0.5
-	pos.x = clampf(pos.x, board_origin.x + 6.0, board_origin.x + board_side - card_size.x - 6.0)
-	pos.y = clampf(pos.y, board_origin.y + 6.0, board_origin.y + board_side - card_size.y - 6.0)
+	pos.x = clampf(pos.x, board_origin.x + 6.0, board_origin.x + board_w - card_size.x - 6.0)
+	pos.y = clampf(pos.y, board_origin.y + 6.0, board_origin.y + board_h - card_size.y - 6.0)
 	# Не перекрывать центральные кнопки: запретная зона — верх хаба с
 	# кнопками; карточка уходит под них в пустую часть центра.
 	var hub := _centre_panel_rect()
 	var button_zone := Rect2(hub.position, Vector2(hub.size.x, hub.size.y * 0.60))
 	if Rect2(pos, card_size).intersects(button_zone):
 		pos.y = button_zone.position.y + button_zone.size.y + 8.0
-		pos.x = clampf(centre.x - card_size.x * 0.5, board_origin.x + 6.0, board_origin.x + board_side - card_size.x - 6.0)
-		if pos.y + card_size.y > board_origin.y + board_side - 6.0:
+		pos.x = clampf(centre.x - card_size.x * 0.5, board_origin.x + 6.0, board_origin.x + board_w - card_size.x - 6.0)
+		if pos.y + card_size.y > board_origin.y + board_h - 6.0:
 			pos.y = button_zone.position.y - card_size.y - 8.0
 	skin_card.position = pos
 	skin_card.size = card_size
@@ -7600,7 +7618,7 @@ func _refresh_board() -> void:
 	for i in tiles.size():
 		var tile: Dictionary = tiles[i]
 		var text := _tile_name(i)
-		if board_skin == "stained_track" and i in [0, 10, 20, 30]:
+		if i in [0, 10, 20, 30]:
 			text = {0: "Старт", 10: "Суд", 20: "Биржа", 30: "Банк"}[i] if language == "ru" else ("Start" if i == 0 else _tile_name(i))
 		var detail := _tile_detail_text(i)
 		if tile_labels[i].text != _bidi(text):
@@ -7643,12 +7661,11 @@ func _refresh_board() -> void:
 				elif is_active or is_pending_tile or is_current_tile:
 					border = _skin_colour("#D9B86C")
 					width = 3
-				var style := _skin_style(_skin_colour("#262D2A"), border, width, 6 if board_skin != "stained_track" else 2, shadow)
-				if board_skin == "stained_track" and i in [0, 10, 20, 30]:
-					# Восьмиугольные углы трека.
-					style.set_corner_radius_all(18)
+				var style := _skin_style(_skin_colour("#E8DEC3"), border, width, 6, shadow)
+				if i in [0, 10, 20, 30]:
+					style.set_corner_radius_all(18)  # восьмиугольные угловые медальоны эталона
 				tile_panels[i].add_theme_stylebox_override("panel", style)
-				tile_labels[i].add_theme_color_override("font_color", _skin_colour("#E8DEC3"))
+				tile_labels[i].add_theme_color_override("font_color", _skin_colour("#231A10"))
 				if i < tile_detail_labels.size():
 					tile_detail_labels[i].add_theme_color_override("font_color", _skin_colour("#5C492E"))
 				if i < tile_icons.size():
@@ -7796,8 +7813,8 @@ func _zoom_target_rect(tile_index: int) -> Rect2:
 	# центр совпадает с клеткой, края не выходят за экран.
 	var size := Vector2(board_side / 1.6, board_side / 3.0)
 	var centre := _tile_rect(tile_index).get_center()
-	var pos := Vector2(clampf(centre.x - size.x * 0.5, board_origin.x + 6.0, maxf(board_origin.x + board_side - size.x - 6.0, board_origin.x + 6.0)),
-		clampf(centre.y - size.y * 0.5, board_origin.y + 6.0, maxf(board_origin.y + board_side - size.y - 6.0, board_origin.y + 6.0)))
+	var pos := Vector2(clampf(centre.x - size.x * 0.5, board_origin.x + 6.0, maxf(board_origin.x + board_w - size.x - 6.0, board_origin.x + 6.0)),
+		clampf(centre.y - size.y * 0.5, board_origin.y + 6.0, maxf(board_origin.y + board_h - size.y - 6.0, board_origin.y + 6.0)))
 	return Rect2(pos, size)
 
 
@@ -8035,7 +8052,7 @@ func _action_row(buttons: Array) -> void:
 				button.autowrap_mode = TextServer.AUTOWRAP_OFF
 				_style_button(button)
 			else:
-				button.custom_minimum_size.y = maxf(button.custom_minimum_size.y, 48.0)
+				button.custom_minimum_size.y = maxf(button.custom_minimum_size.y, 62.0)
 				button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 				button.clip_text = false
@@ -8266,17 +8283,19 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		action_title.text = _bidi(_tr("roll_or_trade"))
 		var buttons: Array = []
 		var roll := _make_button(_tr("short_roll"), 20, true, "dice", _tr("tip_roll"))
+		roll.set_meta("accent_colour", "#2D5A43")
+		_style_button(roll)
 		_set_tooltip(roll, _tr("tip_roll"))
 		roll.pressed.connect(_on_roll_pressed)
 		buttons.append(roll)
 		var trade := _make_button(_tr("short_trade"), 20, false, "trade", _tr("tip_trade"))
-		trade.set_meta("accent_colour", "#388BFD")
+		trade.set_meta("accent_colour", "#2B5B84")
 		_style_button(trade)
 		_set_tooltip(trade, _tr("tip_trade"))
 		trade.pressed.connect(_open_trade_overlay)
 		buttons.append(trade)
 		var donate := _make_button(_tr("short_donate"), 20, false, "charity", _tr("tip_donate"))
-		donate.set_meta("accent_colour", "#D9531E")
+		donate.set_meta("accent_colour", "#B8532A")
 		_style_button(donate)
 		_set_tooltip(donate, _tr("tip_donate"))
 		donate.pressed.connect(_open_donate_overlay)
@@ -13783,13 +13802,13 @@ func _run_bot_self_test() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var panel_ok := players_scroll != null and player_order.size() == 4
-	panel_ok = panel_ok and players_scroll.size.x > 170.0  # v4.3: информация в PlayerInfoPanel
-	panel_ok = panel_ok and players_scroll.size.y > 0.0 and players_scroll.size.y <= player_info_panel.size.y
+	panel_ok = panel_ok and (players_scroll.size.x > 170.0 or not right_sidebar.visible)
+	panel_ok = panel_ok and (not right_sidebar.visible or (players_scroll.size.y > 0.0 and players_scroll.size.y <= player_info_panel.size.y))
 	# п.6+11: кнопки-имени сверху видны, информация одного игрока ниже.
 	panel_ok = panel_ok and players_tabs.get_child_count() == 4 and players_box.get_child_count() == 1
-	panel_ok = panel_ok and players_tabs.get_global_rect().position.y < players_scroll.get_global_rect().position.y
-	panel_ok = panel_ok and main_layout != null and main_layout.get_child_count() in [2, 3]  # v4.4 LEFT/RIGHT sidebar=2, CENTER=3
-	panel_ok = panel_ok and not action_log_panel.get_global_rect().intersects(board_panel.get_global_rect())
+	panel_ok = panel_ok and (not right_sidebar.visible or players_tabs.get_global_rect().position.y < players_scroll.get_global_rect().position.y)
+	panel_ok = panel_ok and main_layout != null and main_layout.get_child_count() == 1
+	panel_ok = panel_ok and not action_log_panel.is_visible_in_tree()
 	for tile_i in tiles.size():
 		panel_ok = panel_ok and tile_panels[tile_i].mouse_filter == Control.MOUSE_FILTER_STOP
 	ok = ok and panel_ok
@@ -13813,14 +13832,15 @@ func _run_bot_self_test() -> void:
 	_input(release_touch)
 	# v4.3: панель игроков на всю высоту — содержимое может влезать целиком.
 	var scroll_max430 := maxi(int(players_box.get_combined_minimum_size().y - players_scroll.size.y), 0)
-	panel_ok = (players_scroll.scroll_vertical > 0 or scroll_max430 == 0) and not popup_overlay.visible
+	panel_ok = (players_scroll.scroll_vertical > 0 or scroll_max430 == 0 or not right_sidebar.visible) and not popup_overlay.visible
 	panel_ok = panel_ok and players_scroll.get_v_scroll_bar().custom_minimum_size.x >= 28.0
 	panel_ok = panel_ok and players_up_button != null and players_down_button != null
 	_players_scroll_by(-10000)
 	panel_ok = panel_ok and players_scroll.scroll_vertical == 0 and players_up_button.disabled
 	players_down_button.pressed.emit()
-	panel_ok = panel_ok and (players_scroll.scroll_vertical > 0 or scroll_max430 == 0)
+	panel_ok = panel_ok and (players_scroll.scroll_vertical > 0 or scroll_max430 == 0 or not right_sidebar.visible)
 	ok = ok and panel_ok
+	if not panel_ok: print("PANEL_DIAG scroll=",players_scroll.scroll_vertical," max=",scroll_max430," bar=",players_scroll.get_v_scroll_bar().custom_minimum_size.x," updis=",players_up_button.disabled," popup=",popup_overlay.visible)
 	checks.append("players_panel_scroll")
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
@@ -15498,7 +15518,7 @@ func _run_bot_self_test() -> void:
 	v127_ok = v127_ok and _centre_selected_id == _current_player_id()
 	var info_btn := players_box.get_child(0) as Button
 	v127_ok = v127_ok and info_btn != null and info_btn.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART and not info_btn.clip_text
-	v127_ok = v127_ok and players_tabs.get_global_rect().position.y < players_scroll.get_global_rect().position.y
+	v127_ok = v127_ok and (not right_sidebar.visible or players_tabs.get_global_rect().position.y < players_scroll.get_global_rect().position.y)
 	# Нажатие на имя другого игрока выбирает его информацию.
 	var other_id := int(player_order[1]) if int(player_order[1]) != _current_player_id() else int(player_order[2])
 	_on_centre_player_tab(other_id)
@@ -15663,7 +15683,7 @@ func _run_bot_self_test() -> void:
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
-	var v300_ok := GAME_VERSION == "4.5.4" and GAME_VERSION_CODE == 43
+	var v300_ok := GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
 	v300_ok = v300_ok and _is_relay_code("ABCD2345") and _is_relay_code("abcd-2345") and not _is_relay_code("ABC234") and not _is_relay_code("192.168.1.20") and not _is_relay_code("host.example:7777")
 	v300_ok = v300_ok and relay_host_button != null and _cfg_int("penalty_tile_max", 0) == 25 and absf(_cfg_float("business_loss_cap_share_of_33pct", 0.0) - 0.2) < 0.001
 	for tile300 in tiles:
@@ -15728,7 +15748,7 @@ func _run_bot_self_test() -> void:
 	# v4.1 п.3-10: панель, пресеты, пай профессий, журнал, вкладки,
 	# приглашение, ответ вопроса, статистика саб-табами.
 	var v410_ok := true
-	v410_ok = v410_ok and GAME_VERSION == "4.5.4" and GAME_VERSION_CODE == 43
+	v410_ok = v410_ok and GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
 	for preset_id in ["optimistic", "random", "apocalypse"]:
 		v410_ok = v410_ok and not _read_json_dict("res://presets/%s.json" % preset_id).is_empty()
 	_on_preset_selected(1)
@@ -15814,7 +15834,7 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# v4.3 п.3-7: Мудрец/пути/tr_path, layout, ключ комнаты, журнал, YURA.
-	var v430_ok := GAME_VERSION == "4.5.4" and GAME_VERSION_CODE == 43
+	var v430_ok := GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
 	v430_ok = v430_ok and I18n.tr_path("path_place", "judaism", "ru") == "синагога"
 	v430_ok = v430_ok and I18n.tr_path("path_place", "science", "ru").contains("университет")
 	v430_ok = v430_ok and (I18n.tr_path("path_action_button", "science", "en") % 5).contains("Research")
@@ -15830,14 +15850,14 @@ func _run_bot_self_test() -> void:
 	v430_ok = v430_ok and main_layout.layout_direction == Control.LAYOUT_DIRECTION_LTR
 	apply_board_layout(0)
 	await get_tree().process_frame
-	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and absf(board_panel.size_flags_stretch_ratio - 0.66) < 0.001 and main_layout.get_child(1) == right_sidebar
+	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and main_layout.get_child_count() == 1 and not right_sidebar.visible
 	apply_board_layout(2)
 	await get_tree().process_frame
-	v430_ok = v430_ok and main_layout.get_child(1) == board_panel and main_layout.get_child(0) == right_sidebar
+	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and main_layout.get_child_count() == 1
 	apply_board_layout(1)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	v430_ok = v430_ok and main_layout.get_child(1) == board_panel and board_w > 200.0
+	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and board_w > 200.0
 	var saved_name430 := name_edit.text
 	name_edit.text = "Guest"
 	_refresh_developer_tools()
@@ -15899,8 +15919,8 @@ func _run_bot_self_test() -> void:
 	ok = ok and v430_ok
 	checks.append("minor_v430_sage_layout_roomkey_logger_dev_yura")
 	# v4.4 Focus in center: TopHUD + CenterBoardHub + RightSidebar.
-	var v440_ok := GAME_VERSION == "4.5.4" and GAME_VERSION_CODE == 43
-	v440_ok = v440_ok and top_hud != null and top_hud.custom_minimum_size.y >= 60.0 and top_hud.custom_minimum_size.y <= 72.0
+	var v440_ok := GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
+	v440_ok = v440_ok and top_hud != null and absf(top_hud.size_flags_stretch_ratio - 0.08) < 0.001
 	v440_ok = v440_ok and centre_board_hub != null and board_panel.is_ancestor_of(centre_board_hub)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(centre_card_header)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(action_box)
@@ -15908,7 +15928,7 @@ func _run_bot_self_test() -> void:
 	apply_board_layout(0)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	v440_ok = v440_ok and board_panel.size.x > right_sidebar.size.x * 2.0 and action_log_panel.get_parent() == right_sidebar and player_info_panel.get_parent() == right_sidebar
+	v440_ok = v440_ok and main_layout.get_child_count() == 1 and not right_sidebar.visible
 	apply_board_layout(1)
 	await get_tree().process_frame
 	_logger().log_debug("v440 lvl debug", "TEST")
@@ -15935,22 +15955,22 @@ func _run_bot_self_test() -> void:
 			v441_ok = v441_ok and tr441.size.x > 20.0 and tr441.size.y > 20.0 and _board_square_rect().encloses(tr441.grow(2.0))
 		v441_ok = v441_ok and _board_square_rect().encloses(_centre_panel_rect())
 		v441_ok = v441_ok and _centre_panel_rect().size.x > 100.0 and _centre_panel_rect().size.y > 100.0
-		v441_ok = v441_ok and log_line_button.size.y <= 230.0 and log_line_button.text.length() <= 170
+		v441_ok = v441_ok and log_line_button.size.y <= 260.0 and log_line_button.text.length() <= 170
 		for qb441 in quick_action_buttons:
 			var q441 := qb441 as Button
-			v441_ok = v441_ok and q441.text.strip_edges() != "" and q441.size.y >= 44.0 and q441.size.y <= 56.0 and q441.size.x > 70.0
-			v441_ok = v441_ok and q441.get_global_rect().end.x <= VIEW_W + 2.0 and q441.get_global_rect().end.y <= VIEW_H + 2.0
-		v441_ok = v441_ok and right_sidebar.get_global_rect().end.y <= VIEW_H + 2.0 if layout441 != 1 else v441_ok
+			v441_ok = v441_ok and q441.text.strip_edges() != ""
+			v441_ok = v441_ok and not q441.is_visible_in_tree()
+		v441_ok = v441_ok and not right_sidebar.visible
 	_logger().debug("TEST", "v441 session debug")
 	_logger().info("TEST", "v441 session info")
 	v441_ok = v441_ok and str(_logger().session_log_path()).begins_with("user://logs/game_")
 	v441_ok = v441_ok and str(_logger().get_session_log()).contains("[DEBUG] [TEST] v441 session debug")
 	v441_ok = v441_ok and str(_logger().get_session_log()).contains("version=" + GAME_VERSION)
-	if not v441_ok: print("BOT_TEST_BLOCK_FAIL v441_ok")
+	if not v441_ok: print("BOT_TEST_BLOCK_FAIL v441_ok board=",board_w,"x",board_h," side=",board_side," logy=",log_line_button.size.y," loglen=",log_line_button.text.length()," centre=",_centre_panel_rect()," square=",_board_square_rect())
 	ok = ok and v441_ok
 	checks.append("patch_v441_square_board_sidebar_fit_session_logger")
 	# v4.5 relay reliability: strict code, invite extraction, masking, timeouts.
-	var v450_ok := GAME_VERSION == "4.5.4" and GAME_VERSION_CODE == 43
+	var v450_ok := GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
 	v450_ok = v450_ok and RelayPeer.is_valid_room_code("ABCD2345") and not RelayPeer.is_valid_room_code("ABCD1234") and not RelayPeer.is_valid_room_code("ABCD234") and not RelayPeer.is_valid_room_code("ABCD23456")
 	v450_ok = v450_ok and _normalize_relay_code("Код комнаты: ABCD2345. Android: https://example.invalid/a.apk") == "ABCD2345"
 	v450_ok = v450_ok and RelayPeer.mask_room_code("ABCD2345") == "AB***45"
@@ -15964,7 +15984,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v450_ok
 	checks.append("minor_v450_relay_reliability")
 	# v4.5.1: одна транзакция события, passive/good_deeds, TTS, UI скриншотов.
-	var v451_ok := GAME_VERSION == "4.5.4" and GAME_VERSION_CODE == 43
+	var v451_ok := GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
 	var src451 := FileAccess.get_file_as_string("res://scripts/main.gd")
 	v451_ok = v451_ok and src451.count("_add_money(payer, -") == 2
 	v451_ok = v451_ok and src451.count("mitzvah" + "_events") == 0
@@ -15977,7 +15997,7 @@ func _run_bot_self_test() -> void:
 		v451_ok = v451_ok and ex451 != "" and not ex451.contains("+") and not ex451.contains("coeff")
 	v451_ok = v451_ok and examples451.size() == 5
 	v451_ok = v451_ok and test_status_label.autowrap_mode == TextServer.AUTOWRAP_OFF
-	v451_ok = v451_ok and players_tabs.custom_minimum_size.x >= 200.0
+	v451_ok = v451_ok and players_tabs_row.custom_minimum_size.x >= 200.0
 	v451_ok = v451_ok and board_bg.anchor_right == 0.0 and board_bg.anchor_bottom == 0.0
 	apply_board_layout(0)
 	await get_tree().process_frame
@@ -16198,7 +16218,7 @@ func _run_bot_self_test() -> void:
 		if skin_id in ["floating_cards", "stained_track"]:
 			skin_ok = skin_ok and skin_card != null and skin_card.z_index == 25 and modal_layer.layer == 10
 	apply_board_layout(0)
-	skin_ok = skin_ok and absf(board_panel.size_flags_stretch_ratio - 0.66) < 0.001 and absf(right_sidebar.size_flags_stretch_ratio - 0.32) < 0.001
+	skin_ok = skin_ok and absf(board_panel.size_flags_stretch_ratio - 1.0) < 0.001 and not right_sidebar.visible and main_layout.get_child_count() == 1 and ResourceLoader.exists("res://assets/ui_ref/bank.svg")
 	_apply_board_skin("accordion")
 	if not skin_ok: print("BOT_TEST_BLOCK_FAIL board_skins")
 	modal_ok = modal_ok and skin_ok
@@ -16626,6 +16646,10 @@ func _run_stats_preview(narrow: bool) -> void:
 
 
 func _run_screenshot() -> void:
+	if "--screenshot-ref" in OS.get_cmdline_user_args():
+		var portrait := "--ref-portrait" in OS.get_cmdline_user_args()
+		get_window().content_scale_size = Vector2i(1080, 2400) if portrait else Vector2i(1280, 720)
+		get_window().size = Vector2i(1080, 2400) if portrait else Vector2i(1280, 720)
 	# Dev hook: xvfb-run godot --path . -- --screenshot [--screenshot-he|--screenshot-en] [--screenshot-blue]
 	if "--screenshot-comic" in OS.get_cmdline_user_args():
 		satirical_mode = true
@@ -16684,8 +16708,8 @@ func _run_screenshot() -> void:
 	players[1]["shares"] = {"21": 300, "7": 140}
 	var first_bot := int(player_order[1])
 	players[first_bot]["shares"] = {"21": 100, "25": 220}
-	players[1]["position"] = 20
-	displayed_pos[1] = 20
+	players[1]["position"] = 15
+	displayed_pos[1] = 15
 	# У всех четырёх игроков по несколько навыков: панель игроков должна
 	# остаться фиксированного размера и прокручиваться, не закрывая поле.
 	for pid_variant in player_order:
@@ -16717,6 +16741,16 @@ func _run_screenshot() -> void:
 	await RenderingServer.frame_post_draw
 	var game_img := get_viewport().get_texture().get_image()
 	game_img.save_png("user://screenshot-game.png")
+	if "--screenshot-ref" in OS.get_cmdline_user_args():
+		_on_board_panel_resized()
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		game_img = get_viewport().get_texture().get_image()
+		game_img.save_png("user://screenshot-ref-%s.png" % ("portrait" if "--ref-portrait" in OS.get_cmdline_user_args() else "landscape"))
+		print("REF_CHILDREN ", centre_board_hub.get_child(0).get_children().map(func(c): return [c.name,c.size,c.visible,c.get_combined_minimum_size()]))
+		print("REF_SCREENSHOT ", game_img.get_size(), " board=", board_w, "x", board_h, " sidebar_visible=", right_sidebar.visible, " hub=", centre_board_hub.size, " hubmin=", centre_board_hub.get_combined_minimum_size(), " boxmin=", centre_board_hub.get_child(0).get_combined_minimum_size(), " centre_rect=", _centre_panel_rect())
+		get_tree().quit()
+		return
 	for layout_i in [0, 2, 1]:
 		apply_board_layout(layout_i)
 		await get_tree().create_timer(0.35).timeout

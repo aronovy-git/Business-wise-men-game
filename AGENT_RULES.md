@@ -14,3 +14,7 @@ Visual PR Check: UI/visual PR screenshots all affected states/aspects, check lay
 Для UI-изменений: скриншоты всех затронутых состояний в 16:9, 20:9 и 4:3 (для статистики — модальное окно поверх активной клетки), сохранить в docs/pr_previews/ или артефакты, перечислить/приложить превью в PR и финальном отчёте с пояснениями, проверить слои, текст и табы.
 
 Visual previews: send to Yuri in WhatsApp/chat only, do not publish screenshots in public repo/PR. Do not bump version/build until Yuri says PR work finished.
+
+Все задания: сначала PR для учёта, чтобы проблема не потерялась; решение/merge/build по обсуждению.
+
+All tasks: first create PR for accounting so work is not forgotten; screenshots to Yuri in chat only, no public screenshots/APK/version bump unless Yuri confirms.

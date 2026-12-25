@@ -8,6 +8,7 @@ extends Control
 
 var icon_kind: String = "mitzvah"
 var icon_colour: Color = Color(0.15, 0.35, 0.55)
+static var _svg_cache: Dictionary = {}
 
 
 func set_icon(kind: String, colour: Color) -> void:
@@ -159,6 +160,15 @@ func _heart(centre: Vector2, scale_h: float, colour: Color) -> void:
 
 func _draw() -> void:
 	if size.x <= 0.0 or size.y <= 0.0:
+		return
+	# Эталонный набор: кастомные SVG с двойным контуром и золотым градиентом.
+	if not _svg_cache.has(icon_kind):
+		var path := "res://assets/ui_ref/%s.svg" % icon_kind
+		_svg_cache[icon_kind] = load(path) if ResourceLoader.exists(path) else null
+	var svg_texture: Texture2D = _svg_cache.get(icon_kind)
+	if svg_texture != null:
+		var side := minf(size.x, size.y)
+		draw_texture_rect(svg_texture, Rect2((size - Vector2(side, side)) * 0.5, Vector2(side, side)), false)
 		return
 	match icon_kind:
 		"start":
