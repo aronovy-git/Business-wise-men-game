@@ -7,3 +7,10 @@ MAJOR/MINOR релиз; POSTPONED голос/EOS; глобальный рефа�
 Ветка/PR, статус проверок и время, APK и что проверить на телефоне.
 
 Merge PR в main: автономно без особого разрешения Юрия (2026-12-25), максимум делать, при необходимости откат.
+
+Visual PR Check: UI/visual PR screenshots all affected states/aspects, check layers/text/tabs, attach previews to PR/final report with explanations.
+
+## Visual PR Check
+Для UI-изменений: скриншоты всех затронутых состояний в 16:9, 20:9 и 4:3 (для статистики — модальное окно поверх активной клетки), сохранить в docs/pr_previews/ или артефакты, перечислить/приложить превью в PR и финальном отчёте с пояснениями, проверить слои, текст и табы.
+
+Visual previews: send to Yuri in WhatsApp/chat only, do not publish screenshots in public repo/PR. Do not bump version/build until Yuri says PR work finished.
