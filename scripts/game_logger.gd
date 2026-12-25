@@ -22,17 +22,22 @@ var _match_path: String = ""
 var _session_file: FileAccess = null
 var _session_path: String = ""
 var _session_lines: Array[String] = []
+var disable_file_logging: bool = false  # --simulate: без файлов/flush/буфера
 
 
 func _ready() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load("user://settings.cfg") == OK:
 		min_level = clampi(int(cfg.get_value("developer", "log_level", LogLevel.INFO)), 0, 3)
+	if "--simulate" in OS.get_cmdline_user_args():
+		disable_file_logging = true
 	_open_session_log()
 	info("SYS", "GameLogger ready version=%s os=%s model=%s filter=%s+ session=%s" % [str(ProjectSettings.get_setting("application/config/version", "?")), OS.get_name(), OS.get_model_name(), LEVEL_NAMES[min_level], _session_path])
 
 
 func _open_session_log() -> void:
+	if disable_file_logging:
+		return
 	DirAccess.make_dir_recursive_absolute(SESSION_LOG_DIR)
 	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
 	_session_path = "%s/game_%s.log" % [SESSION_LOG_DIR, stamp]
@@ -92,6 +97,12 @@ func set_min_level(level: int) -> void:
 
 
 func _add(level: int, message: String, tag: String) -> void:
+	if disable_file_logging:
+		if level == LogLevel.WARNING:
+			push_warning(message)
+		elif level == LogLevel.ERROR:
+			push_error(message)
+		return
 	var now := Time.get_time_dict_from_system()
 	var stamp := "%02d:%02d:%02d" % [int(now.hour), int(now.minute), int(now.second)]
 	entries.append({
@@ -179,6 +190,8 @@ func get_filtered_logs(p_min_level: int, max_chars: int = 3500) -> String:
 
 
 func start_match_log(code: String) -> String:
+	if disable_file_logging:
+		return ""
 	end_match_log()
 	DirAccess.make_dir_recursive_absolute(MATCH_LOG_DIR)
 	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
