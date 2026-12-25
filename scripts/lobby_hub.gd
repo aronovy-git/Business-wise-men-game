@@ -5,7 +5,7 @@ extends Control
 ## authoritative for network/save/settings logic; this layer only
 ## presents and forwards actions.
 
-const STAGE := 3
+const STAGE := 4
 const BG := Color("#0E1311")
 const BG2 := Color("#121916")
 const CARD := Color("#16201C")
