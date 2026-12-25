@@ -28,7 +28,12 @@ func _draw() -> void:
 	style.border_color = border_colour
 	style.set_border_width_all(2)
 	style.set_corner_radius_all(int(minf(size.x, size.y) * 0.22))
+	style.shadow_color = Color(0, 0, 0, 0.4)
+	style.shadow_size = 5
+	style.shadow_offset = Vector2(0, 2)
 	draw_style_box(style, rect)
+	# объём: блик по верхнему краю
+	draw_rect(Rect2(rect.position + Vector2(4, 3), Vector2(rect.size.x - 8, rect.size.y * 0.28)), Color(1, 1, 1, 0.18))
 	if value <= 0:
 		# п.10: кубик ещё не брошен — красивый знак вопроса вместо пустоты.
 		var font := get_theme_default_font()
