@@ -358,6 +358,7 @@ var board_bg: Panel
 var centre_panel: PanelContainer
 var tile_panels: Array = []
 var tile_labels: Array = []
+var tile_detail_labels: Array = []  # детали активной клетки, fade по expand amount
 var tile_icons: Array = []
 var tile_strips: Array = []
 var top_tab_buttons: Array = []  # верхние табы: никогда не прячутся/не удаляются
@@ -365,6 +366,7 @@ var top_tab_group: ButtonGroup = null
 var active_tile_index: int = -1  # разжатая клетка текущего игрока
 var _tile_expand_amounts: Dictionary = {}  # tile index -> 0..1
 var _tile_scale_tween: Tween = null
+var _tile_step_busy: Dictionary = {}  # peer_id -> шаг фишки/твин ещё идёт
 var token_layer: Control
 # п.39: увеличение клетки при остановке фишки (~1/3 экрана, фон, не блокирует).
 var zoom_layer: Control
@@ -1635,6 +1637,7 @@ func _on_language_selected(index: int) -> void:
 	top_tab_buttons.clear()
 	top_tab_group = null
 	tile_labels.clear()
+	tile_detail_labels.clear()
 	tile_strips.clear()
 	token_nodes.clear()
 	_tile_style_keys.clear()
@@ -2516,7 +2519,9 @@ func _axis_weight(is_col: bool, axis_index: int) -> float:
 		var grid := _tile_grid_position(int(tile_index))
 		if (grid.x if is_col else grid.y) == axis_index:
 			amount = maxf(amount, float(_tile_expand_amounts[tile_index]))
-	return 1.0 + 1.25 * clampf(amount, 0.0, 1.0)
+	# Пассивный периметр компактнее центра; активная ось ровно в 2.4 раза шире пассивной.
+	var base := 0.86 if axis_index == 0 or axis_index == 10 else 1.0
+	return base * (1.0 + 1.4 * clampf(amount, 0.0, 1.0))
 
 
 func _axis_total(is_col: bool) -> float:
@@ -2650,35 +2655,43 @@ func _layout_board_tiles() -> void:
 		centre_board_hub.size = hub_rect.size
 	for i in tile_panels.size():
 		var rect := _tile_rect(i)
-		tile_panels[i].position = rect.position
-		tile_panels[i].size = rect.size
-		var is_active := i == active_tile_index
+		var amount := clampf(float(_tile_expand_amounts.get(i, 1.0 if i == active_tile_index else 0.0)), 0.0, 1.0)
+		var panel: Panel = tile_panels[i]
+		panel.position = rect.position
+		panel.size = rect.size
+		panel.z_index = 20 if i == active_tile_index else (10 + int(amount * 9.0) if amount > 0.01 else 0)
 		if i < tile_strips.size():
-			tile_strips[i].size = Vector2(rect.size.x, 16.0 if is_active else 8.0)
+			tile_strips[i].size = Vector2(rect.size.x, lerpf(6.0, 14.0, amount))
 		if i < tile_icons.size() and i < tile_labels.size():
 			var icon: Control = tile_icons[i]
 			var label: Label = tile_labels[i]
+			var icon_size := lerpf(13.0, 36.0, amount)
+			icon.position = Vector2(lerpf(2.0, 4.0, amount), lerpf(8.0, 18.0, amount))
+			icon.size = Vector2(icon_size, icon_size)
+			icon.modulate.a = lerpf(0.82, 1.0, amount)
 			label.clip_text = true
-			if is_active:
-				icon.position = Vector2(4.0, 20.0)
-				icon.size = Vector2(34.0, 34.0)
-				label.offset_left = 42.0
-				label.offset_right = -3.0
-				label.offset_top = 19.0
-				label.offset_bottom = -2.0
+			label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+			label.offset_left = lerpf(17.0, 44.0, amount)
+			label.offset_right = -3.0
+			label.offset_top = lerpf(7.0, 17.0, amount)
+			label.offset_bottom = lerpf(-1.0, -52.0, amount)
+			if amount > 0.65:
 				label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 				label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-				label.add_theme_font_size_override("font_size", 13)
 			else:
-				icon.position = Vector2(2.0, 10.0)
-				icon.size = Vector2(13.0, 13.0)
-				label.offset_left = 17.0
-				label.offset_right = -2.0
-				label.offset_top = 9.0
-				label.offset_bottom = -1.0
 				label.autowrap_mode = TextServer.AUTOWRAP_OFF
 				label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-				label.add_theme_font_size_override("font_size", 10)
+			label.add_theme_font_size_override("font_size", int(round(lerpf(10.0, 14.0, amount))))
+		if i < tile_detail_labels.size():
+			var detail: Label = tile_detail_labels[i]
+			detail.offset_left = lerpf(17.0, 8.0, amount)
+			detail.offset_right = -4.0
+			detail.offset_top = maxf(rect.size.y - lerpf(18.0, 54.0, amount), 24.0)
+			detail.offset_bottom = rect.size.y - 3.0
+			detail.visible = amount > 0.02 and detail.text != ""
+			detail.modulate.a = smoothstep(0.08, 0.92, amount)
+	if token_layer != null:
+		_sync_tokens()
 
 
 func _set_tile_expand_amount(value: float, tile_index: int) -> void:
@@ -2687,26 +2700,27 @@ func _set_tile_expand_amount(value: float, tile_index: int) -> void:
 	_sync_tokens()
 
 
-func _set_active_tile(tile_index: int, animate: bool = true) -> void:
+func _set_active_tile(tile_index: int, animate: bool = true) -> Tween:
 	if tile_index == active_tile_index and float(_tile_expand_amounts.get(tile_index, 0.0)) >= 0.99:
-		return
+		return null
 	var previous := active_tile_index
 	active_tile_index = tile_index
 	_tile_style_keys.clear()
 	if _tile_scale_tween != null and _tile_scale_tween.is_valid():
 		_tile_scale_tween.kill()
-	if not animate or tile_index < 0:
+	if not animate or tile_index < 0 or sim_fast:
 		_tile_expand_amounts.clear()
 		if tile_index >= 0:
 			_tile_expand_amounts[tile_index] = 1.0
 		_layout_board_tiles()
-		return
+		return null
 	_tile_scale_tween = create_tween().set_parallel(true)
 	if previous >= 0 and previous != tile_index:
-		_tile_scale_tween.tween_method(_set_tile_expand_amount.bind(previous), float(_tile_expand_amounts.get(previous, 1.0)), 0.0, 0.18)
-	var expand := _tile_scale_tween.tween_method(_set_tile_expand_amount.bind(tile_index), float(_tile_expand_amounts.get(tile_index, 0.0)), 1.0, 0.22)
+		var shrink := _tile_scale_tween.tween_method(_set_tile_expand_amount.bind(previous), float(_tile_expand_amounts.get(previous, 1.0)), 0.0, 0.16)
+		shrink.set_trans(Tween.TRANS_LINEAR).set_ease(Tween.EASE_IN_OUT)
+	var expand := _tile_scale_tween.tween_method(_set_tile_expand_amount.bind(tile_index), float(_tile_expand_amounts.get(tile_index, 0.0)), 1.0, 0.20)
 	expand.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-
+	return _tile_scale_tween
 
 func _build_ui() -> void:
 	touch_scrolls.clear()
@@ -3571,6 +3585,7 @@ func _build_game() -> void:
 	token_layer = Control.new()
 	token_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	token_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	token_layer.z_index = 30  # фишки поверх разжатой клетки (z=20)
 	board_container.add_child(token_layer)
 
 	# п.39: слой увеличения клетки поверх поля и центра, но под окнами;
@@ -3578,6 +3593,7 @@ func _build_game() -> void:
 	zoom_layer = Control.new()
 	zoom_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	zoom_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	zoom_layer.z_index = 40
 	board_container.add_child(zoom_layer)
 	zoom_panel = Panel.new()
 	zoom_panel.visible = false
@@ -3655,6 +3671,17 @@ func _build_board() -> void:
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		panel.add_child(label)
 		tile_labels.append(label)
+		var detail_label := _make_label("", 11)
+		detail_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
+		detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		detail_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+		detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		detail_label.clip_text = true
+		detail_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		detail_label.modulate.a = 0.0
+		detail_label.visible = false
+		panel.add_child(detail_label)
+		tile_detail_labels.append(detail_label)
 		if wide:
 			icon.position = Vector2(4.0, 16.0)
 			icon.size = Vector2(36.0, 40.0)
@@ -6973,11 +7000,39 @@ func _refresh_ui() -> void:
 		_show_standings()
 
 
+func _tile_detail_text(i: int) -> String:
+	var tile: Dictionary = tiles[i]
+	match str(tile.get("type", "")):
+		"enterprise":
+			var change_pct := int(enterprise_changes.get(str(i), 0))
+			var arrow := ""
+			if change_pct > 0:
+				arrow = " ▲%d%%" % change_pct
+			elif change_pct < 0:
+				arrow = " ▼%d%%" % absi(change_pct)
+			var detail := "%d%s · " % [_enterprise_value(i), arrow] + _tr("tile_stake_short") % int(tile.get("stake", 0))
+			var holders := _shareholders_text(i, true)
+			if holders != "":
+				detail += "\n" + holders
+			var owner := _majority_owner(i)
+			if owner > 0:
+				detail += "\n★ " + _display_name(owner)
+			return detail
+		"loss":
+			var detail := _tr("tile_loss") % int(tile.get("loss", 0))
+			if bool(tile.get("prison", false)):
+				detail += "\n" + _tr("tile_skip")
+			return detail
+		"mitzvah", "start":
+			return _tr("tile_mitzvah") % MITZVAH_ONLY_POINTS
+	return ""
+
+
 func _refresh_board() -> void:
 	if tile_panels.is_empty():
 		return
 	if board_container != null and board_container.size.x >= 50.0 and absf(board_side - minf(board_container.size.x, board_container.size.y)) > 2.0:
-		_on_board_panel_resized()  # v4.5.1: доска не должна исчезать после resize/layout
+		_on_board_panel_resized()
 	for _tp in tile_panels:
 		(_tp as Control).visible = true
 	if board_bg != null:
@@ -6985,72 +7040,39 @@ func _refresh_board() -> void:
 	if centre_board_hub != null:
 		centre_board_hub.visible = true
 	var current_id := _current_player_id()
-	if phase == "playing" and players.has(current_id) and anim_queues.get(current_id, []).is_empty():
+	if phase == "playing" and players.has(current_id) and anim_queues.get(current_id, []).is_empty() and not _tile_step_busy.get(current_id, false):
 		_set_active_tile(int(players[current_id].get("position", -1)), false)
 	for i in tiles.size():
 		var tile: Dictionary = tiles[i]
 		var text := _tile_name(i)
-		if i != active_tile_index:
-			if tile_labels[i].text != text:
-				tile_labels[i].text = _bidi(text)
-			var passive_key := "%s|passive|%s" % [theme_name, text]
-			if _tile_style_keys.size() <= i:
-				_tile_style_keys.resize(tiles.size())
-			if str(_tile_style_keys[i]) != passive_key:
-				_tile_style_keys[i] = passive_key
-				var passive_colour := _tile_type_colour(tile)
-				tile_strips[i].color = passive_colour
-				var passive_bg := _theme_colour("tile").lerp(passive_colour, 0.30)
-				tile_labels[i].add_theme_color_override("font_color", _readable_on(passive_bg))
-				if i < tile_icons.size():
-					tile_icons[i].set_icon(str(tile.get("icon", "")), passive_colour if _contrast_ratio(passive_colour, passive_bg) >= 3.0 else _readable_on(passive_bg))
-				tile_panels[i].add_theme_stylebox_override("panel", _panel_style(passive_bg, passive_colour, 1, 6))
-			continue
-		match str(tile.get("type", "")):
-			"enterprise":
-				var change_pct := int(enterprise_changes.get(str(i), 0))
-				var arrow := ""
-				if change_pct > 0:
-					arrow = " ▲%d%%" % change_pct
-				elif change_pct < 0:
-					arrow = " ▼%d%%" % absi(change_pct)
-				text += "\n%d%s · " % [_enterprise_value(i), arrow] + _tr("tile_stake_short") % int(tile.get("stake", 0))
-				var holders := _shareholders_text(i, true)
-				if holders != "":
-					text += "\n" + holders
-			"loss":
-				text += "\n" + _tr("tile_loss") % int(tile.get("loss", 0))
-				if bool(tile.get("prison", false)):
-					text += "\n" + _tr("tile_skip")
-			"mitzvah":
-				text += "\n" + _tr("tile_mitzvah") % MITZVAH_ONLY_POINTS
-			"start":
-				text += "\n" + _tr("tile_mitzvah") % MITZVAH_ONLY_POINTS
-		if tile_labels[i].text != text:
+		var detail := _tile_detail_text(i)
+		if tile_labels[i].text != _bidi(text):
 			tile_labels[i].text = _bidi(text)
+		if i < tile_detail_labels.size() and tile_detail_labels[i].text != _bidi(detail):
+			tile_detail_labels[i].text = _bidi(detail)
+		var is_active := i == active_tile_index
 		var is_current_tile := phase == "playing" and players.has(current_id) and int(players[current_id].get("position", -1)) == i
 		var is_pending_tile := int(pending.get("tile", -1)) == i and str(pending.get("kind", "")) in ["action", "question"]
-		var style_key := "%s|%.2f|%.2f|%s|%s" % [theme_name, contrast, brightness, "hot" if (is_pending_tile or is_current_tile) else "normal", text]
+		var style_key := "%s|%.2f|%.2f|%s|%s|%s" % [theme_name, contrast, brightness, "active" if is_active else "passive", text, detail]
 		if _tile_style_keys.size() <= i:
 			_tile_style_keys.resize(tiles.size())
 		if str(_tile_style_keys[i]) != style_key:
 			_tile_style_keys[i] = style_key
-			# п.26: цвет по содержанию — бизнес янтарный, праведность
-			# бирюзовый, штраф красный. Фон клетки — оттенок типа,
-			# текст/иконка — максимально контрастные к этому фону (п.25).
 			var type_colour := _tile_type_colour(tile)
 			tile_strips[i].color = type_colour
-			var tile_bg := _theme_colour("tile").lerp(type_colour, 0.30 if not (is_pending_tile or is_current_tile) else 0.48)
+			var tile_bg := _theme_colour("tile").lerp(type_colour, 0.48 if is_active else 0.30)
 			var tile_fg := _readable_on(tile_bg)
 			tile_labels[i].add_theme_color_override("font_color", tile_fg)
+			if i < tile_detail_labels.size():
+				tile_detail_labels[i].add_theme_color_override("font_color", tile_fg)
 			if i < tile_icons.size():
 				tile_icons[i].set_icon(str(tile.get("icon", "")), type_colour if _contrast_ratio(type_colour, tile_bg) >= 3.0 else tile_fg)
-			if is_pending_tile or is_current_tile:
-				tile_panels[i].add_theme_stylebox_override("panel", _panel_style(tile_bg, Color.html("#D4A72C"), 4, 10))
+			if is_active or is_pending_tile or is_current_tile:
+				tile_panels[i].add_theme_stylebox_override("panel", _panel_style(tile_bg, Color.html("#D4A72C"), 3, 10))
 			else:
-				tile_panels[i].add_theme_stylebox_override("panel", _panel_style(tile_bg, type_colour, 2, 6))
+				tile_panels[i].add_theme_stylebox_override("panel", _panel_style(tile_bg, type_colour, 1, 6))
+	_layout_board_tiles()
 	_sync_tokens()
-
 
 func _token_target_position(peer_id: int) -> Vector2:
 	# п.38: фишки у нижнего края клетки, шаг подстраивается под ширину,
@@ -7118,7 +7140,7 @@ func _sync_tokens() -> void:
 
 func _queue_token_animation(peer_id: int, new_position: int) -> void:
 	var is_bot_peer := players.has(peer_id) and bool(players[peer_id].get("is_bot", false))
-	if not token_animation_enabled or (is_bot_peer and not animate_bot_turns):
+	if sim_fast or not token_animation_enabled or (is_bot_peer and not animate_bot_turns):
 		displayed_pos[peer_id] = new_position
 		anim_queues[peer_id] = []
 		if token_nodes.has(peer_id):
@@ -7146,9 +7168,31 @@ func _queue_token_animation(peer_id: int, new_position: int) -> void:
 	anim_queues[peer_id] = queue
 
 
+func _advance_token_step(peer_id: int) -> void:
+	if _tile_step_busy.get(peer_id, false):
+		return
+	var queue: Array = anim_queues.get(peer_id, [])
+	if queue.is_empty():
+		return
+	_tile_step_busy[peer_id] = true
+	displayed_pos[peer_id] = int(queue.pop_front())
+	anim_queues[peer_id] = queue
+	var tween := _set_active_tile(int(displayed_pos[peer_id]), true)
+	if tween != null and tween.is_valid():
+		# Ждём твин, но с жёстким предохранителем: убитый/зависший твин не блокирует ход.
+		var finished := [false]
+		tween.finished.connect(func(): finished[0] = true, CONNECT_ONE_SHOT)
+		var wait_started := Time.get_ticks_msec()
+		while not finished[0] and Time.get_ticks_msec() - wait_started < 300:
+			await get_tree().process_frame
+	_tile_step_busy[peer_id] = false
+	if anim_queues.get(peer_id, []).is_empty() and token_animation_enabled and not sim_fast:
+		_zoom_pending[peer_id] = int(displayed_pos[peer_id])
+
+
 func _animate_tokens(delta: float) -> void:
 	anim_timer += delta
-	var step_due := anim_timer >= 0.17
+	var step_due := anim_timer >= 0.21
 	if step_due:
 		anim_timer = 0.0
 	for peer_id in token_nodes.keys():
@@ -7156,20 +7200,14 @@ func _animate_tokens(delta: float) -> void:
 		if not is_instance_valid(token):
 			continue
 		var queue: Array = anim_queues.get(peer_id, [])
-		if step_due and not queue.is_empty():
-			displayed_pos[peer_id] = int(queue.pop_front())
-			_set_active_tile(int(displayed_pos[peer_id]), true)
-			anim_queues[peer_id] = queue
-			if queue.is_empty() and token_animation_enabled:
-				_zoom_pending[int(peer_id)] = int(displayed_pos[peer_id])
+		if step_due and not queue.is_empty() and not _tile_step_busy.get(int(peer_id), false):
+			_advance_token_step(int(peer_id))
 		var target := _token_target_position(int(peer_id))
 		token.position = token.position.lerp(target, clampf(delta * 12.0, 0.0, 1.0))
-		# п.39: фишка остановилась — клетка увеличивается на фоне.
 		if _zoom_pending.has(int(peer_id)) and token.position.distance_to(target) < 8.0:
 			var zoom_tile := int(_zoom_pending[int(peer_id)])
 			_zoom_pending.erase(int(peer_id))
 			_show_tile_zoom(zoom_tile)
-
 
 func _zoom_target_rect(tile_index: int) -> Rect2:
 	# п.39: увеличенная клетка — примерно треть экрана по ширине и высоте,
@@ -14205,6 +14243,7 @@ func _run_bot_self_test() -> void:
 
 	# v1.21 п.37–39.
 	var v121_ok := true
+	var ok_before_v121 := ok
 	# 37: непрерывный процент, смягчение, схитрить случайно 0…убыток.
 	v121_ok = v121_ok and absf(PROFESSION_EVENT_CHANCE - 0.25) < 0.001 and absf(SERVICE_FEE_SCALE - 0.80) < 0.001
 	v121_ok = v121_ok and absf(BUSINESS_CASH_SHARE - 0.60) < 0.001
@@ -14241,8 +14280,8 @@ func _run_bot_self_test() -> void:
 	players[1]["shares"] = {}
 	# 38: геометрия — боковые/верхние клетки крупнее прежней сетки 116×65,
 	# центр компактнее прежних 1047×589 и не перекрывает клетки.
-	v121_ok = v121_ok and _tile_rect(15).size.x > 40.0
-	v121_ok = v121_ok and _tile_rect(25).size.y > 40.0
+	v121_ok = v121_ok and _tile_rect(15).size.x > 36.0  # компактный пассивный периметр
+	v121_ok = v121_ok and _tile_rect(25).size.y > 36.0
 	for tile_i in tiles.size():
 		v121_ok = v121_ok and Rect2(Vector2.ZERO, Vector2(board_w, board_h)).encloses(_tile_rect(tile_i))
 		v121_ok = v121_ok and tile_panels[tile_i].mouse_filter == Control.MOUSE_FILTER_STOP
@@ -14283,6 +14322,7 @@ func _run_bot_self_test() -> void:
 	_show_tile_zoom(25)
 	v121_ok = v121_ok and not zoom_active
 	token_animation_enabled = saved_anim
+	if not v121_ok or not ok_before_v121: print("BOT_TEST_DIAG v121 ok_before=", ok_before_v121, " v121=", v121_ok, " tile15=", _tile_rect(15), " tile25=", _tile_rect(25), " board=", board_w, "x", board_h, "/", board_side, " log=", log_line_button.visible, "/", log_line_button.custom_minimum_size, "/", log_line_button.text, " journal=", journal_overlay.visible, " zoom=", zoom_active, "/", zoom_panel.visible, "/", zoom_panel.size, " target=", _zoom_target_rect(25))
 	ok = ok and v121_ok
 	checks.append("soft_business_compact_centre_log_line_tile_zoom_v121")
 	if not ok and not has_meta("bot_test_first_fail"):
@@ -14757,7 +14797,7 @@ func _run_bot_self_test() -> void:
 	pending = {"kind": "action", "actor": 1, "tile": 21}
 	_refresh_ui()
 	v125_ok = v125_ok and centre_card_header.visible and centre_card_label.text.contains(_tile_name(21))
-	v125_ok = v125_ok and _tile_rect(15).size.x >= 40.0 and _tile_rect(25).size.y >= 40.0  # v4.3: доска в BoardPanel
+	v125_ok = v125_ok and _tile_rect(15).size.x >= 36.0 and _tile_rect(25).size.y >= 36.0  # v4.3: доска в BoardPanel
 	v125_ok = v125_ok and controls_save_button != null and controls_load_button != null and controls_leave_button != null
 	v125_ok = v125_ok and controls_save_button.get_parent() == controls_load_button.get_parent() and controls_load_button.get_parent() == controls_leave_button.get_parent()
 	_open_save_overlay()
@@ -15430,14 +15470,31 @@ func _run_bot_self_test() -> void:
 				var pressed_style := tb.get_theme_stylebox("pressed") as StyleBoxFlat
 				ui_ok = ui_ok and pressed_style != null and pressed_style.bg_color.a > 0.9
 			_hide_blocking_overlays(true)
+	_set_active_tile(-1, false)
+	var passive_rect := _tile_rect(15)
 	_set_active_tile(15, false)
 	_refresh_board()
 	await get_tree().process_frame
 	var active_rect := _tile_rect(15)
-	var passive_rect := _tile_rect(25)
-	ui_ok = ui_ok and active_rect.size.x > passive_rect.size.x * 1.5 and active_rect.size.y > passive_rect.size.y * 1.5
+	ui_ok = ui_ok and active_rect.size.x > passive_rect.size.x * 2.0 and active_rect.size.x < passive_rect.size.x * 2.6 and active_rect.size.y > passive_rect.size.y * 2.0 and active_rect.size.y < passive_rect.size.y * 2.6
 	ui_ok = ui_ok and tile_labels[25].autowrap_mode == TextServer.AUTOWRAP_OFF and tile_labels[25].text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS
-	ui_ok = ui_ok and tile_labels[15].text.contains("\n") and not tile_labels[25].text.contains("\n")
+	ui_ok = ui_ok and not tile_labels[15].text.contains("\n") and not tile_labels[25].text.contains("\n")
+	ui_ok = ui_ok and tile_detail_labels.size() == 40 and tile_detail_labels[15].text != "" and tile_detail_labels[15].modulate.a > 0.95 and tile_detail_labels[25].modulate.a < 0.05
+	ui_ok = ui_ok and tile_panels[15].z_index == 20 and tile_panels[25].z_index == 0 and token_layer.z_index > tile_panels[15].z_index
+	var active_tile_style := tile_panels[15].get_theme_stylebox("panel") as StyleBoxFlat
+	ui_ok = ui_ok and active_tile_style != null and active_tile_style.border_color == Color.html("#D4A72C") and active_tile_style.get_border_width(SIDE_LEFT) == 3
+	# Анимация шага: промежуточное состояние fade/геометрии и завершение без зависания.
+	_set_active_tile(16, true)
+	await get_tree().create_timer(0.08).timeout
+	var mid_amount := float(_tile_expand_amounts.get(16, 0.0))
+	ui_ok = ui_ok and mid_amount > 0.05 and mid_amount < 1.0 and tile_detail_labels[16].modulate.a > 0.0 and tile_detail_labels[16].modulate.a < 1.0
+	await get_tree().create_timer(0.25).timeout
+	ui_ok = ui_ok and float(_tile_expand_amounts.get(16, 0.0)) >= 0.99 and float(_tile_expand_amounts.get(15, 1.0)) <= 0.01
+	for ti_mid in tiles.size():
+		for tj_mid in range(ti_mid + 1, tiles.size()):
+			ui_ok = ui_ok and not _tile_rect(ti_mid).grow(-1.0).intersects(_tile_rect(tj_mid).grow(-1.0))
+	_set_active_tile(15, false)
+	_refresh_board()
 	for ti_ui in tiles.size():
 		for tj_ui in range(ti_ui + 1, tiles.size()):
 			ui_ok = ui_ok and not _tile_rect(ti_ui).grow(-1.0).intersects(_tile_rect(tj_ui).grow(-1.0))
@@ -15451,9 +15508,10 @@ func _run_bot_self_test() -> void:
 	ui_ok = ui_ok and central_style != null and central_style.bg_color == Color.html("#1B5E20") and central_style.border_color == Color.html("#D4A72C")
 	ui_ok = ui_ok and central_style.get_border_width(SIDE_LEFT) == 2 and central_style.get_corner_radius(CORNER_TOP_LEFT) == 10 and central_style.shadow_size == 4
 	central_probe.queue_free()
-	if not ui_ok: print("BOT_TEST_BLOCK_FAIL central_tile_tabs active=", active_rect, " passive=", passive_rect, " tabs=", top_tab_buttons.size())
+	if not ui_ok: print("BOT_TEST_BLOCK_FAIL central_tile_tabs active=", active_rect, " passive=", passive_rect, " tabs=", top_tab_buttons.size(), " detail15=", tile_detail_labels[15].modulate.a, "/", tile_detail_labels[15].text, " detail25=", tile_detail_labels[25].modulate.a, " z=", tile_panels[15].z_index, "/", tile_panels[25].z_index, "/", token_layer.z_index, " amounts=", _tile_expand_amounts, " central=", central_probe.custom_minimum_size, "/", central_probe.size_flags_vertical, " mid=", mid_amount, " label25=", tile_labels[25].autowrap_mode, "/", tile_labels[25].text_overrun_behavior, " style=", active_tile_style.border_color, "/", active_tile_style.get_border_width(SIDE_LEFT))
 	ok = ok and ui_ok
 	checks.append("fix_central_buttons_tile_scale_top_tabs")
+	checks.append("fix_dynamic_tiles_step_animation")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
