@@ -15160,6 +15160,24 @@ func _run_bot_self_test() -> void:
 	if not lang_leak_ok: print("BOT_TEST_BLOCK_FAIL lang_leak tile_icons=", tile_icons.size())
 	ok = ok and lang_leak_ok
 	checks.append("fix_lang_leak_double_switch")
+	# Чистка артефактов автозамены «очки» -> «мудрость» во всех словарях.
+	var i18n_clean_ok := true
+	var scan_stack: Array = [I18n.STRINGS, I18n.COMIC, RulesText.RULES]
+	while not scan_stack.is_empty():
+		var scan_node: Variant = scan_stack.pop_back()
+		if scan_node is Dictionary:
+			for scan_value in (scan_node as Dictionary).values():
+				scan_stack.append(scan_value)
+		elif scan_node is Array:
+			for scan_value in scan_node as Array:
+				scan_stack.append(scan_value)
+		elif scan_node is String:
+			for bad_sub in ["חוכמה החוכמה", "חוכמהי", "мудростьный", "мудреци"]:
+				if (scan_node as String).contains(bad_sub):
+					i18n_clean_ok = false
+	if not i18n_clean_ok: print("BOT_TEST_BLOCK_FAIL i18n_cleanup_duplicates")
+	ok = ok and i18n_clean_ok
+	checks.append("chore_i18n_cleanup_duplicates")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
