@@ -8432,8 +8432,47 @@ func _is_relay_code(text: String) -> bool:
 	return RelayPeer.is_valid_room_code(_normalize_relay_code(text))
 
 
+func _handle_relay_room_collision() -> bool:
+	# Коллизия кода: в комнате уже есть другой хост. На этапе лобби хост
+	# автоматически перегенерирует код и пересоздаёт комнату.
+	if not is_host or phase != "lobby" or relay_room_code == "":
+		return false
+	var old_code := relay_room_code
+	var new_code := _make_relay_room_code()
+	while new_code == old_code:
+		new_code = _make_relay_room_code()
+	_logger().warn("NET", "relay room collision old=%s new=%s, regenerating" % [_masked_room_code(old_code), _masked_room_code(new_code)])
+	relay_room_code = new_code
+	relay_broker_reached = false
+	if multiplayer.multiplayer_peer != null:
+		multiplayer.multiplayer_peer.close()
+		multiplayer.multiplayer_peer = null
+	var peer = RelayPeer.new()
+	peer.relay_status.connect(_on_relay_status)
+	var err: int = peer.create_host(relay_room_code)
+	if err != OK:
+		_logger().log_error("relay host recreate failed err=%d" % err, "NET")
+		relay_room_code = ""
+		_set_status(_tr("relay_error_broker"))
+		return true
+	multiplayer.multiplayer_peer = peer
+	is_connected = true
+	is_connecting = false
+	if local_ip_label != null:
+		local_ip_label.text = _bidi(_tr("relay_room_code") % relay_room_code)
+	DisplayServer.clipboard_set(relay_room_code)
+	DisplayServer.screen_set_keep_on(true)
+	_set_status(_tr("relay_stage_broker"))
+	_sync_lobby_bots()
+	_broadcast_state()
+	_refresh_ui()
+	return true
+
+
 func _on_relay_status(text: String) -> void:
 	relay_status_text = text
+	if text == "another_host_in_room" and _handle_relay_room_collision():
+		return
 	if text.begins_with("error") or text.begins_with("disconnected") or text == "another_host_in_room":
 		_logger().log_error("relay status " + _mask_codes_in_text(text) + " room=" + _masked_room_code(), "NET")
 	else:
@@ -15194,6 +15233,14 @@ func _run_bot_self_test() -> void:
 	if not perf_ok: print("BOT_TEST_BLOCK_FAIL perf_stylebox_cache")
 	ok = ok and perf_ok
 	checks.append("perf_fast_simulations_stylebox_cache")
+	phase = "lobby"
+	is_host = true
+	relay_room_code = "ABCD2345"
+	var collision_ok := _handle_relay_room_collision() and relay_room_code != "" and relay_room_code != "ABCD2345" and RelayPeer.is_valid_room_code(relay_room_code)
+	_reset_to_lobby()
+	if not collision_ok: print("BOT_TEST_BLOCK_FAIL relay_room_collision")
+	ok = ok and collision_ok
+	checks.append("fix_relay_room_collision")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
