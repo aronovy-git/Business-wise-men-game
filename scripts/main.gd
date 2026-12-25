@@ -13,8 +13,9 @@ extends Control
 ## - Поиск хоста в локальной сети — UDP broadcast (порт 7778) в лобби;
 ##   ручной ввод IP всегда работает как запасной вариант.
 
-const GAME_VERSION := "4.5.1"
-const GAME_VERSION_CODE := 40
+const BotAI := preload("res://scripts/bot_ai.gd")
+const GAME_VERSION := "4.5.2"
+const GAME_VERSION_CODE := 41
 # п.47: адрес маленького файла последней версии (JSON или текст вида
 # "1.24 https://.../wifi-board-game-debug.apk"). Пусто = проверка
 # выключена и игра работает полностью офлайн; родитель при каждой
@@ -10441,15 +10442,9 @@ func _bot_accepts_counter(actor: int) -> bool:
 	var price_pct := int(pending.get("price_pct", 100))
 	var tile_index := int(pending.get("tile", -1))
 	var money := int(players[actor].get("money", 0)) if players.has(actor) else 0
-	if cost > money:
-		return false
 	var base := maxi(_enterprise_base_value(tile_index), 1)
 	var becomes_owner := (_shares_of(actor, tile_index) + _buy_nominal(tile_index, int(pending.get("percent", 0)))) * 2 > base
-	if becomes_owner:
-		return price_pct <= 130
-	if str(players[actor].get("role", "")) == "businessman" and _choice_level(actor, "profession") < 1800:
-		return price_pct <= 120 and money - cost >= 300
-	return price_pct <= 108 and money - cost >= 500
+	return BotAI.accepts_counter(cost, price_pct, money, becomes_owner, players.has(actor) and str(players[actor].get("role", "")) == "businessman", _choice_level(actor, "profession"))
 
 
 func _bot_buy_percent(actor: int) -> int:
@@ -10475,14 +10470,9 @@ func _bot_buy_percent(actor: int) -> int:
 				break
 	if owned == 0 and not ability_match:
 		return 0
-	var target_pct := 55
-	var needed_pct := int(ceil(100.0 * float(maxi(int(round(float(base) * float(target_pct) / 100.0)) - owned, 0)) / float(base)))
+	var needed_pct := BotAI.needed_percent(base, owned)
 	var laps_left := total_laps - int(players[actor].get("laps", 0))
-	var reserve := 600 if laps_left <= 1 else (900 if laps_left <= 3 else 1300)
-	if ability_match or owned * 4 >= base:
-		reserve = maxi(reserve - 250, 400)
-	if wants_shares and laps_left > 1 and owned > 0:
-		reserve = maxi(reserve - 150, 600)  # добираем акции к порогу профессии (п.20)
+	var reserve := BotAI.buy_reserve(laps_left, ability_match, owned, base, wants_shares)
 	if laps_left <= 1 and owned + _buy_nominal(tile_index, 33) <= base / 2:
 		return 0
 	var budget := int(players[actor].get("money", 0)) - reserve
@@ -10681,20 +10671,9 @@ func _host_trial(peer_id: int, withstand: bool) -> void:
 
 
 func _bot_withstands_trial(actor: int) -> bool:
-	# Праведник почти всегда стоит; Бизнесмен при крупном убытке часто
-	# хитрит. п.44: чем больше наказание за обман (высокий рейтинг),
-	# тем охотнее бот стоит; грешнику с малым наказанием хитрить легче.
 	var loss := int(pending.get("loss", 0))
 	var cheat_points := int(pending.get("points_cheat", absi(TRIAL_CHEAT_POINTS)))
-	var prob := 0.80
-	if str(players[actor].get("role", "")) == "sage":
-		prob = 0.85
-	elif loss >= 150:
-		prob = 0.50
-	elif loss >= 80:
-		prob = 0.65
-	prob = clampf(prob + float(cheat_points - 6) * 0.02, 0.05, 0.97)
-	return randf() < prob
+	return BotAI.withstands_trial(str(players[actor].get("role", "")), loss, cheat_points)
 
 func _add_mitzvah_points(peer_id: int, gain: int, source: String = "questions") -> Array:
 	# Очки за заповедь: без контракта все игроку; по контракту делятся
@@ -11000,11 +10979,8 @@ func _bot_trade_accepts(recipient: int, offer: Dictionary = {}) -> bool:
 		var proposer := int(offer.get("proposer", -1))
 		gives_majority = (_shares_of(proposer, get_tile) + get_amount) * 2 > int(tiles[get_tile].get("value", 0))
 	var give_tile := int(offer.get("give_tile", -1))
-	if give_tile >= 0 and give_amount > 0 and (_shares_of(recipient, give_tile) + give_amount) * 2 > int(tiles[give_tile].get("value", 0)):
-		return received >= given * 0.95
-	if gives_majority:
-		return received >= given * 1.15
-	return received >= given * 1.05
+	var recipient_majority := give_tile >= 0 and give_amount > 0 and (_shares_of(recipient, give_tile) + give_amount) * 2 > int(tiles[give_tile].get("value", 0))
+	return BotAI.trade_accepts(received, given, recipient_majority, gives_majority)
 
 
 func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -> bool:
@@ -11102,10 +11078,7 @@ func _bot_accepts_contract_end(actor: int) -> bool:
 	var worker := int(pending.get("worker", -1))
 	if not players.has(worker):
 		return false
-	if actor == worker:
-		return int(players[worker].get("money", 0)) > 200
-	# Работодатель-бот соглашается, если работник платёжеспособен или срок почти истёк.
-	return int(players[worker].get("money", 0)) >= 500 or int(players[worker].get("contract_laps_left", 0)) <= 1 or randf() < 0.25
+	return BotAI.accepts_contract_end(actor == worker, int(players[worker].get("money", 0)), int(players[worker].get("contract_laps_left", 0)))
 
 
 func _host_break_contract(peer_id: int) -> void:
@@ -14771,7 +14744,7 @@ func _run_bot_self_test() -> void:
 	# v2.0 MAJOR: версия, контрпредложение, интернет-код, озвучка,
 	# золотые иконки, групповая статистика, конфессии везде.
 	var v200_ok := true
-	v200_ok = v200_ok and GAME_VERSION == "4.5.1" and GAME_VERSION_CODE == 40
+	v200_ok = v200_ok and GAME_VERSION == "4.5.2" and GAME_VERSION_CODE == 41
 	v200_ok = v200_ok and _version_compatible("4.5") and _version_compatible("4.5.9") and not _version_compatible("4.4")
 	v200_ok = v200_ok and not _version_compatible("3.0") and not _version_compatible("2.1") and not _version_compatible("4.2") and not _version_compatible("")
 	v200_ok = v200_ok and _parse_host_code("example.ddns.net:7777") == ["example.ddns.net", 7777]
@@ -14855,7 +14828,7 @@ func _run_bot_self_test() -> void:
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
-	var v300_ok := GAME_VERSION == "4.5.1" and GAME_VERSION_CODE == 40
+	var v300_ok := GAME_VERSION == "4.5.2" and GAME_VERSION_CODE == 41
 	v300_ok = v300_ok and _is_relay_code("ABCD2345") and _is_relay_code("abcd-2345") and not _is_relay_code("ABC234") and not _is_relay_code("192.168.1.20") and not _is_relay_code("host.example:7777")
 	v300_ok = v300_ok and relay_host_button != null and _cfg_int("penalty_tile_max", 0) == 25 and absf(_cfg_float("business_loss_cap_share_of_33pct", 0.0) - 0.2) < 0.001
 	for tile300 in tiles:
@@ -14920,7 +14893,7 @@ func _run_bot_self_test() -> void:
 	# v4.1 п.3-10: панель, пресеты, пай профессий, журнал, вкладки,
 	# приглашение, ответ вопроса, статистика саб-табами.
 	var v410_ok := true
-	v410_ok = v410_ok and GAME_VERSION == "4.5.1" and GAME_VERSION_CODE == 40
+	v410_ok = v410_ok and GAME_VERSION == "4.5.2" and GAME_VERSION_CODE == 41
 	for preset_id in ["optimistic", "random", "apocalypse"]:
 		v410_ok = v410_ok and not _read_json_dict("res://presets/%s.json" % preset_id).is_empty()
 	_on_preset_selected(1)
@@ -15006,7 +14979,7 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# v4.3 п.3-7: Мудрец/пути/tr_path, layout, ключ комнаты, журнал, YURA.
-	var v430_ok := GAME_VERSION == "4.5.1" and GAME_VERSION_CODE == 40
+	var v430_ok := GAME_VERSION == "4.5.2" and GAME_VERSION_CODE == 41
 	v430_ok = v430_ok and I18n.tr_path("path_place", "judaism", "ru") == "синагога"
 	v430_ok = v430_ok and I18n.tr_path("path_place", "science", "ru").contains("университет")
 	v430_ok = v430_ok and (I18n.tr_path("path_action_button", "science", "en") % 5).contains("Research")
@@ -15091,7 +15064,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v430_ok
 	checks.append("minor_v430_sage_layout_roomkey_logger_dev_yura")
 	# v4.4 Focus in center: TopHUD + CenterBoardHub + RightSidebar.
-	var v440_ok := GAME_VERSION == "4.5.1" and GAME_VERSION_CODE == 40
+	var v440_ok := GAME_VERSION == "4.5.2" and GAME_VERSION_CODE == 41
 	v440_ok = v440_ok and top_hud != null and top_hud.custom_minimum_size.y >= 60.0 and top_hud.custom_minimum_size.y <= 72.0
 	v440_ok = v440_ok and centre_board_hub != null and board_panel.is_ancestor_of(centre_board_hub)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(centre_card_header)
@@ -15137,12 +15110,12 @@ func _run_bot_self_test() -> void:
 	_logger().info("TEST", "v441 session info")
 	v441_ok = v441_ok and str(_logger().session_log_path()).begins_with("user://logs/game_")
 	v441_ok = v441_ok and str(_logger().get_session_log()).contains("[DEBUG] [TEST] v441 session debug")
-	v441_ok = v441_ok and str(_logger().get_session_log()).contains("version=4.5.1")
+	v441_ok = v441_ok and str(_logger().get_session_log()).contains("version=" + GAME_VERSION)
 	if not v441_ok: print("BOT_TEST_BLOCK_FAIL v441_ok")
 	ok = ok and v441_ok
 	checks.append("patch_v441_square_board_sidebar_fit_session_logger")
 	# v4.5 relay reliability: strict code, invite extraction, masking, timeouts.
-	var v450_ok := GAME_VERSION == "4.5.1" and GAME_VERSION_CODE == 40
+	var v450_ok := GAME_VERSION == "4.5.2" and GAME_VERSION_CODE == 41
 	v450_ok = v450_ok and RelayPeer.is_valid_room_code("ABCD2345") and not RelayPeer.is_valid_room_code("ABCD1234") and not RelayPeer.is_valid_room_code("ABCD234") and not RelayPeer.is_valid_room_code("ABCD23456")
 	v450_ok = v450_ok and _normalize_relay_code("Код комнаты: ABCD2345. Android: https://example.invalid/a.apk") == "ABCD2345"
 	v450_ok = v450_ok and RelayPeer.mask_room_code("ABCD2345") == "AB***45"
@@ -15156,7 +15129,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v450_ok
 	checks.append("minor_v450_relay_reliability")
 	# v4.5.1: одна транзакция события, passive/good_deeds, TTS, UI скриншотов.
-	var v451_ok := GAME_VERSION == "4.5.1" and GAME_VERSION_CODE == 40
+	var v451_ok := GAME_VERSION == "4.5.2" and GAME_VERSION_CODE == 41
 	var src451 := FileAccess.get_file_as_string("res://scripts/main.gd")
 	v451_ok = v451_ok and src451.count("_add_money(payer, -") == 2
 	v451_ok = v451_ok and src451.count("mitzvah" + "_events") == 0
@@ -15241,6 +15214,12 @@ func _run_bot_self_test() -> void:
 	if not collision_ok: print("BOT_TEST_BLOCK_FAIL relay_room_collision")
 	ok = ok and collision_ok
 	checks.append("fix_relay_room_collision")
+	var bot_ai_ok := BotAI.accepts_counter(100, 130, 1000, true, false, 0) and not BotAI.accepts_counter(100, 131, 1000, true, false, 0)
+	bot_ai_ok = bot_ai_ok and BotAI.trade_accepts(105.0, 100.0, false, false) and not BotAI.trade_accepts(104.0, 100.0, false, false)
+	bot_ai_ok = bot_ai_ok and BotAI.withstand_probability("sage", 0, 6) == 0.85 and BotAI.needed_percent(1000, 0) == 55
+	if not bot_ai_ok: print("BOT_TEST_BLOCK_FAIL bot_ai_extract")
+	ok = ok and bot_ai_ok
+	checks.append("refactor_bot_ai_extract")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
