@@ -1622,6 +1622,9 @@ func _on_language_selected(index: int) -> void:
 	themed_buttons.clear()
 	themed_edits.clear()
 	tile_panels.clear()
+	tile_icons.clear()
+	quick_action_buttons.clear()
+	match_log_checks.clear()
 	tile_labels.clear()
 	tile_strips.clear()
 	token_nodes.clear()
@@ -14919,7 +14922,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v410_ok
 	checks.append("minor_v410_panel_presets_pie_log_tabs_invite_question_stats")
 	# v4.2: две дизайн-темы + UX (dim 0.65, иерархия кнопок, отступы).
-	var v420_ok := GAME_VERSION in ["4.2", "4.3", "4.4", "4.5"] and GAME_VERSION_CODE >= 35
+	var v420_ok := GAME_VERSION_CODE >= 35
 	v420_ok = v420_ok and THEME_ORDER.has("neo") and THEME_ORDER.has("parchment") and THEMES.size() == 7
 	v420_ok = v420_ok and str(THEMES["neo"]["bg"]) == "#0D1117" and str(THEMES["neo"]["accent"]) == "#2EA043" and str(THEMES["neo"]["accent2"]) == "#D4A72C" and int(THEMES["neo"]["radius"]) == 8
 	v420_ok = v420_ok and str(THEMES["parchment"]["bg"]) == "#2B2118" and str(THEMES["parchment"]["panel"]) == "#F5EEDB" and str(THEMES["parchment"]["accent2"]) == "#B8860B"
@@ -15109,7 +15112,8 @@ func _run_bot_self_test() -> void:
 	# v4.5.1: одна транзакция события, passive/good_deeds, TTS, UI скриншотов.
 	var v451_ok := GAME_VERSION == "4.5.1" and GAME_VERSION_CODE == 40
 	var src451 := FileAccess.get_file_as_string("res://scripts/main.gd")
-	v451_ok = v451_ok and src451.count("_add_money(payer, -") == 2  # код + сама строка проверки and src451.count("mitzvah" + "_events") == 2  # код + сама строка проверки
+	v451_ok = v451_ok and src451.count("_add_money(payer, -") == 2
+	v451_ok = v451_ok and src451.count("mitzvah" + "_events") == 0
 	v451_ok = v451_ok and src451.contains('"passive_income_in"') and src451.contains('"good_deeds_events"')
 	v451_ok = v451_ok and _tts_clean("money_business_in player=1001 coeff delta +5 -3 2130 -> 2149 Книжный маг.").find("money_") < 0
 	v451_ok = v451_ok and _tts_clean("Книжный маг. +5").contains("Книжный магазин")
@@ -15145,6 +15149,17 @@ func _run_bot_self_test() -> void:
 	if not v451_ok: print("BOT_TEST_BLOCK_FAIL v451_ok examples=", examples451, "status_wrap=", test_status_label.autowrap_mode, "tabs_min=", players_tabs.custom_minimum_size, "anchors=", board_bg.anchor_right, ",", board_bg.anchor_bottom, "board=", _board_square_rect(), "bgvis=", board_bg.visible, "hubvis=", centre_board_hub.visible)
 	ok = ok and v451_ok
 	checks.append("patch_v451_economy_tts_ui")
+	# Регрессия утечки при смене языка: двойная перестройка UI не должна
+	# оставлять в tile_icons освобождённые узлы или дубли.
+	language = "ru"
+	_on_language_selected(1)
+	_on_language_selected(0)
+	var lang_leak_ok := tile_icons.size() == 40
+	for icon_node in tile_icons:
+		lang_leak_ok = lang_leak_ok and is_instance_valid(icon_node)
+	if not lang_leak_ok: print("BOT_TEST_BLOCK_FAIL lang_leak tile_icons=", tile_icons.size())
+	ok = ok and lang_leak_ok
+	checks.append("fix_lang_leak_double_switch")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
