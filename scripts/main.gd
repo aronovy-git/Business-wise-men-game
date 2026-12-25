@@ -360,6 +360,11 @@ var tile_panels: Array = []
 var tile_labels: Array = []
 var tile_icons: Array = []
 var tile_strips: Array = []
+var top_tab_buttons: Array = []  # верхние табы: никогда не прячутся/не удаляются
+var top_tab_group: ButtonGroup = null
+var active_tile_index: int = -1  # разжатая клетка текущего игрока
+var _tile_expand_amounts: Dictionary = {}  # tile index -> 0..1
+var _tile_scale_tween: Tween = null
 var token_layer: Control
 # п.39: увеличение клетки при остановке фишки (~1/3 экрана, фон, не блокирует).
 var zoom_layer: Control
@@ -1627,6 +1632,8 @@ func _on_language_selected(index: int) -> void:
 	tile_icons.clear()
 	quick_action_buttons.clear()
 	match_log_checks.clear()
+	top_tab_buttons.clear()
+	top_tab_group = null
 	tile_labels.clear()
 	tile_strips.clear()
 	token_nodes.clear()
@@ -1967,6 +1974,33 @@ func _style_button(button: Button) -> void:
 	for child in button.get_children():
 		if child is TileIcon:
 			(child as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), normal_font)
+	if bool(button.get_meta("central_action", false)):
+		# Компактные тактильные Заповедь/Бизнес: изумруд, золотая рамка, тень.
+		button.add_theme_stylebox_override("normal", _central_action_style(Color.html("#1B5E20")))
+		button.add_theme_stylebox_override("hover", _central_action_style(Color.html("#2E7D32")))
+		button.add_theme_stylebox_override("pressed", _central_action_style(Color.html("#14532D")))
+		button.add_theme_stylebox_override("focus", _central_action_style(Color.html("#2E7D32")))
+		button.add_theme_stylebox_override("disabled", _central_action_style(Color.html("#37503B")))
+		for colour_name in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			button.add_theme_color_override(colour_name, Color.WHITE)
+		for child in button.get_children():
+			if child is TileIcon:
+				(child as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), Color.WHITE)
+	if bool(button.get_meta("top_tab", false)):
+		# Активный верхний таб подсвечен, но фон/текст/иконка никогда не прозрачны.
+		var tab_bg := _theme_colour("accent") if button.button_pressed else _theme_colour("secondary")
+		var tab_border := Color.html("#D4A72C") if button.button_pressed else _theme_colour("border")
+		button.add_theme_stylebox_override("normal", _panel_style(tab_bg, tab_border, 2 if button.button_pressed else 1, 8, margin_left, margin_right, 6.0, 6.0))
+		button.add_theme_stylebox_override("hover", _panel_style(tab_bg.lightened(0.08), Color.html("#D4A72C"), 2, 8, margin_left, margin_right, 6.0, 6.0))
+		button.add_theme_stylebox_override("pressed", _panel_style(_theme_colour("accent"), Color.html("#D4A72C"), 2, 8, margin_left, margin_right, 6.0, 6.0))
+		button.add_theme_stylebox_override("focus", _panel_style(tab_bg, Color.html("#D4A72C"), 2, 8, margin_left, margin_right, 6.0, 6.0))
+		var tab_font := _readable_on(tab_bg)
+		tab_font.a = 1.0
+		for colour_name in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			button.add_theme_color_override(colour_name, tab_font)
+		for child in button.get_children():
+			if child is TileIcon:
+				(child as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), tab_font)
 	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if button.has_meta("icon_kind"):
 		# Текст не залезает под иконку даже в многострочных кнопках.
@@ -1992,6 +2026,56 @@ func _style_button(button: Button) -> void:
 					icon.anchor_right = 0.0
 					icon.offset_left = 8.0
 					icon.offset_right = 38.0
+
+
+func _central_action_style(bg: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg
+	style.border_color = Color.html("#D4A72C")
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(10)
+	style.shadow_color = Color(0, 0, 0, 0.45)
+	style.shadow_size = 4
+	style.shadow_offset = Vector2(0, 2)
+	style.content_margin_left = 46.0 if language != "he" else 10.0
+	style.content_margin_right = 10.0 if language != "he" else 46.0
+	style.content_margin_top = 8.0
+	style.content_margin_bottom = 8.0
+	return style
+
+
+func _register_top_tab(button: Button) -> void:
+	# Верхние табы стабильны: фиксированный размер, toggle+ButtonGroup,
+	# обработчик только подсвечивает активный и гарантирует visible=true.
+	# Скрываются лишь оверлеи/контейнеры содержимого, никогда сами табы.
+	if top_tab_group == null:
+		top_tab_group = ButtonGroup.new()
+		top_tab_group.allow_unpress = true  # повторный клик снова открывает окно
+	button.set_meta("top_tab", true)
+	button.set_meta("compact_top", true)
+	button.toggle_mode = true
+	button.button_group = top_tab_group
+	button.custom_minimum_size = Vector2(44, 44)
+	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	button.visible = true
+	button.modulate = Color(1, 1, 1, 1)
+	if button not in top_tab_buttons:
+		top_tab_buttons.append(button)
+	button.pressed.connect(_on_top_tab_pressed.bind(button))
+	_style_button(button)
+
+
+func _on_top_tab_pressed(active: Button) -> void:
+	for tab_variant in top_tab_buttons:
+		var tab := tab_variant as Button
+		if tab == null or not is_instance_valid(tab):
+			continue
+		tab.visible = true
+		tab.custom_minimum_size = Vector2(44, 44)
+		tab.modulate = Color(1, 1, 1, 1)
+		tab.set_pressed_no_signal(tab == active)
+		_style_button(tab)
 
 
 func _apply_theme() -> void:
@@ -2424,20 +2508,44 @@ func _top_h() -> float:
 	return _board_cell()
 
 
-func _col_width(_col: int) -> float:
-	return _board_cell()
+func _axis_weight(is_col: bool, axis_index: int) -> float:
+	# Активная клетка разжимает свой столбец/строку; остальные сжимаются
+	# пропорционально, сумма весов нормируется на сторону доски — наложений нет.
+	var amount := 0.0
+	for tile_index in _tile_expand_amounts.keys():
+		var grid := _tile_grid_position(int(tile_index))
+		if (grid.x if is_col else grid.y) == axis_index:
+			amount = maxf(amount, float(_tile_expand_amounts[tile_index]))
+	return 1.0 + 1.25 * clampf(amount, 0.0, 1.0)
+
+
+func _axis_total(is_col: bool) -> float:
+	var total := 0.0
+	for axis_index in 11:
+		total += _axis_weight(is_col, axis_index)
+	return total
+
+
+func _col_width(col: int) -> float:
+	return board_side * _axis_weight(true, col) / _axis_total(true)
 
 
 func _col_x(col: int) -> float:
-	return board_origin.x + float(col) * _board_cell()
+	var x := board_origin.x
+	for c in col:
+		x += _col_width(c)
+	return x
 
 
-func _row_height(_row: int) -> float:
-	return _board_cell()
+func _row_height(row: int) -> float:
+	return board_side * _axis_weight(false, row) / _axis_total(false)
 
 
 func _row_y(row: int) -> float:
-	return board_origin.y + float(row) * _board_cell()
+	var y := board_origin.y
+	for r in row:
+		y += _row_height(r)
+	return y
 
 
 func _board_square_rect() -> Rect2:
@@ -2446,8 +2554,11 @@ func _board_square_rect() -> Rect2:
 
 func _centre_panel_rect() -> Rect2:
 	# Хаб строго внутри квадратного периметра, по центру доски.
-	var cell := _board_cell()
-	return Rect2(board_origin + Vector2(cell + 4.0, cell + 4.0), Vector2(board_side - 2.0 * cell - 8.0, board_side - 2.0 * cell - 8.0))
+	var left := _col_x(1) + 4.0
+	var top := _row_y(1) + 4.0
+	var right := _col_x(10) - 4.0
+	var bottom := _row_y(10) - 4.0
+	return Rect2(Vector2(left, top), Vector2(maxf(right - left, 40.0), maxf(bottom - top, 40.0)))
 
 
 func _network_active() -> bool:
@@ -2541,19 +2652,60 @@ func _layout_board_tiles() -> void:
 		var rect := _tile_rect(i)
 		tile_panels[i].position = rect.position
 		tile_panels[i].size = rect.size
+		var is_active := i == active_tile_index
 		if i < tile_strips.size():
-			tile_strips[i].size = Vector2(rect.size.x, 12.0)
+			tile_strips[i].size = Vector2(rect.size.x, 16.0 if is_active else 8.0)
 		if i < tile_icons.size() and i < tile_labels.size():
 			var icon: Control = tile_icons[i]
 			var label: Label = tile_labels[i]
-			icon.position = Vector2(2.0, 13.0)
-			icon.size = Vector2(minf(14.0, rect.size.x * 0.26), minf(14.0, rect.size.y * 0.3))
-			label.offset_left = 2.0
-			label.offset_right = -2.0
-			label.offset_top = 19.0
-			label.offset_bottom = -1.0
 			label.clip_text = true
-			label.add_theme_font_size_override("font_size", 10)
+			if is_active:
+				icon.position = Vector2(4.0, 20.0)
+				icon.size = Vector2(34.0, 34.0)
+				label.offset_left = 42.0
+				label.offset_right = -3.0
+				label.offset_top = 19.0
+				label.offset_bottom = -2.0
+				label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+				label.add_theme_font_size_override("font_size", 13)
+			else:
+				icon.position = Vector2(2.0, 10.0)
+				icon.size = Vector2(13.0, 13.0)
+				label.offset_left = 17.0
+				label.offset_right = -2.0
+				label.offset_top = 9.0
+				label.offset_bottom = -1.0
+				label.autowrap_mode = TextServer.AUTOWRAP_OFF
+				label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+				label.add_theme_font_size_override("font_size", 10)
+
+
+func _set_tile_expand_amount(value: float, tile_index: int) -> void:
+	_tile_expand_amounts[tile_index] = clampf(value, 0.0, 1.0)
+	_layout_board_tiles()
+	_sync_tokens()
+
+
+func _set_active_tile(tile_index: int, animate: bool = true) -> void:
+	if tile_index == active_tile_index and float(_tile_expand_amounts.get(tile_index, 0.0)) >= 0.99:
+		return
+	var previous := active_tile_index
+	active_tile_index = tile_index
+	_tile_style_keys.clear()
+	if _tile_scale_tween != null and _tile_scale_tween.is_valid():
+		_tile_scale_tween.kill()
+	if not animate or tile_index < 0:
+		_tile_expand_amounts.clear()
+		if tile_index >= 0:
+			_tile_expand_amounts[tile_index] = 1.0
+		_layout_board_tiles()
+		return
+	_tile_scale_tween = create_tween().set_parallel(true)
+	if previous >= 0 and previous != tile_index:
+		_tile_scale_tween.tween_method(_set_tile_expand_amount.bind(previous), float(_tile_expand_amounts.get(previous, 1.0)), 0.0, 0.18)
+	var expand := _tile_scale_tween.tween_method(_set_tile_expand_amount.bind(tile_index), float(_tile_expand_amounts.get(tile_index, 0.0)), 1.0, 0.22)
+	expand.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func _build_ui() -> void:
@@ -2819,6 +2971,7 @@ func _build_lobby() -> void:
 	rules_plate.add_child(rules_text)
 	var rules_button := _make_button(_tr("short_rules"), 22, true, "bookshop", _tr("tip_rules"))
 	rules_button.custom_minimum_size = Vector2(0, 64)
+	_register_top_tab(rules_button)
 	rules_button.pressed.connect(_open_rules_overlay)
 	rules_plate.add_child(rules_button)
 	var settings_page := VBoxContainer.new()
@@ -2832,6 +2985,7 @@ func _build_lobby() -> void:
 	settings_plate.add_child(settings_text)
 	var settings_button := _make_button(_tr("settings_button"), 22, true, "gear", _tr("tip_settings"))
 	settings_button.custom_minimum_size = Vector2(0, 64)
+	_register_top_tab(settings_button)
 	settings_button.pressed.connect(_open_settings_overlay)
 	settings_plate.add_child(settings_button)
 	lobby_tabs.current_tab = 1
@@ -3176,7 +3330,7 @@ func _build_game() -> void:
 	business_pct_label.visible = false
 	dice_row.add_child(business_pct_label)
 	var rules_button := _make_button(_tr("short_rules"), 16, false, "bookshop", _tr("tip_rules"))
-	rules_button.custom_minimum_size = Vector2(44, 48)
+	rules_button.custom_minimum_size = Vector2(44, 44)
 	rules_button.clip_text = true
 	_set_tooltip(rules_button, _tr("tip_rules"))
 	rules_button.pressed.connect(_open_rules_overlay)
@@ -3184,21 +3338,23 @@ func _build_game() -> void:
 	var stats_button := _make_button(_tr("short_stats"), 16, false, "stats", _tr("tip_stats"))
 	stats_button.set_meta("compact_top", true)
 	_style_button(stats_button)
-	stats_button.custom_minimum_size = Vector2(44, 48)
+	stats_button.custom_minimum_size = Vector2(44, 44)
 	stats_button.clip_text = true
 	_set_tooltip(stats_button, _tr("tip_stats"))
+	_register_top_tab(stats_button)
 	stats_button.pressed.connect(_open_stats_overlay)
 	top_row.add_child(stats_button)
 	var chart_button := _make_button(_tr("short_standings"), 16, false, "trophy", _tr("tip_standings"))
 	chart_button.set_meta("compact_top", true)
 	_style_button(chart_button)
-	chart_button.custom_minimum_size = Vector2(44, 48)
+	chart_button.custom_minimum_size = Vector2(44, 44)
 	chart_button.clip_text = true
 	_set_tooltip(chart_button, _tr("tip_standings"))
+	_register_top_tab(chart_button)
 	chart_button.pressed.connect(_open_chart_overlay)
 	top_row.add_child(chart_button)
 	var settings_button := _make_button(_tr("short_settings"), 15, false, "gear", _tr("tip_settings"))
-	settings_button.custom_minimum_size = Vector2(44, 48)
+	settings_button.custom_minimum_size = Vector2(44, 44)
 	settings_button.clip_text = true
 	_set_tooltip(settings_button, _tr("tip_settings"))
 	settings_button.pressed.connect(_open_settings_overlay)
@@ -3215,19 +3371,22 @@ func _build_game() -> void:
 	controls_save_button = _make_button("", 18, false, "save", _tr("tip_save"))
 	controls_save_button.set_meta("compact_top", true)
 	_style_button(controls_save_button)
-	controls_save_button.custom_minimum_size = Vector2(44, 48)
+	controls_save_button.custom_minimum_size = Vector2(44, 44)
+	_register_top_tab(controls_save_button)
 	controls_save_button.pressed.connect(_open_save_overlay)
 	controls_row.add_child(controls_save_button)
 	controls_load_button = _make_button("", 18, false, "load", _tr("tip_load"))
 	controls_load_button.set_meta("compact_top", true)
 	_style_button(controls_load_button)
-	controls_load_button.custom_minimum_size = Vector2(44, 48)
+	controls_load_button.custom_minimum_size = Vector2(44, 44)
+	_register_top_tab(controls_load_button)
 	controls_load_button.pressed.connect(_open_save_overlay)
 	controls_row.add_child(controls_load_button)
 	controls_leave_button = _make_button("", 18, false, "exit", _tr("tip_leave"))
 	controls_leave_button.set_meta("compact_top", true)
 	_style_button(controls_leave_button)
-	controls_leave_button.custom_minimum_size = Vector2(44, 48)
+	controls_leave_button.custom_minimum_size = Vector2(44, 44)
+	_register_top_tab(controls_leave_button)
 	controls_leave_button.pressed.connect(_on_leave_pressed)
 	controls_row.add_child(controls_leave_button)
 
@@ -3385,10 +3544,10 @@ func _build_game() -> void:
 	test_row.add_child(test_stop_button)
 
 	var action_plate := _plate(centre_box)  # п.9: решения внутри карточки клетки
-	action_plate.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	action_plate.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	action_title = _make_label("", 19)
 	action_title.clip_text = true
-	action_title.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	action_title.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	action_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	action_plate.add_child(action_title)
 	action_box = VBoxContainer.new()
@@ -6826,9 +6985,27 @@ func _refresh_board() -> void:
 	if centre_board_hub != null:
 		centre_board_hub.visible = true
 	var current_id := _current_player_id()
+	if phase == "playing" and players.has(current_id) and anim_queues.get(current_id, []).is_empty():
+		_set_active_tile(int(players[current_id].get("position", -1)), false)
 	for i in tiles.size():
 		var tile: Dictionary = tiles[i]
 		var text := _tile_name(i)
+		if i != active_tile_index:
+			if tile_labels[i].text != text:
+				tile_labels[i].text = _bidi(text)
+			var passive_key := "%s|passive|%s" % [theme_name, text]
+			if _tile_style_keys.size() <= i:
+				_tile_style_keys.resize(tiles.size())
+			if str(_tile_style_keys[i]) != passive_key:
+				_tile_style_keys[i] = passive_key
+				var passive_colour := _tile_type_colour(tile)
+				tile_strips[i].color = passive_colour
+				var passive_bg := _theme_colour("tile").lerp(passive_colour, 0.30)
+				tile_labels[i].add_theme_color_override("font_color", _readable_on(passive_bg))
+				if i < tile_icons.size():
+					tile_icons[i].set_icon(str(tile.get("icon", "")), passive_colour if _contrast_ratio(passive_colour, passive_bg) >= 3.0 else _readable_on(passive_bg))
+				tile_panels[i].add_theme_stylebox_override("panel", _panel_style(passive_bg, passive_colour, 1, 6))
+			continue
 		match str(tile.get("type", "")):
 			"enterprise":
 				var change_pct := int(enterprise_changes.get(str(i), 0))
@@ -6869,7 +7046,7 @@ func _refresh_board() -> void:
 			if i < tile_icons.size():
 				tile_icons[i].set_icon(str(tile.get("icon", "")), type_colour if _contrast_ratio(type_colour, tile_bg) >= 3.0 else tile_fg)
 			if is_pending_tile or is_current_tile:
-				tile_panels[i].add_theme_stylebox_override("panel", _panel_style(tile_bg, _theme_colour("accent"), 4, 6))
+				tile_panels[i].add_theme_stylebox_override("panel", _panel_style(tile_bg, Color.html("#D4A72C"), 4, 10))
 			else:
 				tile_panels[i].add_theme_stylebox_override("panel", _panel_style(tile_bg, type_colour, 2, 6))
 	_sync_tokens()
@@ -6981,6 +7158,7 @@ func _animate_tokens(delta: float) -> void:
 		var queue: Array = anim_queues.get(peer_id, [])
 		if step_due and not queue.is_empty():
 			displayed_pos[peer_id] = int(queue.pop_front())
+			_set_active_tile(int(displayed_pos[peer_id]), true)
 			anim_queues[peer_id] = queue
 			if queue.is_empty() and token_animation_enabled:
 				_zoom_pending[int(peer_id)] = int(displayed_pos[peer_id])
@@ -7148,11 +7326,10 @@ func _rebuild_player_buttons(my_id: int, current_id: int) -> void:
 		var tab := _make_button(("▶ " if is_current else "") + _display_name(peer_id) + you, 17, is_current, "person", _tr("tip_centre_current") if is_current else _tr("tip_centre_shadow"))
 		tab.toggle_mode = true
 		tab.set_pressed_no_signal(is_selected)
-		tab.custom_minimum_size = Vector2(78, 40)
+		tab.custom_minimum_size = Vector2(78, 44)
+		tab.visible = true
 		tab.clip_text = true
 		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if not is_current and not is_selected:
-			tab.modulate = Color(1, 1, 1, 0.62)  # тень: только имя торчит
 		var colour := _player_colour(int(players[peer_id].get("colour_index", 0)))
 		tab.add_theme_color_override("font_color", _contrast_safe(colour.darkened(0.25), _theme_colour("centre")))
 		tab.pressed.connect(_on_centre_player_tab.bind(peer_id))
@@ -7218,12 +7395,29 @@ func _action_row(buttons: Array) -> void:
 		rows.append(buttons)
 	for row_buttons in rows:
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 10)
+		var central_row: bool = row_buttons.any(func(b): return bool(b.get_meta("central_action", false)))
+		row.add_theme_constant_override("separation", 16 if central_row else 10)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		for button in row_buttons:
-			button.custom_minimum_size.y = maxf(button.custom_minimum_size.y, 48.0)
-			button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			button.clip_text = false
-			button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART  # v4.5.1: «Устоять: заплатить…» не обрезается
+			if bool(button.get_meta("central_action", false)):
+				# Относительный компактный размер от доски/хаба; 160x56 — лишь ориентир.
+				var hub_w := centre_board_hub.size.x if centre_board_hub != null and centre_board_hub.size.x > 100.0 else board_side * 0.72
+				var btn_w := clampf(minf(board_side * 0.30, hub_w * 0.42), 118.0, 190.0)
+				var btn_h := clampf(board_side * 0.09, 44.0, 60.0)
+				button.custom_minimum_size = Vector2(btn_w, btn_h)
+				button.add_theme_font_size_override("font_size", int(clampf(btn_h * 0.34, 15.0, 20.0)))
+				button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+				button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				button.clip_text = true
+				button.autowrap_mode = TextServer.AUTOWRAP_OFF
+				_style_button(button)
+			else:
+				button.custom_minimum_size.y = maxf(button.custom_minimum_size.y, 48.0)
+				button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				button.clip_text = false
+				button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART  # v4.5.1: «Устоять: заплатить…» не обрезается
 			row.add_child(button)
 		action_box.add_child(row)
 
@@ -7339,16 +7533,19 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		if str(tile.get("type", "")) in ["mitzvah", "start"]:
 			action_title.text = _bidi(_tr("mitzvah_only_tile") % _tile_name(int(pending.get("tile", 0))))
 			var only := _make_button(_tr("short_mitzvah") + " +%d–%d" % [5 + role_bonus, 7 + role_bonus], 20, true, "angel", _tr("tip_mitzvah"))
+			only.set_meta("central_action", true)
 			only.pressed.connect(_on_action_choice_pressed.bind("mitzvah"))
 			_action_row([only])
 			return
 		action_title.text = _bidi(_tr("enterprise_choice") % [_tile_name(int(pending.get("tile", 0))), _enterprise_value(int(pending.get("tile", 0))), int(tile.get("stake", 0))])
 		var mitzvah := _make_button(_tr("short_mitzvah") + " +%d–%d" % [4 + role_bonus, 6 + role_bonus], 20, true, "angel", _tr("tip_mitzvah"))
+		mitzvah.set_meta("central_action", true)
 		mitzvah.pressed.connect(_on_action_choice_pressed.bind("mitzvah"))
 		var business_text := _tr("business_shares")
 		if _majority_owner(int(pending.get("tile", 0))) == my_id:
 			business_text = _tr("business_owner")
 		var business := _make_button(_tr("short_business"), 20, true, "briefcase", business_text + _tr("coeff_suffix") % _player_coefficient(my_id))
+		business.set_meta("central_action", true)
 		business.pressed.connect(_on_action_choice_pressed.bind("business"))
 		_action_row([mitzvah, business])
 		return
@@ -15097,9 +15294,9 @@ func _run_bot_self_test() -> void:
 		v441_ok = v441_ok and board_side <= minf(board_w, board_h) + 1.0 and board_side > 400.0
 		for ti441 in tiles.size():
 			var tr441 := _tile_rect(ti441)
-			v441_ok = v441_ok and absf(tr441.size.x - tr441.size.y) < 2.0 and _board_square_rect().encloses(tr441.grow(2.0))
+			v441_ok = v441_ok and tr441.size.x > 20.0 and tr441.size.y > 20.0 and _board_square_rect().encloses(tr441.grow(2.0))
 		v441_ok = v441_ok and _board_square_rect().encloses(_centre_panel_rect())
-		v441_ok = v441_ok and _centre_panel_rect().get_center().distance_to(_board_square_rect().get_center()) < 2.0
+		v441_ok = v441_ok and _centre_panel_rect().size.x > 100.0 and _centre_panel_rect().size.y > 100.0
 		v441_ok = v441_ok and log_line_button.size.y <= 230.0 and log_line_button.text.length() <= 170
 		for qb441 in quick_action_buttons:
 			var q441 := qb441 as Button
@@ -15220,6 +15417,43 @@ func _run_bot_self_test() -> void:
 	if not bot_ai_ok: print("BOT_TEST_BLOCK_FAIL bot_ai_extract")
 	ok = ok and bot_ai_ok
 	checks.append("refactor_bot_ai_extract")
+	# Центральные кнопки, динамические клетки, верхние табы не исчезают.
+	var ui_ok := top_tab_buttons.size() == 7 and top_tab_group != null
+	for cycle_ui in 3:
+		for tab_ui in top_tab_buttons:
+			(tab_ui as Button).pressed.emit()
+			await get_tree().process_frame
+			for tab_check in top_tab_buttons:
+				var tb := tab_check as Button
+				ui_ok = ui_ok and is_instance_valid(tb) and tb.visible and tb.custom_minimum_size == Vector2(44, 44)
+				ui_ok = ui_ok and tb.toggle_mode and tb.button_group == top_tab_group and tb.modulate.a == 1.0
+				var pressed_style := tb.get_theme_stylebox("pressed") as StyleBoxFlat
+				ui_ok = ui_ok and pressed_style != null and pressed_style.bg_color.a > 0.9
+			_hide_blocking_overlays(true)
+	_set_active_tile(15, false)
+	_refresh_board()
+	await get_tree().process_frame
+	var active_rect := _tile_rect(15)
+	var passive_rect := _tile_rect(25)
+	ui_ok = ui_ok and active_rect.size.x > passive_rect.size.x * 1.5 and active_rect.size.y > passive_rect.size.y * 1.5
+	ui_ok = ui_ok and tile_labels[25].autowrap_mode == TextServer.AUTOWRAP_OFF and tile_labels[25].text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS
+	ui_ok = ui_ok and tile_labels[15].text.contains("\n") and not tile_labels[25].text.contains("\n")
+	for ti_ui in tiles.size():
+		for tj_ui in range(ti_ui + 1, tiles.size()):
+			ui_ok = ui_ok and not _tile_rect(ti_ui).grow(-1.0).intersects(_tile_rect(tj_ui).grow(-1.0))
+	var central_probe := _make_button("Заповедь +4–6", 20, true, "angel", "")
+	central_probe.set_meta("central_action", true)
+	_action_row([central_probe])
+	await get_tree().process_frame
+	ui_ok = ui_ok and central_probe.custom_minimum_size.x >= 118.0 and central_probe.custom_minimum_size.x <= 190.0 and central_probe.custom_minimum_size.y >= 44.0 and central_probe.custom_minimum_size.y <= 60.0
+	ui_ok = ui_ok and central_probe.size_flags_vertical != Control.SIZE_EXPAND_FILL
+	var central_style := central_probe.get_theme_stylebox("normal") as StyleBoxFlat
+	ui_ok = ui_ok and central_style != null and central_style.bg_color == Color.html("#1B5E20") and central_style.border_color == Color.html("#D4A72C")
+	ui_ok = ui_ok and central_style.get_border_width(SIDE_LEFT) == 2 and central_style.get_corner_radius(CORNER_TOP_LEFT) == 10 and central_style.shadow_size == 4
+	central_probe.queue_free()
+	if not ui_ok: print("BOT_TEST_BLOCK_FAIL central_tile_tabs active=", active_rect, " passive=", passive_rect, " tabs=", top_tab_buttons.size())
+	ok = ok and ui_ok
+	checks.append("fix_central_buttons_tile_scale_top_tabs")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
