@@ -1,0 +1,486 @@
+class_name LobbyHub
+extends Control
+## Lobby redesign (Cards + Hub): theme tokens, header, mode cards,
+## two-column host/join hub. Existing main.gd controls stay hidden and
+## authoritative for network/save/settings logic; this layer only
+## presents and forwards actions.
+
+const STAGE := 1
+const BG := Color("#0E1311")
+const BG2 := Color("#121916")
+const CARD := Color("#16201C")
+const CARD2 := Color("#1B2823")
+const GOLD_FRAME := Color("#7A683B")
+const GOLD_FRAME2 := Color("#A68B4B")
+const CTA := Color("#1E6B47")
+const CTA2 := Color("#268558")
+const TEXT := Color("#F2EFE9")
+const MUTED := Color("#B9B2A0")
+const GOLD := Color("#D4AF37")
+const ACTIVE_BG := Color("#21382E")
+const EXIT_BG := Color("#6E2B2B")
+const EXIT_BG2 := Color("#8C3838")
+
+var main: Node
+var screen := "home"
+var body: VBoxContainer
+var back_button: Button
+var profile_chip: Button
+var status_label: Label
+var solo_bots := 3
+var solo_bots_label: Label
+var room_name_edit: LineEdit
+var join_ip_edit: LineEdit
+var hero_name_edit: LineEdit
+var role_sage_button: Button
+var role_biz_button: Button
+var difficulty_option: OptionButton
+var participants_box: VBoxContainer
+var lan_box: VBoxContainer
+var network_accordion: VBoxContainer
+var _refresh_accum := 0.0
+var _lan_signature := ""
+
+func setup(p_main: Node) -> void:
+	main = p_main
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	layout_direction = Control.LAYOUT_DIRECTION_RTL if str(main.get("language")) == "he" else Control.LAYOUT_DIRECTION_LTR
+	var bg := ColorRect.new()
+	bg.color = BG
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	for side in ["left", "right"]:
+		margin.add_theme_constant_override("margin_" + side, 18)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_bottom", 10)
+	add_child(margin)
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 10)
+	margin.add_child(root)
+	root.add_child(_build_header())
+	body = VBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 10)
+	root.add_child(body)
+	status_label = _label("", 15, MUTED)
+	status_label.custom_minimum_size = Vector2(0, 24)
+	root.add_child(status_label)
+	show_screen("home")
+
+func _tr(key: String) -> String:
+	return str(main.call("_tr", key))
+
+func _style(bg: Color, border: Color, width: int = 1, radius: int = 11) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = border
+	s.set_border_width_all(width)
+	s.set_corner_radius_all(radius)
+	s.content_margin_left = 14
+	s.content_margin_right = 14
+	s.content_margin_top = 8
+	s.content_margin_bottom = 8
+	s.shadow_color = Color(0, 0, 0, 0.35)
+	s.shadow_size = 4
+	s.shadow_offset = Vector2(0, 2)
+	return s
+
+func _label(text: String, size: int = 17, color: Color = TEXT) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return l
+
+func _icon(kind: String, px: float = 30.0) -> Control:
+	var icon: Control = main.call("_make_icon", kind, px, "")
+	icon.custom_minimum_size = Vector2(px, px)
+	return icon
+
+func _button(text: String, kind: String = "", cta: bool = false, exit_style: bool = false, voice: String = "") -> Button:
+	var b := Button.new()
+	b.text = text
+	b.clip_text = true
+	b.custom_minimum_size = Vector2(0, 50)
+	b.add_theme_font_size_override("font_size", 18)
+	b.add_theme_color_override("font_color", TEXT)
+	b.add_theme_color_override("font_hover_color", TEXT)
+	b.add_theme_color_override("font_focus_color", TEXT)
+	var normal := EXIT_BG if exit_style else (CTA if cta else CARD2)
+	var hover := EXIT_BG2 if exit_style else (CTA2 if cta else ACTIVE_BG)
+	b.add_theme_stylebox_override("normal", _style(normal, GOLD_FRAME2 if cta or exit_style else GOLD_FRAME, 2 if cta else 1))
+	b.add_theme_stylebox_override("hover", _style(hover, GOLD, 2))
+	b.add_theme_stylebox_override("pressed", _style(hover, GOLD, 2))
+	b.add_theme_stylebox_override("focus", _style(hover, GOLD, 2))
+	b.add_theme_stylebox_override("disabled", _style(CARD, GOLD_FRAME, 1))
+	if voice != "":
+		b.set_meta("voice_label", voice)
+	if kind != "":
+		var icon := _icon(kind, 28.0)
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+		icon.position = Vector2(10, -14)
+		b.add_child(icon)
+	return b
+
+func _card() -> VBoxContainer:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _style(CARD, GOLD_FRAME, 1, 12))
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	panel.add_child(box)
+	box.set_meta("panel", panel)
+	return box
+
+func _build_header() -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	back_button = _button(_tr("lobby_back_modes"), "back", false, false, "назад back חזרה")
+	back_button.custom_minimum_size = Vector2(190, 48)
+	back_button.pressed.connect(func() -> void: show_screen("home"))
+	row.add_child(back_button)
+	var title := _label(_tr("app_title"), 26, TEXT)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(title)
+	profile_chip = _button("", "profile", false, false, "профиль profile פרופיל")
+	profile_chip.custom_minimum_size = Vector2(300, 48)
+	profile_chip.pressed.connect(func() -> void: show_screen("host"))
+	row.add_child(profile_chip)
+	var actions := [["short_load", "load", "_open_save_overlay", "загрузить load טען"],
+		["short_rules", "book", "_open_rules_overlay", "правила rules כללים"],
+		["settings_button", "gear", "_open_settings_overlay", "настройки settings הגדרות"]]
+	for a in actions:
+		var b := _button(_tr(str(a[0])), str(a[1]), false, false, str(a[3]))
+		b.custom_minimum_size = Vector2(150, 48)
+		var method := str(a[2])
+		b.pressed.connect(func() -> void: main.call(method))
+		row.add_child(b)
+	var exit_b := _button(_tr("lobby_exit"), "exit_door", false, true, "выйти выход exit יציאה")
+	exit_b.custom_minimum_size = Vector2(130, 48)
+	exit_b.pressed.connect(func() -> void: main.call("_show_exit_confirm"))
+	row.add_child(exit_b)
+	_refresh_profile_chip()
+	return row
+
+func _player_name() -> String:
+	var n := str(main.get("saved_name")).strip_edges()
+	return n if n != "" else _tr("lobby_player1")
+
+func _refresh_profile_chip() -> void:
+	if profile_chip == null:
+		return
+	var role := _tr("righteous") if str(main.get("my_role")) != "businessman" else _tr("businessman")
+	profile_chip.text = "%s · %s" % [_player_name(), role]
+
+func show_screen(next: String) -> void:
+	screen = next
+	for child in body.get_children():
+		child.queue_free()
+	back_button.visible = next != "home"
+	_refresh_profile_chip()
+	if next == "home":
+		_build_home()
+	elif next == "host":
+		_build_hub(true)
+	else:
+		_build_hub(false)
+	_refresh_status()
+
+func _build_home() -> void:
+	if STAGE < 2:
+		body.add_child(_label(_tr("lobby_modes"), 22))
+		return
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_child(row)
+	# Solo card
+	var solo := _card()
+	row.add_child(solo.get_meta("panel"))
+	solo.add_child(_icon("solo", 72.0))
+	solo.add_child(_label(_tr("lobby_solo"), 24))
+	solo.add_child(_label(_tr("lobby_solo_desc"), 16, MUTED))
+	var stepper := HBoxContainer.new()
+	stepper.alignment = BoxContainer.ALIGNMENT_CENTER
+	stepper.add_theme_constant_override("separation", 12)
+	var minus := _button("", "minus")
+	minus.custom_minimum_size = Vector2(52, 48)
+	minus.pressed.connect(func() -> void: _set_solo_bots(solo_bots - 1))
+	stepper.add_child(minus)
+	solo_bots_label = _label(str(solo_bots), 24)
+	solo_bots_label.custom_minimum_size = Vector2(48, 48)
+	solo_bots_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stepper.add_child(solo_bots_label)
+	var plus := _button("", "plus")
+	plus.custom_minimum_size = Vector2(52, 48)
+	plus.pressed.connect(func() -> void: _set_solo_bots(solo_bots + 1))
+	stepper.add_child(plus)
+	solo.add_child(stepper)
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	solo.add_child(spacer)
+	var play := _button(_tr("lobby_play"), "play", true, false, "соло играть solo play יחיד שחק")
+	play.custom_minimum_size = Vector2(0, 58)
+	play.pressed.connect(_on_solo_pressed)
+	solo.add_child(play)
+	# Create room card
+	var create := _card()
+	row.add_child(create.get_meta("panel"))
+	create.add_child(_icon("host_wifi", 72.0))
+	create.add_child(_label(_tr("lobby_create_room"), 24))
+	create.add_child(_label(_tr("lobby_create_desc"), 16, MUTED))
+	room_name_edit = LineEdit.new()
+	room_name_edit.text = _tr("lobby_room_of") % _player_name()
+	room_name_edit.custom_minimum_size = Vector2(0, 50)
+	room_name_edit.add_theme_font_size_override("font_size", 18)
+	create.add_child(room_name_edit)
+	var spacer2 := Control.new()
+	spacer2.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	create.add_child(spacer2)
+	var create_b := _button(_tr("lobby_create"), "host_wifi", true, false, "создать комнату create room צור חדר")
+	create_b.custom_minimum_size = Vector2(0, 58)
+	create_b.pressed.connect(func() -> void: show_screen("host"))
+	create.add_child(create_b)
+	# Join card
+	var join := _card()
+	row.add_child(join.get_meta("panel"))
+	join.add_child(_icon("join_plug", 72.0))
+	join.add_child(_label(_tr("lobby_join_game"), 24))
+	join.add_child(_label(_tr("lobby_join_desc"), 16, MUTED))
+	join_ip_edit = LineEdit.new()
+	join_ip_edit.placeholder_text = "192.168.1.45"
+	join_ip_edit.custom_minimum_size = Vector2(0, 50)
+	join_ip_edit.add_theme_font_size_override("font_size", 18)
+	join.add_child(join_ip_edit)
+	var spacer3 := Control.new()
+	spacer3.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	join.add_child(spacer3)
+	var join_b := _button(_tr("lobby_connect"), "join_plug", true, false, "войти подключиться join connect הצטרף התחבר")
+	join_b.custom_minimum_size = Vector2(0, 58)
+	join_b.pressed.connect(_on_join_card_pressed)
+	join.add_child(join_b)
+
+func _set_solo_bots(value: int) -> void:
+	solo_bots = clampi(value, 1, 7)
+	if solo_bots_label != null:
+		solo_bots_label.text = str(solo_bots)
+	var opt: OptionButton = main.get("bot_count_option")
+	if opt != null:
+		opt.select(solo_bots - 1)
+
+func _on_solo_pressed() -> void:
+	_set_solo_bots(solo_bots)
+	main.call("_on_bot_pressed")
+
+func _on_join_card_pressed() -> void:
+	var ip := join_ip_edit.text.strip_edges() if join_ip_edit != null else ""
+	if ip == "":
+		show_screen("join")
+		return
+	var edit: LineEdit = main.get("join_ip_edit")
+	if edit != null:
+		edit.text = ip
+	main.call("_on_join_pressed")
+
+func _hero_column() -> VBoxContainer:
+	var col := _card()
+	col.get_meta("panel").size_flags_stretch_ratio = 0.4
+	col.add_child(_label(_tr("lobby_your_hero"), 22))
+	hero_name_edit = LineEdit.new()
+	hero_name_edit.text = _player_name()
+	hero_name_edit.max_length = 16
+	hero_name_edit.custom_minimum_size = Vector2(0, 52)
+	hero_name_edit.add_theme_font_size_override("font_size", 19)
+	hero_name_edit.text_changed.connect(func(t: String) -> void:
+		var edit: LineEdit = main.get("name_edit")
+		if edit != null:
+			edit.text = t
+		main.call("_remember_name", t)
+		_refresh_profile_chip())
+	col.add_child(hero_name_edit)
+	var roles := HBoxContainer.new()
+	roles.add_theme_constant_override("separation", 10)
+	role_sage_button = _button(_tr("righteous"), "sage_scroll", false, false, "праведник мудрец sage צדיק חכם")
+	role_sage_button.toggle_mode = true
+	role_sage_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	role_sage_button.custom_minimum_size = Vector2(0, 64)
+	role_sage_button.pressed.connect(func() -> void: _select_role(0))
+	roles.add_child(role_sage_button)
+	role_biz_button = _button(_tr("businessman"), "briefcase", false, false, "бизнесмен businessman איש עסקים")
+	role_biz_button.toggle_mode = true
+	role_biz_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	role_biz_button.custom_minimum_size = Vector2(0, 64)
+	role_biz_button.pressed.connect(func() -> void: _select_role(1))
+	roles.add_child(role_biz_button)
+	col.add_child(roles)
+	col.add_child(_label(_tr("lobby_ai_difficulty"), 17, MUTED))
+	difficulty_option = OptionButton.new()
+	for key in ["lobby_diff_easy", "lobby_diff_medium", "lobby_diff_hard"]:
+		difficulty_option.add_item(_tr(key))
+	difficulty_option.selected = 1
+	difficulty_option.custom_minimum_size = Vector2(0, 50)
+	difficulty_option.add_theme_font_size_override("font_size", 18)
+	col.add_child(difficulty_option)
+	_refresh_role_buttons()
+	return col
+
+func _select_role(index: int) -> void:
+	main.call("_select_role", index)
+	main.call("_on_character_changed_in_lobby")
+	_refresh_role_buttons()
+	_refresh_profile_chip()
+
+func _refresh_role_buttons() -> void:
+	var biz := str(main.get("my_role")) == "businessman"
+	for pair in [[role_sage_button, not biz], [role_biz_button, biz]]:
+		var b: Button = pair[0]
+		if b == null:
+			continue
+		b.set_pressed_no_signal(bool(pair[1]))
+		b.add_theme_stylebox_override("normal", _style(ACTIVE_BG if bool(pair[1]) else CARD2, GOLD if bool(pair[1]) else GOLD_FRAME, 2 if bool(pair[1]) else 1))
+
+func _accordion() -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	var toggle := _button(_tr("lobby_network_extra"), "chevron_down", false, false, "настройки сети network הגדרות רשת")
+	toggle.custom_minimum_size = Vector2(0, 46)
+	box.add_child(toggle)
+	network_accordion = VBoxContainer.new()
+	network_accordion.visible = false
+	network_accordion.add_theme_constant_override("separation", 6)
+	var port := LineEdit.new()
+	port.text = "7777"
+	port.placeholder_text = _tr("lobby_port")
+	network_accordion.add_child(port)
+	var password := LineEdit.new()
+	password.secret = true
+	password.placeholder_text = _tr("lobby_password")
+	network_accordion.add_child(password)
+	box.add_child(network_accordion)
+	toggle.pressed.connect(func() -> void: network_accordion.visible = not network_accordion.visible)
+	return box
+
+func _build_hub(host_mode: bool) -> void:
+	if STAGE < 3:
+		body.add_child(_label(_tr("lobby_modes"), 22))
+		return
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_child(row)
+	var hero := _hero_column()
+	row.add_child(hero.get_meta("panel"))
+	var right := _card()
+	right.get_meta("panel").size_flags_stretch_ratio = 0.6
+	row.add_child(right.get_meta("panel"))
+	if host_mode:
+		right.add_child(_label(_tr("lobby_participants"), 22))
+		participants_box = VBoxContainer.new()
+		participants_box.add_theme_constant_override("separation", 6)
+		participants_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		right.add_child(participants_box)
+		_refresh_participants()
+		right.add_child(_accordion())
+		var start := _button(_tr("lobby_start_party"), "play", true, false, "начать партию start party התחל משחק")
+		start.custom_minimum_size = Vector2(0, 60)
+		start.pressed.connect(_on_start_party_pressed)
+		right.add_child(start)
+	else:
+		right.add_child(_label(_tr("lobby_available_games"), 22))
+		lan_box = VBoxContainer.new()
+		lan_box.add_theme_constant_override("separation", 6)
+		lan_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		right.add_child(lan_box)
+		_lan_signature = ""
+		_refresh_lan()
+		var ip_row := HBoxContainer.new()
+		ip_row.add_theme_constant_override("separation", 8)
+		join_ip_edit = LineEdit.new()
+		join_ip_edit.placeholder_text = "192.168.1.45"
+		join_ip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		join_ip_edit.custom_minimum_size = Vector2(0, 50)
+		ip_row.add_child(join_ip_edit)
+		right.add_child(ip_row)
+		right.add_child(_accordion())
+		var connect := _button(_tr("lobby_connect_upper"), "join_plug", true, false, "подключиться connect התחבר")
+		connect.custom_minimum_size = Vector2(0, 60)
+		connect.pressed.connect(_on_join_card_pressed)
+		right.add_child(connect)
+
+func _on_start_party_pressed() -> void:
+	if bool(main.get("is_host")):
+		main.call("_on_start_pressed")
+	else:
+		main.call("_on_host_pressed")
+		_refresh_participants()
+		_refresh_status()
+
+func _refresh_participants() -> void:
+	if participants_box == null or not is_instance_valid(participants_box):
+		return
+	for child in participants_box.get_children():
+		child.queue_free()
+	var order: Array = main.get("player_order")
+	var players: Dictionary = main.get("players")
+	for slot in 4:
+		var text := ""
+		if slot < order.size():
+			var p: Dictionary = players.get(order[slot], {})
+			text = "%s · %s" % [str(p.get("name", _player_name())), _tr("righteous") if str(p.get("role", "sage")) != "businessman" else _tr("businessman")]
+		elif slot == 0:
+			text = "%s · %s" % [_player_name(), _tr("righteous") if str(main.get("my_role")) != "businessman" else _tr("businessman")]
+		else:
+			text = _tr("lobby_slot_ai") % slot
+		var row := _button(text, "profile")
+		row.custom_minimum_size = Vector2(0, 52)
+		row.disabled = slot >= maxi(order.size(), 1)
+		participants_box.add_child(row)
+
+func _refresh_lan() -> void:
+	if lan_box == null or not is_instance_valid(lan_box):
+		return
+	var hosts: Dictionary = main.get("discovered_hosts")
+	var signature := ",".join(hosts.keys())
+	if signature == _lan_signature:
+		return
+	_lan_signature = signature
+	for child in lan_box.get_children():
+		child.queue_free()
+	if hosts.is_empty():
+		lan_box.add_child(_label(_tr("lobby_no_games"), 17, MUTED))
+	for ip in hosts.keys():
+		var info: Dictionary = hosts[ip]
+		var b := _button("%s · %s · %s" % [str(info.get("name", "Host")), str(ip), _tr("lobby_join_short")], "host_wifi", false, false, "войти join הצטרף")
+		b.custom_minimum_size = Vector2(0, 54)
+		var chosen_ip := str(ip)
+		b.pressed.connect(func() -> void:
+			var edit: LineEdit = main.get("join_ip_edit")
+			if edit != null:
+				edit.text = chosen_ip
+			main.call("_on_join_pressed"))
+		lan_box.add_child(b)
+
+func _refresh_status() -> void:
+	if status_label == null:
+		return
+	var label: Label = main.get("status_label")
+	status_label.text = label.text if label != null else ""
+
+func _process(delta: float) -> void:
+	_refresh_accum += delta
+	if _refresh_accum < 0.5:
+		return
+	_refresh_accum = 0.0
+	if not visible or str(main.get("phase")) != "lobby":
+		return
+	_refresh_status()
+	if screen == "join":
+		_refresh_lan()
+	elif screen == "host":
+		_refresh_participants()
