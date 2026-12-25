@@ -283,6 +283,16 @@ var satirical_mode: bool = false  # п.35: локальный режим тек�
 var board_layout_position: int = 1  # v4.3 п.4: 0=LEFT, 1=CENTER, 2=RIGHT
 var board_skin: String = "stained_track"  # accordion|floating_cards|stained_track|focus_lens
 var board_skin_option: OptionButton = null
+var board_theme: String = "classic_parchment"
+var board_theme_option: OptionButton = null
+var board_themes: Dictionary = {}
+const BOARD_THEME_ORDER := ["classic_parchment", "emerald_manuscript", "night_sapphire", "ruby_velvet"]
+const BOARD_THEME_FALLBACK := {
+	"classic_parchment": {"bg_arena": "#1B201E", "bg_tile": "#262D2A", "bg_parchment": "#E8DEC3", "text": "#231A10", "icon_primary_color": "#7A5A24", "icon_accent_color": "#F3D98B", "trim_gold_color": "#B89F6D", "glow_color": "#D9B86C", "button_primary": "#2D5A43", "button_secondary": "#2B5B84", "button_danger": "#B8532A"},
+	"emerald_manuscript": {"bg_arena": "#0D2118", "bg_tile": "#173528", "bg_parchment": "#DDE8C8", "text": "#10251A", "icon_primary_color": "#14532D", "icon_accent_color": "#B7E4C7", "trim_gold_color": "#8FAE5D", "glow_color": "#52B788", "button_primary": "#1B6B4A", "button_secondary": "#256D85", "button_danger": "#A44A2A"},
+	"night_sapphire": {"bg_arena": "#0B1628", "bg_tile": "#162A47", "bg_parchment": "#DCE8F5", "text": "#101E33", "icon_primary_color": "#1D4E89", "icon_accent_color": "#BDE0FE", "trim_gold_color": "#7FA8C9", "glow_color": "#4CC9F0", "button_primary": "#145DA0", "button_secondary": "#2A6F97", "button_danger": "#9D3B54"},
+	"ruby_velvet": {"bg_arena": "#260D16", "bg_tile": "#3D1624", "bg_parchment": "#F0DCC8", "text": "#2B1018", "icon_primary_color": "#7F1D3A", "icon_accent_color": "#FFC8A2", "trim_gold_color": "#C08A5A", "glow_color": "#E85D75", "button_primary": "#7F1D3A", "button_secondary": "#5B3A8E", "button_danger": "#B23A2E"},
+}
 var skin_card: Panel = null  # floating/stained: пергаментная карточка/плашка активной клетки
 var skin_card_icon: TileIcon = null
 var skin_card_label: Label = null
@@ -1063,6 +1073,9 @@ func _load_settings() -> void:
 	board_skin = str(cfg.get_value("appearance", "board_skin", "stained_track"))
 	if board_skin not in ["accordion", "floating_cards", "stained_track", "focus_lens"]:
 		board_skin = "accordion"
+	board_theme = str(cfg.get_value("appearance", "board_theme", "classic_parchment"))
+	if board_theme not in BOARD_THEME_ORDER:
+		board_theme = "classic_parchment"
 	model_preset = str(cfg.get_value("model", "preset", "classic"))
 	if model_preset not in ["classic", "optimistic", "random", "apocalypse", "custom"]:
 		model_preset = "classic"
@@ -1085,7 +1098,7 @@ func _load_settings() -> void:
 
 
 func _save_settings() -> void:
-	var snap := {"theme": theme_name, "contrast": contrast, "brightness": brightness, "language": language, "narration": narration_enabled, "narration_rate": narration_rate, "token_animation": token_animation_enabled, "animate_bot_turns": animate_bot_turns, "sfx_volume": sfx_volume, "auto_end_turn": auto_end_turn, "satirical_mode": satirical_mode, "board_layout": board_layout_position, "board_skin": board_skin, "preset": model_preset}
+	var snap := {"theme": theme_name, "contrast": contrast, "brightness": brightness, "language": language, "narration": narration_enabled, "narration_rate": narration_rate, "token_animation": token_animation_enabled, "animate_bot_turns": animate_bot_turns, "sfx_volume": sfx_volume, "auto_end_turn": auto_end_turn, "satirical_mode": satirical_mode, "board_layout": board_layout_position, "board_skin": board_skin, "board_theme": board_theme, "preset": model_preset}
 	if not _settings_log_snapshot.is_empty():
 		for key in snap.keys():
 			if str(_settings_log_snapshot.get(key, "")) != str(snap[key]):
@@ -1106,6 +1119,7 @@ func _save_settings() -> void:
 	cfg.set_value("appearance", "satirical_mode", satirical_mode)
 	cfg.set_value("appearance", "board_layout_position", board_layout_position)
 	cfg.set_value("appearance", "board_skin", board_skin)
+	cfg.set_value("appearance", "board_theme", board_theme)
 	cfg.set_value("model", "preset", model_preset)
 	cfg.set_value("invite", "android", invite_link_android)
 	cfg.set_value("invite", "windows", invite_link_windows)
@@ -1853,7 +1867,7 @@ func _save_custom_theme(design_name: String) -> String:
 func _export_settings_json() -> String:
 	var payload := {
 		"format": "pravednik-i-biznesmen-settings", "version": GAME_VERSION,
-		"appearance": {"theme": theme_name, "custom_themes": custom_themes, "contrast": contrast, "brightness": brightness, "language": language, "satirical_mode": satirical_mode},
+		"appearance": {"theme": theme_name, "custom_themes": custom_themes, "contrast": contrast, "brightness": brightness, "language": language, "satirical_mode": satirical_mode, "board_skin": board_skin, "board_theme": board_theme, "board_themes": _board_themes()},
 		"model_preset": model_preset, "balance_config": balance_config,
 		"invite_links": {"android": invite_link_android, "windows": invite_link_windows, "macos": invite_link_macos},
 	}
@@ -1901,8 +1915,7 @@ func _tile_type_colour(tile: Dictionary) -> Color:
 
 
 func _heading_font() -> Font:
-	if theme_name != "parchment":
-		return null
+	# Манускриптные заголовки: антиква/serif во всех темах поля.
 	var path := "res://fonts/NotoSerifHebrew-Bold.ttf" if language == "he" else "res://fonts/DejaVuSerif-Bold.ttf"
 	return load(path) as Font if ResourceLoader.exists(path) else null
 
@@ -2024,7 +2037,7 @@ func _style_button(button: Button) -> void:
 	var primary := bool(button.get_meta("primary", false))
 	if button.has_meta("accent_colour"):
 		primary = true
-		accent = _adjust(Color.html(str(button.get_meta("accent_colour"))))
+		accent = _skin_colour(str(button.get_meta("accent_colour")))
 	if bool(button.get_meta("primary_yellow", false)):
 		var yellow := _adjust(Color.html("#f2b33d"))
 		button.add_theme_stylebox_override("normal", _panel_style(yellow, yellow.darkened(0.25), 2, 12, margin_left, margin_right, 10.0, 10.0))
@@ -2087,11 +2100,11 @@ func _style_button(button: Button) -> void:
 			if child is TileIcon:
 				(child as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), Color.WHITE)
 	if button.has_meta("accent_colour") and not bool(button.get_meta("top_tab", false)):
-		var vbg := _adjust(Color.html(str(button.get_meta("accent_colour"))))
+		var vbg := _skin_colour(str(button.get_meta("accent_colour")))
 		button.add_theme_stylebox_override("normal", _volumetric_style(vbg))
-		button.add_theme_stylebox_override("hover", _volumetric_style(vbg.lightened(0.10), Color.html("#F0D488")))
+		button.add_theme_stylebox_override("hover", _volumetric_style(vbg.lightened(0.10), _board_palette("glow_color")))
 		button.add_theme_stylebox_override("pressed", _volumetric_style(vbg.darkened(0.14)))
-		button.add_theme_stylebox_override("focus", _volumetric_style(vbg, Color.html("#F0D488")))
+		button.add_theme_stylebox_override("focus", _volumetric_style(vbg, _board_palette("glow_color")))
 		var vfont := _readable_on(vbg)
 		for vname in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 			button.add_theme_color_override(vname, vfont)
@@ -2142,6 +2155,39 @@ func _style_button(button: Button) -> void:
 		for child in button.get_children():
 			if child is TileIcon:
 				(child as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), tab_font)
+	if bool(button.get_meta("square_dice", false)):
+		var dice_bg := _board_palette("button_primary")
+		button.custom_minimum_size = Vector2(72, 72)
+		button.set("custom_maximum_size", Vector2(72, 72))
+		button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		button.clip_text = true
+		button.add_theme_font_size_override("font_size", 15)
+		for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+			var state_bg := dice_bg.lightened(0.10) if state == "hover" else (dice_bg.darkened(0.14) if state == "pressed" else dice_bg)
+			var dice_style := _volumetric_style(state_bg, _board_palette("glow_color") if state in ["hover", "focus"] else _board_palette("trim_gold_color"))
+			dice_style.set_corner_radius_all(14)
+			dice_style.content_margin_left = 4.0
+			dice_style.content_margin_right = 4.0
+			dice_style.content_margin_top = 50.0
+			dice_style.content_margin_bottom = 5.0
+			button.add_theme_stylebox_override(state, dice_style)
+		for colour_name3 in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			button.add_theme_color_override(colour_name3, _board_palette("icon_accent_color"))
+		for child3 in button.get_children():
+			if child3 is TileIcon:
+				var dice_icon := child3 as TileIcon
+				dice_icon.set_icon("dice_pair", Color.WHITE)
+				dice_icon.anchor_left = 0.5
+				dice_icon.anchor_right = 0.5
+				dice_icon.anchor_top = 0.0
+				dice_icon.anchor_bottom = 0.0
+				dice_icon.offset_left = -25.0
+				dice_icon.offset_right = 25.0
+				dice_icon.offset_top = 3.0
+				dice_icon.offset_bottom = 53.0
+		return
 	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if button.has_meta("icon_kind"):
 		# Текст не залезает под иконку даже в многострочных кнопках.
@@ -2172,7 +2218,7 @@ func _style_button(button: Button) -> void:
 func _central_action_style(bg: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = bg
-	style.border_color = Color.html("#D9B86C")
+	style.border_color = _board_palette("trim_gold_color")
 	style.set_border_width_all(2)
 	style.set_corner_radius_all(10)
 	style.shadow_color = Color(0, 0, 0, 0.45)
@@ -2185,7 +2231,9 @@ func _central_action_style(bg: Color) -> StyleBoxFlat:
 	return style
 
 
-func _volumetric_style(bg: Color, border: Color = Color.html("#D9B86C")) -> StyleBoxFlat:
+func _volumetric_style(bg: Color, border: Color = Color(0, 0, 0, 0)) -> StyleBoxFlat:
+	if border.a <= 0.0:
+		border = _board_palette("trim_gold_color")
 	# Объёмная кнопка: двойная латунная рамка, тень, блик — дочерний
 	# полупрозрачный ColorRect сверху (см. _style_button).
 	var style := StyleBoxFlat.new()
@@ -2214,6 +2262,26 @@ func _plaque_style() -> StyleBoxFlat:
 	style.content_margin_top = 8.0
 	style.content_margin_bottom = 8.0
 	return style
+
+
+func _manuscript_ornament() -> Label:
+	var ornament := _make_label("❦", 20)
+	themed_labels.erase(ornament)
+	ornament.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ornament.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	ornament.add_theme_color_override("font_color", _board_palette("trim_gold_color"))
+	var font := _heading_font()
+	if font != null:
+		ornament.add_theme_font_override("font", font)
+	return ornament
+
+
+func _style_manuscript_label(label: Label, on_parchment: bool = true) -> void:
+	themed_labels.erase(label)
+	var font := _heading_font()
+	if font != null:
+		label.add_theme_font_override("font", font)
+	label.add_theme_color_override("font_color", _board_palette("text") if on_parchment else _board_palette("bg_parchment"))
 
 
 func _register_top_tab(button: Button) -> void:
@@ -2265,6 +2333,7 @@ func _on_top_tab_pressed(active: Button) -> void:
 
 
 func _apply_theme() -> void:
+	_sync_icon_palette()
 	_style_cache.clear()
 	suppress_themed_register = false
 	_players_signature = ""
@@ -2413,6 +2482,7 @@ func _make_button(text: String, font_size: int = 20, primary: bool = false, icon
 	if icon_kind != "":
 		button.set_meta("icon_kind", icon_kind)
 		var icon := TileIcon.new()
+		icon.add_to_group("board_theme_icons")
 		icon.custom_minimum_size = Vector2(30, 30)
 		icon.size = Vector2(30, 30)
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2439,6 +2509,7 @@ func _ability_icon_kind(ability: String) -> String:
 
 func _make_icon(kind: String, size_px: float = 34.0, tooltip: String = "") -> TileIcon:
 	var icon := TileIcon.new()
+	icon.add_to_group("board_theme_icons")
 	icon.custom_minimum_size = Vector2(size_px, size_px)
 	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	icon.set_icon(kind, _theme_colour("accent"))
@@ -3608,12 +3679,24 @@ func _build_game() -> void:
 	dice_row.add_theme_constant_override("separation", 8)
 	dice_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	centre_box.add_child(dice_row)
+	var turn_scroll := PanelContainer.new()
+	turn_scroll.name = "TurnManuscriptScroll"
+	turn_scroll.add_theme_stylebox_override("panel", _plaque_style())
+	turn_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dice_row.add_child(turn_scroll)
+	var turn_scroll_row := HBoxContainer.new()
+	turn_scroll_row.add_theme_constant_override("separation", 6)
+	turn_scroll.add_child(turn_scroll_row)
+	turn_scroll_row.add_child(_manuscript_ornament())
 	turn_label = _make_label("", 21)
 	turn_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	turn_label.clip_text = true  # п.38: длинное имя не расширяет компактный центр
 	turn_label.custom_minimum_size = Vector2(150, 40)
 	turn_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	dice_row.add_child(turn_label)
+	turn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_manuscript_label(turn_label)
+	turn_scroll_row.add_child(turn_label)
+	turn_scroll_row.add_child(_manuscript_ornament())
 	dice_label = _make_label("", 18)
 	dice_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	dice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -3720,12 +3803,15 @@ func _build_game() -> void:
 	var centre_card_row := HBoxContainer.new()
 	centre_card_row.add_theme_constant_override("separation", 10)
 	centre_card_header.add_child(centre_card_row)
+	centre_card_row.add_child(_manuscript_ornament())
 	centre_card_icon = _make_icon("mitzvah", 36.0, _tr("tip_long_press"))
 	centre_card_row.add_child(centre_card_icon)
 	centre_card_label = _make_label("", 20)
 	centre_card_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	centre_card_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_manuscript_label(centre_card_label)
 	centre_card_row.add_child(centre_card_label)
+	centre_card_row.add_child(_manuscript_ornament())
 	centre_box.move_child(centre_card_header, 0)
 
 	var middle := HBoxContainer.new()
@@ -4128,37 +4214,31 @@ func _overlay_header(overlay: Control, parent: VBoxContainer, title_text: String
 	# П.22: цветная шапка окна как у карточки клетки: иконка, заголовок
 	# по центру, закреплённая кнопка закрытия ✕.
 	var header_panel := PanelContainer.new()
-	var header_colour := _theme_colour("accent")
-	if theme_name == "blue":
-		header_colour = _adjust(Color.html("#14708c"))
-	elif theme_name == "parchment":
-		header_colour = _theme_colour("secondary")
-	header_panel.add_theme_stylebox_override("panel", _panel_style(header_colour, header_colour.darkened(0.25), 1, 12))
+	header_panel.name = "ManuscriptHeaderScroll"
+	header_panel.add_theme_stylebox_override("panel", _plaque_style())
 	parent.add_child(header_panel)
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 10)
 	header_panel.add_child(header)
+	header.add_child(_manuscript_ornament())
 	var icon := _make_icon(icon_kind, 38.0)
-	icon.set_icon(icon_kind, _readable_on(header_colour))
+	icon.set_icon(icon_kind, _board_palette("text"))
 	header.add_child(icon)
 	var title := _make_label(title_text, font_size)
 	title.set_meta("header_icon", icon)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_color_override("font_color", _readable_on(header_colour))
-	var heading_font := _heading_font()
-	if heading_font != null:
-		title.add_theme_font_override("font", heading_font)
+	_style_manuscript_label(title)
 	header.add_child(title)
+	header.add_child(_manuscript_ornament())
 	var close_x := _make_button("", 24, false, "close", _tr("tip_close"))
 	close_x.custom_minimum_size = Vector2(60, 50)
 	close_x.pressed.connect(func(): _close_overlay(overlay))  # п.6
 	header.add_child(close_x)
-	if theme_name == "parchment":
-		var divider := _make_label("─ ❦ ─", 16)
-		divider.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		divider.add_theme_color_override("font_color", _theme_colour("accent2"))
-		parent.add_child(divider)
+	var divider := _make_label("─ ❦ ─", 16)
+	divider.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	divider.add_theme_color_override("font_color", _board_palette("trim_gold_color"))
+	parent.add_child(divider)
 	return title
 
 
@@ -4289,6 +4369,13 @@ func _build_settings_overlay() -> void:
 		_apply_board_skin(["accordion", "floating_cards", "stained_track", "focus_lens"][clampi(index, 0, 3)])
 		_save_settings())
 	vbox.add_child(board_skin_option)
+	vbox.add_child(_icon_caption("palette", _tr("board_theme_title"), _tr("board_theme_title"), 30.0, 20))
+	board_theme_option = _make_option([[_tr("board_theme_classic_parchment"), 0], [_tr("board_theme_emerald_manuscript"), 1], [_tr("board_theme_night_sapphire"), 2], [_tr("board_theme_ruby_velvet"), 3]], 21, "palette")
+	board_theme_option.select(maxi(BOARD_THEME_ORDER.find(board_theme), 0))
+	board_theme_option.item_selected.connect(func(index: int):
+		_apply_board_theme(BOARD_THEME_ORDER[clampi(index, 0, BOARD_THEME_ORDER.size() - 1)])
+		_save_settings())
+	vbox.add_child(board_theme_option)
 	custom_theme_name_edit = LineEdit.new()
 	custom_theme_name_edit.placeholder_text = _tr("custom_design_name_hint")
 	custom_theme_name_edit.custom_minimum_size = Vector2(0, 48)
@@ -7539,8 +7626,71 @@ func _tile_detail_text(i: int) -> String:
 	return ""
 
 
+func _board_themes() -> Dictionary:
+	if not board_themes.is_empty():
+		return board_themes
+	board_themes = BOARD_THEME_FALLBACK.duplicate(true)
+	# Редактируемый конфиг: user:// перекрывает встроенный res:// без пересборки.
+	for path in ["user://board_themes.json", "res://board_themes.json"]:
+		if FileAccess.file_exists(path):
+			var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+			if parsed is Dictionary:
+				for theme_id in BOARD_THEME_ORDER:
+					if (parsed as Dictionary).has(theme_id) and (parsed as Dictionary)[theme_id] is Dictionary:
+						(board_themes[theme_id] as Dictionary).merge((parsed as Dictionary)[theme_id], true)
+				break
+	return board_themes
+
+
+func _board_palette(key: String) -> Color:
+	var palette: Dictionary = _board_themes().get(board_theme, BOARD_THEME_FALLBACK["classic_parchment"])
+	var fallback: Dictionary = BOARD_THEME_FALLBACK["classic_parchment"]
+	return _adjust(Color.html(str(palette.get(key, fallback.get(key, "#FFFFFF")))))
+
+
+func _sync_icon_palette() -> void:
+	TileIcon.set_palette(_board_palette("icon_primary_color"), _board_palette("icon_accent_color"), _board_palette("trim_gold_color"), _board_palette("glow_color"))
+	for node in get_tree().get_nodes_in_group("board_theme_icons"):
+		if node is TileIcon and is_instance_valid(node):
+			(node as TileIcon).set_icon((node as TileIcon).icon_kind, (node as TileIcon).icon_colour)
+	# TileIcon вне группы (кнопки/клетки) перерисовываются через _apply_theme/_refresh_board.
+	for node in find_children("*", "TileIcon", true, false):
+		if node is TileIcon:
+			(node as TileIcon).queue_redraw()
+
+
+func _apply_board_theme(theme_id: String) -> void:
+	if theme_id not in BOARD_THEME_ORDER:
+		theme_id = "classic_parchment"
+	board_theme = theme_id
+	_tile_style_keys.clear()
+	_token_style_keys.clear()
+	_action_signature = ""
+	_sync_icon_palette()
+	_apply_theme()
+	_layout_board_tiles()
+	_refresh_board()
+	_refresh_ui()
+
+
 func _skin_colour(hex: String) -> Color:
-	return Color.html(hex)
+	# Исторические hex референса — роли палитры board_theme, поэтому смена
+	# темы перекрашивает фон, пергамент, рамки, кнопки и витражное свечение.
+	match hex.to_upper():
+		"#1B201E": return _board_palette("bg_arena")
+		"#262D2A": return _board_palette("bg_tile")
+		"#E8DEC3", "#EFE9D5": return _board_palette("bg_parchment")
+		"#231A10": return _board_palette("text")
+		"#5C492E": return _board_palette("text").lerp(_board_palette("bg_parchment"), 0.35)
+		"#7A653A", "#B89F6D", "#B8860B", "#C8962E": return _board_palette("trim_gold_color")
+		"#D9B86C", "#D8B467", "#D4AF37", "#F0D488": return _board_palette("glow_color")
+		"#2D5A43", "#2E7D55", "#1E3F20": return _board_palette("button_primary")
+		"#67A883": return _board_palette("icon_accent_color")
+		"#2B5B84", "#2E689E", "#388BFD": return _board_palette("button_secondary")
+		"#68A4D8": return _board_palette("icon_accent_color")
+		"#B8532A", "#A83838", "#D9531E": return _board_palette("button_danger")
+		"#E68B65", "#C94A38": return _board_palette("glow_color")
+		_: return Color.html(hex)
 
 
 func _skin_kind_colours(tile: Dictionary) -> Array:
@@ -7621,7 +7771,14 @@ func _apply_skin_chrome() -> void:
 		for cname in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 			log_line_button.add_theme_color_override(cname, _skin_colour("#231A10"))
 	if turn_label != null:
-		turn_label.add_theme_color_override("font_color", _skin_colour("#E8DEC3"))
+		_style_manuscript_label(turn_label)
+		var turn_scroll := turn_label.get_parent().get_parent() as PanelContainer
+		if turn_scroll != null:
+			turn_scroll.add_theme_stylebox_override("panel", _plaque_style())
+	if centre_card_label != null:
+		_style_manuscript_label(centre_card_label)
+	if action_title != null:
+		_style_manuscript_label(action_title, false)
 	if dice_label != null:
 		dice_label.add_theme_color_override("font_color", _skin_colour("#D9B86C"))
 
@@ -7790,7 +7947,7 @@ func _refresh_board() -> void:
 				if i < tile_detail_labels.size():
 					tile_detail_labels[i].add_theme_color_override("font_color", _skin_colour("#5C492E"))
 				if i < tile_icons.size():
-					tile_icons[i].set_icon(str(tile.get("icon", "")), colours[1])
+					tile_icons[i].set_icon(str(tile.get("icon", "")), colours[0])
 	_layout_board_tiles()
 	_sync_tokens()
 
@@ -8159,6 +8316,32 @@ func _employer_display_name(employer_id: int) -> String:
 
 
 func _action_row(buttons: Array) -> void:
+	# Квадратные кубики по центру, остальные действия симметрично по бокам.
+	if buttons.size() >= 3 and bool(buttons[0].get_meta("square_dice", false)):
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var left := VBoxContainer.new()
+		left.add_theme_constant_override("separation", 8)
+		left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var right := VBoxContainer.new()
+		right.add_theme_constant_override("separation", 8)
+		right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(left)
+		row.add_child(buttons[0])
+		row.add_child(right)
+		for i in range(1, buttons.size()):
+			var side_button: Button = buttons[i]
+			side_button.custom_minimum_size.y = maxf(side_button.custom_minimum_size.y, 52.0)
+			side_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			side_button.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			side_button.clip_text = false
+			side_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			(left if i % 2 == 1 else right).add_child(side_button)
+		_style_button(buttons[0])
+		action_box.add_child(row)
+		return
 	# v4.4: main action full width, secondary actions two per row.
 	var rows: Array = []
 	if buttons.size() >= 3:
@@ -8239,7 +8422,7 @@ func _refresh_trade_banner(my_id: int) -> void:
 func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 	var my_money := int(players[my_id].get("money", 0)) if players.has(my_id) else 0
 	var my_employer := int(players[my_id].get("employer", 0)) if players.has(my_id) else 0
-	var action_sig := "%s|%d|%d|%s|%s|%d|%d|%s|%.2f|%.2f|%s|%s|%s" % [phase, my_id, current_id, str(has_rolled), str(pending), my_money, my_employer, theme_name, contrast, brightness, str(test_run_active), str(_ability_action_available(my_id)), _skills_text(my_id) + str(trade_offers) + str(satirical_mode) + str(_cards_of(my_id)) + str(int(players[my_id].get("points", 0)) if players.has(my_id) else 0)]
+	var action_sig := "%s|%d|%d|%s|%s|%d|%d|%s|%.2f|%.2f|%s|%s|%s|%s" % [phase, my_id, current_id, str(has_rolled), str(pending), my_money, my_employer, theme_name, contrast, brightness, str(test_run_active), board_theme, str(_ability_action_available(my_id)), _skills_text(my_id) + str(trade_offers) + str(satirical_mode) + str(_cards_of(my_id)) + str(int(players[my_id].get("points", 0)) if players.has(my_id) else 0)]
 	if action_sig == _action_signature:
 		return
 	_action_signature = action_sig
@@ -8419,7 +8602,8 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 	if not has_rolled:
 		action_title.text = _bidi(_tr("roll_or_trade"))
 		var buttons: Array = []
-		var roll := _make_button(_tr("short_roll"), 20, true, "dice", _tr("tip_roll"))
+		var roll := _make_button(_tr("short_throw"), 15, true, "dice_pair", _tr("tip_roll"))
+		roll.set_meta("square_dice", true)
 		roll.set_meta("accent_colour", "#2D5A43")
 		_style_button(roll)
 		_set_tooltip(roll, _tr("tip_roll"))
@@ -13105,6 +13289,13 @@ func _setup_self_test() -> void:
 			if str(a).begins_with("--skin-preview-"):
 				skin_arg = str(a).trim_prefix("--skin-preview-")
 		call_deferred("_run_skin_preview", skin_arg)
+	elif Array(args).any(func(a): return str(a).begins_with("--board-theme-preview-")):
+		test_mode = "screenshot"
+		var theme_arg := "classic_parchment"
+		for a in args:
+			if str(a).begins_with("--board-theme-preview-"):
+				theme_arg = str(a).trim_prefix("--board-theme-preview-")
+		call_deferred("_run_board_theme_preview", theme_arg)
 	elif "--stats-preview-narrow" in args or "--stats-preview-wide" in args:
 		test_mode = "screenshot"
 		call_deferred("_run_stats_preview", "--stats-preview-narrow" in args)
@@ -13465,10 +13656,9 @@ func _run_bot_self_test() -> void:
 	_refresh_ui()
 	await get_tree().process_frame
 	var choose_button_found := false
-	for row in action_box.get_children():
-		for child in row.get_children():
-			if child is Button and child.text.contains("Выбрать навык"):
-				choose_button_found = true
+	for child in action_box.find_children("*", "Button", true, false):
+		if child is Button and child.text.contains("Выбрать навык"):
+			choose_button_found = true
 	ok = ok and choose_button_found
 	_open_ability_overlay()
 	ok = ok and ability_overlay.visible and ability_title_label.text.contains("Выберите навык")
@@ -15784,7 +15974,7 @@ func _run_bot_self_test() -> void:
 	v200_ok = v200_ok and I18n.service_event_name(15, "en", "", "islam") == "Banquet at the halal cafe"
 	var icon200 := TileIcon.new()
 	icon200.set_icon("coin", Color.BLACK)
-	v200_ok = v200_ok and icon200._gold().r > 0.9 and icon200._gold_dark().r < 0.6
+	v200_ok = v200_ok and icon200._gold() == _board_palette("trim_gold_color") and icon200._gold_dark() == _board_palette("icon_primary_color").darkened(0.25)
 	icon200.queue_free()
 	# v4.1: те же бары/группы, но по саб-табам статистики.
 	var bars200 := 0
@@ -16268,7 +16458,7 @@ func _run_bot_self_test() -> void:
 	ui_ok = ui_ok and central_probe.custom_minimum_size.x >= 118.0 and central_probe.custom_minimum_size.x <= 190.0 and central_probe.custom_minimum_size.y >= 44.0 and central_probe.custom_minimum_size.y <= 60.0
 	ui_ok = ui_ok and central_probe.size_flags_vertical != Control.SIZE_EXPAND_FILL
 	var central_style := central_probe.get_theme_stylebox("normal") as StyleBoxFlat
-	ui_ok = ui_ok and central_style != null and central_style.bg_color == Color.html("#2D5A43") and central_style.border_color == Color.html("#D9B86C")
+	ui_ok = ui_ok and central_style != null and central_style.bg_color == _board_palette("button_primary") and central_style.border_color == _board_palette("trim_gold_color")
 	ui_ok = ui_ok and central_style.get_border_width(SIDE_LEFT) == 2 and central_style.get_corner_radius(CORNER_TOP_LEFT) == 10 and central_style.shadow_size == 4
 	central_probe.queue_free()
 	if not ui_ok: print("BOT_TEST_BLOCK_FAIL central_tile_tabs active=", active_rect, " passive=", passive_rect, " tabs=", top_tab_buttons.size(), " detail15=", tile_detail_labels[15].modulate.a, "/", tile_detail_labels[15].text, " detail25=", tile_detail_labels[25].modulate.a, " z=", tile_panels[15].z_index, "/", tile_panels[25].z_index, "/", token_layer.z_index, " amounts=", _tile_expand_amounts, " central=", central_probe.custom_minimum_size, "/", central_probe.size_flags_vertical, " mid=", mid_amount, " label25=", tile_labels[25].autowrap_mode, "/", tile_labels[25].text_overrun_behavior, " style=", active_tile_style.border_color, "/", active_tile_style.get_border_width(SIDE_LEFT))
@@ -16370,6 +16560,23 @@ func _run_bot_self_test() -> void:
 	if not modal_ok: print("BOT_TEST_BLOCK_FAIL modal_layer_stats_tabs layers=", board_layer.layer if board_layer != null else -99, "/", modal_layer.layer if modal_layer != null else -99, " tabs=", stats_tabs_box.get_child_count() if stats_tabs_box != null else -1, " y=", first_tab_y)
 	ok = ok and modal_ok
 	checks.append("fix_modal_layer_stats_tabs_one_row+adaptive_tab_rows+board_skins")
+	var board_theme_ok := _board_themes().size() == 4 and _heading_font() != null and ResourceLoader.exists("res://assets/ui_ref/dice_pair.svg")
+	var classic_parchment := _board_palette("bg_parchment")
+	_apply_board_theme("night_sapphire")
+	board_theme_ok = board_theme_ok and board_theme == "night_sapphire" and _board_palette("bg_parchment") != classic_parchment
+	board_theme_ok = board_theme_ok and TileIcon.palette_primary == _board_palette("icon_primary_color")
+	var theme_icon := _make_icon("bank", 32.0)
+	board_theme_ok = board_theme_ok and theme_icon.self_modulate == TileIcon.palette_primary
+	theme_icon.queue_free()
+	var square_roll := _make_button(_tr("short_throw"), 15, true, "dice_pair", _tr("tip_roll"))
+	square_roll.set_meta("square_dice", true)
+	_style_button(square_roll)
+	board_theme_ok = board_theme_ok and square_roll.custom_minimum_size == Vector2(72, 72)
+	square_roll.queue_free()
+	_apply_board_theme("classic_parchment")
+	if not board_theme_ok: print("BOT_TEST_BLOCK_FAIL board_theme_square_dice_manuscript")
+	ok = ok and board_theme_ok
+	checks.append("board_theme_square_dice_manuscript")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
@@ -16763,6 +16970,41 @@ func _run_skin_preview(skin: String) -> void:
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png("user://skin-preview-%s.png" % skin)
 	print("SKIN_PREVIEW skin=", board_skin, " board_ratio=", board_panel.size_flags_stretch_ratio, " side_ratio=", right_sidebar.size_flags_stretch_ratio, " card=", skin_card.visible if skin_card != null else false, " active=", _tile_rect(15).size, " passive=", _tile_rect(16).size, " corner=", _tile_rect(20).size)
+	get_tree().quit(0)
+
+
+func _run_board_theme_preview(theme_id: String) -> void:
+	# Dev-превью темы поля для чата: витражный трек + квадратные кубики.
+	get_window().content_scale_size = Vector2i(1280, 720)
+	get_window().size = Vector2i(1280, 720)
+	language = "ru"
+	bot_count_option.select(2)
+	suppress_bot_auto = true
+	_on_bot_pressed()
+	total_laps = 10
+	apply_board_layout(0)
+	_apply_board_skin("stained_track")
+	_apply_board_theme(theme_id)
+	var positions := [15, 21, 7, 27]
+	for idx in player_order.size():
+		var pid := int(player_order[idx])
+		players[pid]["position"] = positions[idx % positions.size()]
+		displayed_pos[pid] = positions[idx % positions.size()]
+		players[pid]["points"] = 196 - idx * 40
+	players[1]["shares"] = {"21": 300, "15": 140}
+	enterprise_changes["15"] = 37
+	current_index = 0
+	pending = {}
+	has_rolled = false
+	_action_signature = ""
+	_refresh_ui()
+	_set_active_tile(15, false)
+	_refresh_board()
+	await get_tree().create_timer(0.5).timeout
+	_refresh_board()
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("user://board-theme-preview-%s.png" % board_theme)
+	print("BOARD_THEME_PREVIEW theme=", board_theme, " parchment=", _board_palette("bg_parchment"), " icon_primary=", TileIcon.palette_primary)
 	get_tree().quit(0)
 
 

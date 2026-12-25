@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!-- Monochrome white: TileIcon recolours it through self_modulate. -->
+  <g stroke="#FFFFFF" stroke-linejoin="round" stroke-linecap="round">
+    <!-- rear die, isometric facets -->
+    <polygon points="48,8 78,22 62,38 32,24" fill="#FFFFFF" fill-opacity=".38" stroke-width="3"/>
+    <polygon points="32,24 62,38 62,68 32,54" fill="#FFFFFF" fill-opacity=".62" stroke-width="3"/>
+    <polygon points="62,38 78,22 78,52 62,68" fill="#FFFFFF" fill-opacity=".82" stroke-width="3"/>
+    <circle cx="55" cy="23" r="3.2" fill="#FFFFFF" stroke="none"/>
+    <circle cx="43" cy="39" r="3.4" fill="#FFFFFF" fill-opacity=".28" stroke-width="1.6"/>
+    <circle cx="52" cy="50" r="3.4" fill="#FFFFFF" fill-opacity=".28" stroke-width="1.6"/>
+    <circle cx="70" cy="39" r="3.2" fill="#FFFFFF" fill-opacity=".28" stroke-width="1.6"/>
+    <circle cx="70" cy="52" r="3.2" fill="#FFFFFF" fill-opacity=".28" stroke-width="1.6"/>
+    <!-- front die, overlapping with clear facets -->
+    <polygon points="35,38 65,52 49,68 19,54" fill="#FFFFFF" fill-opacity=".48" stroke-width="3.4"/>
+    <polygon points="19,54 49,68 49,94 19,80" fill="#FFFFFF" fill-opacity=".72" stroke-width="3.4"/>
+    <polygon points="49,68 65,52 65,78 49,94" fill="#FFFFFF" fill-opacity=".95" stroke-width="3.4"/>
+    <circle cx="35" cy="49" r="3.4" fill="#FFFFFF" stroke="none"/>
+    <circle cx="47" cy="58" r="3.4" fill="#FFFFFF" stroke="none"/>
+    <circle cx="27" cy="65" r="3.5" fill="#FFFFFF" fill-opacity=".25" stroke-width="1.7"/>
+    <circle cx="41" cy="76" r="3.5" fill="#FFFFFF" fill-opacity=".25" stroke-width="1.7"/>
+    <circle cx="57" cy="65" r="3.5" fill="#FFFFFF" fill-opacity=".25" stroke-width="1.7"/>
+    <circle cx="57" cy="80" r="3.5" fill="#FFFFFF" fill-opacity=".25" stroke-width="1.7"/>
+    <!-- inner gold-trim equivalent: bright double contour, recoloured as trim/glow layer -->
+    <polyline points="35,38 65,52 65,78 49,94 19,80 19,54 35,38" fill="none" stroke-opacity=".55" stroke-width="1.4"/>
+  </g>
+</svg>
