@@ -281,12 +281,15 @@ var _live_stats_signature: String = ""
 var auto_end_turn: bool = false
 var satirical_mode: bool = false  # п.35: локальный режим текстов устройства
 var board_layout_position: int = 1  # v4.3 п.4: 0=LEFT, 1=CENTER, 2=RIGHT
-var board_skin: String = "accordion"  # accordion|floating_cards|stained_track|focus_lens
+var board_skin: String = "stained_track"  # accordion|floating_cards|stained_track|focus_lens
 var board_skin_option: OptionButton = null
 var skin_card: Panel = null  # floating/stained: пергаментная карточка/плашка активной клетки
 var skin_card_icon: TileIcon = null
 var skin_card_label: Label = null
 var skin_card_detail: Label = null
+var stained_bridge: ColorRect = null
+var stained_medallion: Panel = null
+var stained_medallion_icon: TileIcon = null
 var main_layout: HBoxContainer = null
 var board_panel: PanelContainer = null
 var player_info_panel: PanelContainer = null
@@ -1057,7 +1060,7 @@ func _load_settings() -> void:
 		auto_end_turn = bool(cfg.get_value("appearance", "auto_end_turn", false))
 	satirical_mode = bool(cfg.get_value("appearance", "satirical_mode", false))
 	board_layout_position = clampi(int(cfg.get_value("appearance", "board_layout_position", 1)), 0, 2)
-	board_skin = str(cfg.get_value("appearance", "board_skin", "accordion"))
+	board_skin = str(cfg.get_value("appearance", "board_skin", "stained_track"))
 	if board_skin not in ["accordion", "floating_cards", "stained_track", "focus_lens"]:
 		board_skin = "accordion"
 	model_preset = str(cfg.get_value("model", "preset", "classic"))
@@ -2083,6 +2086,30 @@ func _style_button(button: Button) -> void:
 		for child in button.get_children():
 			if child is TileIcon:
 				(child as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), Color.WHITE)
+	if button.has_meta("accent_colour") and not bool(button.get_meta("top_tab", false)):
+		var vbg := _adjust(Color.html(str(button.get_meta("accent_colour"))))
+		button.add_theme_stylebox_override("normal", _volumetric_style(vbg))
+		button.add_theme_stylebox_override("hover", _volumetric_style(vbg.lightened(0.10), Color.html("#F0D488")))
+		button.add_theme_stylebox_override("pressed", _volumetric_style(vbg.darkened(0.14)))
+		button.add_theme_stylebox_override("focus", _volumetric_style(vbg, Color.html("#F0D488")))
+		var vfont := _readable_on(vbg)
+		for vname in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			button.add_theme_color_override(vname, vfont)
+		for vchild in button.get_children():
+			if vchild is TileIcon:
+				(vchild as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), vfont)
+		if not button.has_meta("volumetric_highlight"):
+			button.set_meta("volumetric_highlight", true)
+			var hl := ColorRect.new()
+			hl.color = Color(1, 1, 1, 0.16)
+			hl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			hl.set_anchors_preset(Control.PRESET_TOP_WIDE)
+			hl.offset_left = 6.0
+			hl.offset_right = -6.0
+			hl.offset_top = 3.0
+			hl.offset_bottom = 16.0
+			button.add_child(hl)
+			button.move_child(hl, 0)
 	if bool(button.get_meta("stats_tab", false)):
 		# Компактные отступы: 6 вкладок гарантированно в один ряд.
 		var tab_bg2 := Color.html("#1E3F20") if button.button_pressed else Color.html("#EFE9D5")
@@ -2153,6 +2180,37 @@ func _central_action_style(bg: Color) -> StyleBoxFlat:
 	style.shadow_offset = Vector2(0, 2)
 	style.content_margin_left = 46.0 if language != "he" else 10.0
 	style.content_margin_right = 10.0 if language != "he" else 46.0
+	style.content_margin_top = 8.0
+	style.content_margin_bottom = 8.0
+	return style
+
+
+func _volumetric_style(bg: Color, border: Color = Color.html("#D9B86C")) -> StyleBoxFlat:
+	# Объёмная кнопка: двойная латунная рамка, тень, блик — дочерний
+	# полупрозрачный ColorRect сверху (см. _style_button).
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg
+	style.border_color = border
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(12)
+	style.corner_detail = 10
+	style.anti_aliasing = true
+	style.shadow_color = Color(0, 0, 0, 0.5)
+	style.shadow_size = 5
+	style.shadow_offset = Vector2(0, 3)
+	style.content_margin_left = 46.0 if language != "he" else 12.0
+	style.content_margin_right = 12.0 if language != "he" else 46.0
+	style.content_margin_top = 10.0
+	style.content_margin_bottom = 10.0
+	return style
+
+
+func _plaque_style() -> StyleBoxFlat:
+	# Фигурный пергаментный свиток: сильная скруглённость боков + золото.
+	var style := _skin_style(_skin_colour("#E8DEC3"), _skin_colour("#B8860B"), 3, 26, Color(0, 0, 0, 0.45))
+	style.corner_detail = 16
+	style.content_margin_left = 34.0
+	style.content_margin_right = 34.0
 	style.content_margin_top = 8.0
 	style.content_margin_bottom = 8.0
 	return style
@@ -2837,7 +2895,7 @@ func _layout_board_tiles() -> void:
 				icon.position = (rect.size - Vector2(icon_size2, icon_size2)) * 0.5
 				icon.size = Vector2(icon_size2, icon_size2)
 				icon.modulate.a = 1.0
-				label.visible = i in [0, 10, 20, 30]
+				label.visible = i in [0, 10, 20, 30] and not (board_skin == "stained_track" and i == active_tile_index)
 				label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 				label.offset_left = 2.0
@@ -2856,6 +2914,7 @@ func _layout_board_tiles() -> void:
 			detail.visible = expanded and detail.text != ""
 			detail.modulate.a = smoothstep(0.35, 0.95, amount)
 	_update_skin_card()
+	_update_stained_overlay()
 	if token_layer != null:
 		_sync_tokens()
 
@@ -3842,6 +3901,21 @@ func _build_game() -> void:
 	trade_banner_buttons.add_theme_constant_override("separation", 10)
 	trade_banner_box.add_child(trade_banner_buttons)
 
+	stained_bridge = ColorRect.new()
+	stained_bridge.name = "StainedBridge"
+	stained_bridge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stained_bridge.z_index = 15
+	stained_bridge.visible = false
+	board_container.add_child(stained_bridge)
+	stained_medallion = Panel.new()
+	stained_medallion.name = "StainedMedallion"
+	stained_medallion.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stained_medallion.z_index = 21
+	stained_medallion.visible = false
+	board_container.add_child(stained_medallion)
+	stained_medallion_icon = TileIcon.new()
+	stained_medallion_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stained_medallion.add_child(stained_medallion_icon)
 	token_layer = Control.new()
 	token_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	token_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -5847,7 +5921,7 @@ func _refresh_centre_card(current_id: int) -> void:
 	centre_card_header.visible = true
 	var tile: Dictionary = tiles[tile_index]
 	var header_colour := _tile_type_colour(tile)
-	centre_card_header.add_theme_stylebox_override("panel", _skin_style(_skin_colour("#E8DEC3"), _skin_colour("#B89F6D"), 2, 6))
+	centre_card_header.add_theme_stylebox_override("panel", _plaque_style())
 	if centre_card_icon != null:
 		centre_card_icon.set_icon(str(tile.get("icon", "mitzvah")), _readable_on(header_colour))
 	centre_card_label.text = _bidi(_tr("centre_card_tile") % _tile_name(tile_index))
@@ -7527,7 +7601,7 @@ func _apply_skin_chrome() -> void:
 		if label != null:
 			label.add_theme_color_override("font_color", _skin_colour("#231A10"))
 	if centre_card_header != null:
-		centre_card_header.add_theme_stylebox_override("panel", _skin_style(_skin_colour("#E8DEC3"), _skin_colour("#B89F6D"), 2, 6))
+		centre_card_header.add_theme_stylebox_override("panel", _plaque_style())
 		if centre_card_label != null:
 			centre_card_label.add_theme_color_override("font_color", _skin_colour("#231A10"))
 	if quick_action_buttons.size() > 2 and quick_action_buttons[2] != null:
@@ -7552,13 +7626,60 @@ func _apply_skin_chrome() -> void:
 		dice_label.add_theme_color_override("font_color", _skin_colour("#D9B86C"))
 
 
+func _stained_glow(tile: Dictionary) -> Color:
+	match str(tile.get("type", "")):
+		"enterprise":
+			return _skin_colour("#C8962E")  # янтарь
+		"loss":
+			return _skin_colour("#A83838")  # рубин
+		"start":
+			return _skin_colour("#2E689E")  # сапфир
+		_:
+			return _skin_colour("#2E7D55")  # изумруд
+
+
+func _update_stained_overlay() -> void:
+	# Медальон активной клетки + витражный мост к центральной плашке.
+	if stained_bridge == null or stained_medallion == null:
+		return
+	var show := board_skin == "stained_track" and active_tile_index >= 0 and phase != "lobby" and active_tile_index < tiles.size()
+	stained_bridge.visible = show
+	stained_medallion.visible = show
+	if not show:
+		return
+	var rect := _tile_rect(active_tile_index)
+	var glow := _stained_glow(tiles[active_tile_index])
+	var d := minf(rect.size.x, rect.size.y) * 1.35
+	var centre := rect.get_center()
+	stained_medallion.position = centre - Vector2(d, d) * 0.5
+	stained_medallion.size = Vector2(d, d)
+	var mstyle := _skin_style(glow, _skin_colour("#D9B86C"), 3, int(d * 0.5), Color(glow.r, glow.g, glow.b, 0.85))
+	mstyle.corner_detail = 24
+	stained_medallion.add_theme_stylebox_override("panel", mstyle)
+	if stained_medallion_icon != null:
+		stained_medallion_icon.set_icon(str(tiles[active_tile_index].get("icon", "")), Color.WHITE)
+		var isz := d * 0.58
+		stained_medallion_icon.position = Vector2(d, d) * 0.5 - Vector2(isz, isz) * 0.5
+		stained_medallion_icon.size = Vector2(isz, isz)
+	# Мост: полупрозрачная светящаяся полоса от медальона к плашке хаба.
+	var hub := _centre_panel_rect()
+	var target := Vector2(hub.position.x + hub.size.x * 0.5, hub.position.y + 26.0)
+	var delta := target - centre
+	var length := maxf(delta.length() - d * 0.4, 10.0)
+	stained_bridge.size = Vector2(length, maxf(d * 0.42, 18.0))
+	stained_bridge.position = centre + delta.normalized() * d * 0.35
+	stained_bridge.pivot_offset = Vector2(0, stained_bridge.size.y * 0.5)
+	stained_bridge.rotation = delta.angle()
+	stained_bridge.color = Color(glow.r, glow.g, glow.b, 0.38)
+
+
 func _update_skin_card() -> void:
 	# floating_cards: плавающая пергаментная карточка над периметром;
 	# stained_track: именная плашка-медальон у активной клетки.
 	# Слой поля (z=25, под фишками 30 и модалками layer=10).
 	if skin_card == null:
 		return
-	var show := board_skin in ["floating_cards", "stained_track"] and active_tile_index >= 0 and phase != "lobby"
+	var show := board_skin == "floating_cards" and active_tile_index >= 0 and phase != "lobby"
 	skin_card.visible = show
 	if not show:
 		return
@@ -7674,16 +7795,29 @@ func _refresh_board() -> void:
 	_sync_tokens()
 
 func _token_target_position(peer_id: int) -> Vector2:
-	# п.38: фишки у нижнего края клетки, шаг подстраивается под ширину,
-	# чтобы 4 фишки в ряд не вылезали за клетку верхнего/нижнего ряда.
-	var order_index := maxi(player_order.find(peer_id), 0)
+	# Круглые жетоны вдоль верхнего края клетки, слоты только среди
+	# стоящих на этой клетке: без перекрытий и без закрытия подписей.
 	var tile_index := int(displayed_pos.get(peer_id, 0))
 	var rect := _tile_rect(tile_index)
-	var step_x := minf(27.0, maxf((rect.size.x - 38.0) / 3.0, 14.0))
-	var row := int(order_index / 4)
-	var base_y := rect.size.y - 34.0 - float(1 - row) * (26.0 if rect.size.y > 80.0 else 16.0)
-	var offset := Vector2(2.0 + float(order_index % 4) * step_x, maxf(base_y, 14.0))
-	return rect.position + offset
+	var occupants: Array = []
+	for pid_variant in player_order:
+		var pid := int(pid_variant)
+		if int(displayed_pos.get(pid, -1)) == tile_index:
+			occupants.append(pid)
+	var slot := maxi(occupants.find(peer_id), 0)
+	var d := 26.0
+	var per_row := maxi(int((rect.size.x - 4.0) / (d + 2.0)), 1)
+	var col := slot % per_row
+	var row := slot / per_row
+	var used := minf(float(mini(occupants.size(), per_row)) * (d + 2.0) - 2.0, rect.size.x - 4.0)
+	var x := rect.position.x + (rect.size.x - used) * 0.5 + float(col) * (d + 2.0)
+	var y := rect.position.y + 2.0 + float(row) * (d + 2.0)
+	# Активный игрок витражного трека: аватар со стороны центра поля.
+	if board_skin == "stained_track" and tile_index == active_tile_index and peer_id == _current_player_id():
+		var inward := (Vector2(board_origin.x + board_w * 0.5, board_origin.y + board_h * 0.5) - rect.get_center()).normalized()
+		var c := rect.get_center() + inward * (minf(rect.size.x, rect.size.y) * 0.72)
+		return c - Vector2(d, d) * 0.5
+	return Vector2(x, y)
 
 
 func _sync_tokens() -> void:
@@ -7702,8 +7836,8 @@ func _sync_tokens() -> void:
 		var player: Dictionary = players[peer_id]
 		if not token_nodes.has(peer_id):
 			var token := Panel.new()
-			token.custom_minimum_size = Vector2(34, 34)
-			token.size = Vector2(34, 34)
+			token.custom_minimum_size = Vector2(26, 26)
+			token.size = Vector2(26, 26)
 			token.mouse_filter = Control.MOUSE_FILTER_STOP
 			token.gui_input.connect(_on_token_gui_input.bind(peer_id))
 			var initial := _make_label("", 24)
@@ -7718,6 +7852,7 @@ func _sync_tokens() -> void:
 			anim_queues[peer_id] = []
 			token.position = _token_target_position(peer_id)
 		var token: Panel = token_nodes[peer_id]
+		token.size = Vector2(26, 26)
 		token.visible = phase != "lobby" and not bool(player.get("left", false))
 		var colour := _player_colour(int(player.get("colour_index", 0)))
 		var token_key := "%s|%.2f|%.2f|%d" % [theme_name, contrast, brightness, int(player.get("colour_index", 0))]
@@ -7725,13 +7860,15 @@ func _sync_tokens() -> void:
 			_token_style_keys[peer_id] = token_key
 			var style := StyleBoxFlat.new()
 			style.bg_color = colour
-			style.border_color = Color.WHITE
+			style.border_color = _skin_colour("#D9B86C")
 			style.set_border_width_all(3)
-			style.set_corner_radius_all(17)
+			style.set_corner_radius_all(13)
+			style.corner_detail = 16
+			style.anti_aliasing = true
 			token.add_theme_stylebox_override("panel", style)
 		var initial_label := token.get_child(0) as Label
 		initial_label.text = _bidi(_display_short_name(peer_id))
-		initial_label.add_theme_font_size_override("font_size", 20 if initial_label.text.length() > 1 else 24)
+		initial_label.add_theme_font_size_override("font_size", 11 if initial_label.text.length() > 1 else 14)
 		initial_label.add_theme_color_override("font_color", _readable_on(colour))
 		if anim_queues.get(peer_id, []).is_empty():
 			token.position = _token_target_position(peer_id)
@@ -8301,11 +8438,15 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		donate.pressed.connect(_open_donate_overlay)
 		buttons.append(donate)
 		var cards_button := _make_button(_tr("short_cards"), 20, false, "briefcase", _tr("tip_cards"))
+		cards_button.set_meta("accent_colour", "#E8DEC3")
+		_style_button(cards_button)
 		_set_tooltip(cards_button, _tr("tip_cards"))
 		cards_button.pressed.connect(_open_cards_overlay)
 		buttons.append(cards_button)
 		if _ability_action_available(my_id):
 			var ability_button := _make_button(_tr("choose_profession") if _ability_track(my_id) == "profession" else _tr("choose_skill"), 20, false, "points", _tr("tip_ability"))
+			ability_button.set_meta("accent_colour", "#D9B86C")
+			_style_button(ability_button)
 			_set_tooltip(ability_button, _tr("tip_ability"))
 			ability_button.pressed.connect(_open_ability_overlay)
 			buttons.append(ability_button)
@@ -8340,11 +8481,15 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		_set_tooltip(donate2, _tr("tip_donate"))
 		donate2.pressed.connect(_open_donate_overlay)
 		var cards_button2 := _make_button(_tr("short_cards"), 20, false, "briefcase", _tr("tip_cards"))
+		cards_button2.set_meta("accent_colour", "#E8DEC3")
+		_style_button(cards_button2)
 		_set_tooltip(cards_button2, _tr("tip_cards"))
 		cards_button2.pressed.connect(_open_cards_overlay)
 		var after_buttons: Array = [trade2, donate2, cards_button2]
 		if _ability_action_available(my_id):
 			var ability_button2 := _make_button(_tr("choose_profession") if _ability_track(my_id) == "profession" else _tr("choose_skill"), 20, false, "points", _tr("tip_ability"))
+			ability_button2.set_meta("accent_colour", "#D9B86C")
+			_style_button(ability_button2)
 			_set_tooltip(ability_button2, _tr("tip_ability"))
 			ability_button2.pressed.connect(_open_ability_overlay)
 			after_buttons.append(ability_button2)
@@ -16742,6 +16887,9 @@ func _run_screenshot() -> void:
 	var game_img := get_viewport().get_texture().get_image()
 	game_img.save_png("user://screenshot-game.png")
 	if "--screenshot-ref" in OS.get_cmdline_user_args():
+		_apply_board_skin("stained_track")
+		_set_active_tile(15, false)
+		_refresh_board()
 		_on_board_panel_resized()
 		await get_tree().process_frame
 		await RenderingServer.frame_post_draw
