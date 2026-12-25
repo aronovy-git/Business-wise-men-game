@@ -8,11 +8,32 @@ extends Control
 
 var icon_kind: String = "mitzvah"
 var icon_colour: Color = Color(0.15, 0.35, 0.55)
+static var _svg_cache: Dictionary = {}
+# Единая палитра board_theme: SVG монохромно-белые (#FFFFFF), цвет задаёт
+# self_modulate; акцент используется для свечения/второго контура.
+static var palette_primary: Color = Color.html("#7A5A24")
+static var palette_accent: Color = Color.html("#F3D98B")
+static var palette_trim: Color = Color.html("#B89F6D")
+static var palette_glow: Color = Color.html("#D9B86C")
+
+
+static func set_palette(primary: Color, accent: Color, trim: Color, glow: Color) -> void:
+	palette_primary = primary
+	palette_accent = accent
+	palette_trim = trim
+	palette_glow = glow
+
+
+func _resolved_colour() -> Color:
+	# Вызывающий код задаёт требуемую светлостную роль (тёмная иконка на
+	# пергаменте / светлая на цветной кнопке), оттенок берётся из темы.
+	return palette_accent if icon_colour.get_luminance() > 0.62 else palette_primary
 
 
 func set_icon(kind: String, colour: Color) -> void:
 	icon_kind = kind
 	icon_colour = colour
+	self_modulate = _resolved_colour()
 	queue_redraw()
 
 
@@ -84,15 +105,15 @@ func _book() -> void:
 # тёмным контуром, поэтому читается на светлых и тёмных темах.
 
 func _gold() -> Color:
-	return Color(0.98, 0.76, 0.16)
+	return palette_trim
 
 
 func _gold_light() -> Color:
-	return Color(1.0, 0.90, 0.42)
+	return palette_accent
 
 
 func _gold_dark() -> Color:
-	return Color(0.45, 0.28, 0.02)
+	return palette_primary.darkened(0.25)
 
 
 func _line_c(a: Vector2, b: Vector2, colour: Color, width: float = -1.0) -> void:
@@ -160,6 +181,22 @@ func _heart(centre: Vector2, scale_h: float, colour: Color) -> void:
 func _draw() -> void:
 	if size.x <= 0.0 or size.y <= 0.0:
 		return
+	# Эталонный набор: кастомные SVG с двойным контуром и золотым градиентом.
+	if not _svg_cache.has(icon_kind):
+		var path := "res://assets/ui_ref/%s.svg" % icon_kind
+		_svg_cache[icon_kind] = load(path) if ResourceLoader.exists(path) else null
+	var svg_texture: Texture2D = _svg_cache.get(icon_kind)
+	if svg_texture != null:
+		var side := minf(size.x, size.y)
+		var rect := Rect2((size - Vector2(side, side)) * 0.5, Vector2(side, side))
+		# Свечение темы под монохромной иконкой; основной цвет — self_modulate.
+		var glow := palette_glow
+		glow.a = 0.34
+		draw_texture_rect(svg_texture, rect.grow(side * 0.045), false, glow)
+		self_modulate = _resolved_colour()
+		draw_texture_rect(svg_texture, rect, false, Color.WHITE)
+		return
+	icon_colour = _resolved_colour()
 	match icon_kind:
 		"start":
 			_line(Vector2(2.5, 1.2), Vector2(2.5, 9.2))

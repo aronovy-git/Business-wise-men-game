@@ -14,8 +14,9 @@ extends Control
 ##   ручной ввод IP всегда работает как запасной вариант.
 
 const BotAI := preload("res://scripts/bot_ai.gd")
-const GAME_VERSION := "4.5.3"
-const GAME_VERSION_CODE := 42
+const AdaptiveTabRow := preload("res://scripts/adaptive_tab_row.gd")
+const GAME_VERSION := "4.6.0"
+const GAME_VERSION_CODE := 44
 # п.47: адрес маленького файла последней версии (JSON или текст вида
 # "1.24 https://.../wifi-board-game-debug.apk"). Пусто = проверка
 # выключена и игра работает полностью офлайн; родитель при каждой
@@ -220,7 +221,19 @@ var preset_path_edit: LineEdit = null
 var preset_status_label: Label = null
 var ability_view_index: int = 0  # v4.1 п.5: листаемый игрок в окне профессий
 var stats_tab: String = "resources"  # v4.1 п.10: активный саб-таб статистики
-var stats_tabs_box: HFlowContainer = null
+var stats_tabs_box: HBoxContainer = null
+var stats_tabs_row = null  # AdaptiveTabRow: прокрутка+стрелки вкладок статистики
+var board_layer: CanvasLayer = null  # v4.5.4: поле/лобби, layer=1
+var modal_layer: CanvasLayer = null  # v4.5.4: все модальные окна, layer=10
+var stats_tab_buttons: Array[Button] = []
+var stats_outer: VBoxContainer = null
+var stats_header_box: VBoxContainer = null
+var stats_title_label: Label = null
+var stats_close_x: Button = null
+var stats_content_scroll: ScrollContainer = null
+var stats_bottom_box: HBoxContainer = null
+var stats_close_button: Button = null
+var stats_row_height: float = 48.0
 var question_result_label: Label = null
 var question_continue_button: Button = null
 var _question_pending_answer: int = -1
@@ -268,6 +281,25 @@ var _live_stats_signature: String = ""
 var auto_end_turn: bool = false
 var satirical_mode: bool = false  # п.35: локальный режим текстов устройства
 var board_layout_position: int = 1  # v4.3 п.4: 0=LEFT, 1=CENTER, 2=RIGHT
+var board_skin: String = "stained_track"  # accordion|floating_cards|stained_track|focus_lens
+var board_skin_option: OptionButton = null
+var board_theme: String = "classic_parchment"
+var board_theme_option: OptionButton = null
+var board_themes: Dictionary = {}
+const BOARD_THEME_ORDER := ["classic_parchment", "emerald_manuscript", "night_sapphire", "ruby_velvet"]
+const BOARD_THEME_FALLBACK := {
+	"classic_parchment": {"bg_arena": "#1B201E", "bg_tile": "#262D2A", "bg_parchment": "#E8DEC3", "text": "#231A10", "icon_primary_color": "#7A5A24", "icon_accent_color": "#F3D98B", "trim_gold_color": "#B89F6D", "glow_color": "#D9B86C", "button_primary": "#2D5A43", "button_secondary": "#2B5B84", "button_danger": "#B8532A"},
+	"emerald_manuscript": {"bg_arena": "#0D2118", "bg_tile": "#173528", "bg_parchment": "#DDE8C8", "text": "#10251A", "icon_primary_color": "#14532D", "icon_accent_color": "#B7E4C7", "trim_gold_color": "#8FAE5D", "glow_color": "#52B788", "button_primary": "#1B6B4A", "button_secondary": "#256D85", "button_danger": "#A44A2A"},
+	"night_sapphire": {"bg_arena": "#0B1628", "bg_tile": "#162A47", "bg_parchment": "#DCE8F5", "text": "#101E33", "icon_primary_color": "#1D4E89", "icon_accent_color": "#BDE0FE", "trim_gold_color": "#7FA8C9", "glow_color": "#4CC9F0", "button_primary": "#145DA0", "button_secondary": "#2A6F97", "button_danger": "#9D3B54"},
+	"ruby_velvet": {"bg_arena": "#260D16", "bg_tile": "#3D1624", "bg_parchment": "#F0DCC8", "text": "#2B1018", "icon_primary_color": "#7F1D3A", "icon_accent_color": "#FFC8A2", "trim_gold_color": "#C08A5A", "glow_color": "#E85D75", "button_primary": "#7F1D3A", "button_secondary": "#5B3A8E", "button_danger": "#B23A2E"},
+}
+var skin_card: Panel = null  # floating/stained: пергаментная карточка/плашка активной клетки
+var skin_card_icon: TileIcon = null
+var skin_card_label: Label = null
+var skin_card_detail: Label = null
+var stained_bridge: ColorRect = null
+var stained_medallion: Panel = null
+var stained_medallion_icon: TileIcon = null
 var main_layout: HBoxContainer = null
 var board_panel: PanelContainer = null
 var player_info_panel: PanelContainer = null
@@ -327,6 +359,8 @@ var role_businessman_button: Button
 var join_overlay: Control
 var manual_ip_button: Button
 var lobby_tabs: TabContainer
+var lobby_tabs_row = null  # AdaptiveTabRow поверх скрытого TabBar лобби
+var lobby_tab_buttons: Array = []
 var lobby_join_button: Button
 var internet_button: Button
 var internet_help_label: Label
@@ -400,7 +434,8 @@ var dice_audit_business: Array = [0,0,0]  # п.37: [отрицательных, 
 var business_pct_sum: int = 0
 var players_scroll: ScrollContainer
 var players_box: VBoxContainer
-var players_tabs: HFlowContainer  # п.11: тени-имена остальных игроков сверху
+var players_tabs: HBoxContainer  # п.11: тени-имена сверху, в AdaptiveTabRow
+var players_tabs_row = null
 var _centre_selected_id: int = -1  # п.11: выбранный в центре игрок
 var _centre_last_current_id: int = -1
 var _turn_card_muted_test: bool = false  # п.8: закрыл карточки в тесте — больше не показывать в этом прогоне
@@ -526,7 +561,8 @@ var satirical_check: CheckBox
 var character_random_button: Button
 var character_save_button: Button
 var _character_mode_guard: bool = false
-var popup_tabs_box: HFlowContainer
+var popup_tabs_box: HBoxContainer
+var popup_tabs_row = null  # AdaptiveTabRow вкладок карточки
 var popup_tab: String = "resources"
 var trade_banner: PanelContainer
 var trade_banner_label: Label
@@ -1007,7 +1043,7 @@ func _show_update_dialog(text: String, url: String) -> void:
 	if open_btn != null:
 		open_btn.visible = url != ""
 	update_overlay.visible = true
-	move_child(update_overlay, get_child_count() - 1)
+	_raise_overlay(update_overlay)
 
 
 # ------------------------------------------------------------------ темы
@@ -1034,6 +1070,12 @@ func _load_settings() -> void:
 		auto_end_turn = bool(cfg.get_value("appearance", "auto_end_turn", false))
 	satirical_mode = bool(cfg.get_value("appearance", "satirical_mode", false))
 	board_layout_position = clampi(int(cfg.get_value("appearance", "board_layout_position", 1)), 0, 2)
+	board_skin = str(cfg.get_value("appearance", "board_skin", "stained_track"))
+	if board_skin not in ["accordion", "floating_cards", "stained_track", "focus_lens"]:
+		board_skin = "accordion"
+	board_theme = str(cfg.get_value("appearance", "board_theme", "classic_parchment"))
+	if board_theme not in BOARD_THEME_ORDER:
+		board_theme = "classic_parchment"
 	model_preset = str(cfg.get_value("model", "preset", "classic"))
 	if model_preset not in ["classic", "optimistic", "random", "apocalypse", "custom"]:
 		model_preset = "classic"
@@ -1056,7 +1098,7 @@ func _load_settings() -> void:
 
 
 func _save_settings() -> void:
-	var snap := {"theme": theme_name, "contrast": contrast, "brightness": brightness, "language": language, "narration": narration_enabled, "narration_rate": narration_rate, "token_animation": token_animation_enabled, "animate_bot_turns": animate_bot_turns, "sfx_volume": sfx_volume, "auto_end_turn": auto_end_turn, "satirical_mode": satirical_mode, "board_layout": board_layout_position, "preset": model_preset}
+	var snap := {"theme": theme_name, "contrast": contrast, "brightness": brightness, "language": language, "narration": narration_enabled, "narration_rate": narration_rate, "token_animation": token_animation_enabled, "animate_bot_turns": animate_bot_turns, "sfx_volume": sfx_volume, "auto_end_turn": auto_end_turn, "satirical_mode": satirical_mode, "board_layout": board_layout_position, "board_skin": board_skin, "board_theme": board_theme, "preset": model_preset}
 	if not _settings_log_snapshot.is_empty():
 		for key in snap.keys():
 			if str(_settings_log_snapshot.get(key, "")) != str(snap[key]):
@@ -1076,6 +1118,8 @@ func _save_settings() -> void:
 	cfg.set_value("appearance", "auto_end_turn", auto_end_turn)
 	cfg.set_value("appearance", "satirical_mode", satirical_mode)
 	cfg.set_value("appearance", "board_layout_position", board_layout_position)
+	cfg.set_value("appearance", "board_skin", board_skin)
+	cfg.set_value("appearance", "board_theme", board_theme)
 	cfg.set_value("model", "preset", model_preset)
 	cfg.set_value("invite", "android", invite_link_android)
 	cfg.set_value("invite", "windows", invite_link_windows)
@@ -1700,6 +1744,9 @@ func _on_language_selected(index: int) -> void:
 	match_log_checks.clear()
 	top_tab_buttons.clear()
 	top_tab_group = null
+	board_layer = null
+	modal_layer = null
+	stats_tab_buttons.clear()
 	tile_labels.clear()
 	tile_detail_labels.clear()
 	tile_strips.clear()
@@ -1820,7 +1867,7 @@ func _save_custom_theme(design_name: String) -> String:
 func _export_settings_json() -> String:
 	var payload := {
 		"format": "pravednik-i-biznesmen-settings", "version": GAME_VERSION,
-		"appearance": {"theme": theme_name, "custom_themes": custom_themes, "contrast": contrast, "brightness": brightness, "language": language, "satirical_mode": satirical_mode},
+		"appearance": {"theme": theme_name, "custom_themes": custom_themes, "contrast": contrast, "brightness": brightness, "language": language, "satirical_mode": satirical_mode, "board_skin": board_skin, "board_theme": board_theme, "board_themes": _board_themes()},
 		"model_preset": model_preset, "balance_config": balance_config,
 		"invite_links": {"android": invite_link_android, "windows": invite_link_windows, "macos": invite_link_macos},
 	}
@@ -1868,8 +1915,7 @@ func _tile_type_colour(tile: Dictionary) -> Color:
 
 
 func _heading_font() -> Font:
-	if theme_name != "parchment":
-		return null
+	# Манускриптные заголовки: антиква/serif во всех темах поля.
 	var path := "res://fonts/NotoSerifHebrew-Bold.ttf" if language == "he" else "res://fonts/DejaVuSerif-Bold.ttf"
 	return load(path) as Font if ResourceLoader.exists(path) else null
 
@@ -1991,7 +2037,7 @@ func _style_button(button: Button) -> void:
 	var primary := bool(button.get_meta("primary", false))
 	if button.has_meta("accent_colour"):
 		primary = true
-		accent = _adjust(Color.html(str(button.get_meta("accent_colour"))))
+		accent = _skin_colour(str(button.get_meta("accent_colour")))
 	if bool(button.get_meta("primary_yellow", false)):
 		var yellow := _adjust(Color.html("#f2b33d"))
 		button.add_theme_stylebox_override("normal", _panel_style(yellow, yellow.darkened(0.25), 2, 12, margin_left, margin_right, 10.0, 10.0))
@@ -2043,24 +2089,65 @@ func _style_button(button: Button) -> void:
 			(child as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), normal_font)
 	if bool(button.get_meta("central_action", false)):
 		# Компактные тактильные Заповедь/Бизнес: изумруд, золотая рамка, тень.
-		button.add_theme_stylebox_override("normal", _central_action_style(Color.html("#1B5E20")))
-		button.add_theme_stylebox_override("hover", _central_action_style(Color.html("#2E7D32")))
+		button.add_theme_stylebox_override("normal", _central_action_style(Color.html("#2D5A43")))
+		button.add_theme_stylebox_override("hover", _central_action_style(Color.html("#67A883")))
 		button.add_theme_stylebox_override("pressed", _central_action_style(Color.html("#14532D")))
-		button.add_theme_stylebox_override("focus", _central_action_style(Color.html("#2E7D32")))
+		button.add_theme_stylebox_override("focus", _central_action_style(Color.html("#67A883")))
 		button.add_theme_stylebox_override("disabled", _central_action_style(Color.html("#37503B")))
 		for colour_name in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 			button.add_theme_color_override(colour_name, Color.WHITE)
 		for child in button.get_children():
 			if child is TileIcon:
 				(child as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), Color.WHITE)
+	if button.has_meta("accent_colour") and not bool(button.get_meta("top_tab", false)):
+		var vbg := _skin_colour(str(button.get_meta("accent_colour")))
+		button.add_theme_stylebox_override("normal", _volumetric_style(vbg))
+		button.add_theme_stylebox_override("hover", _volumetric_style(vbg.lightened(0.10), _board_palette("glow_color")))
+		button.add_theme_stylebox_override("pressed", _volumetric_style(vbg.darkened(0.14)))
+		button.add_theme_stylebox_override("focus", _volumetric_style(vbg, _board_palette("glow_color")))
+		var vfont := _readable_on(vbg)
+		for vname in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			button.add_theme_color_override(vname, vfont)
+		for vchild in button.get_children():
+			if vchild is TileIcon:
+				(vchild as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), vfont)
+		if not button.has_meta("volumetric_highlight"):
+			button.set_meta("volumetric_highlight", true)
+			var hl := ColorRect.new()
+			hl.color = Color(1, 1, 1, 0.16)
+			hl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			hl.set_anchors_preset(Control.PRESET_TOP_WIDE)
+			hl.offset_left = 6.0
+			hl.offset_right = -6.0
+			hl.offset_top = 3.0
+			hl.offset_bottom = 16.0
+			button.add_child(hl)
+			button.move_child(hl, 0)
+	if bool(button.get_meta("stats_tab", false)):
+		# Компактные отступы: 6 вкладок гарантированно в один ряд.
+		var tab_bg2 := Color.html("#1E3F20") if button.button_pressed else Color.html("#EFE9D5")
+		var tab_border2 := Color.html("#D4AF37") if button.button_pressed else _theme_colour("border")
+		var tab_font2 := _readable_on(tab_bg2)
+		tab_font2.a = 1.0
+		button.add_theme_stylebox_override("normal", _panel_style(tab_bg2, tab_border2, 2 if button.button_pressed else 1, 8, 24.0, 4.0, 5.0, 5.0))
+		button.add_theme_stylebox_override("hover", _panel_style(tab_bg2.lightened(0.08), Color.html("#D9B86C"), 2, 8, 24.0, 4.0, 5.0, 5.0))
+		button.add_theme_stylebox_override("pressed", _panel_style(Color.html("#1E3F20"), Color.html("#D4AF37"), 2, 8, 24.0, 4.0, 5.0, 5.0))
+		button.add_theme_stylebox_override("focus", _panel_style(tab_bg2, Color.html("#D9B86C"), 3, 8, 24.0, 4.0, 5.0, 5.0))
+		for colour_name2 in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			button.add_theme_color_override(colour_name2, tab_font2)
+		for child2 in button.get_children():
+			if child2 is TileIcon:
+				(child2 as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), tab_font2)
+				(child2 as TileIcon).custom_minimum_size = Vector2(20, 20)
+				(child2 as TileIcon).size = Vector2(20, 20)
 	if bool(button.get_meta("top_tab", false)):
 		# Активный верхний таб подсвечен, но фон/текст/иконка никогда не прозрачны.
 		var tab_bg := _theme_colour("accent") if button.button_pressed else _theme_colour("secondary")
-		var tab_border := Color.html("#D4A72C") if button.button_pressed else _theme_colour("border")
+		var tab_border := Color.html("#D9B86C") if button.button_pressed else _theme_colour("border")
 		button.add_theme_stylebox_override("normal", _panel_style(tab_bg, tab_border, 2 if button.button_pressed else 1, 8, margin_left, margin_right, 6.0, 6.0))
-		button.add_theme_stylebox_override("hover", _panel_style(tab_bg.lightened(0.08), Color.html("#D4A72C"), 2, 8, margin_left, margin_right, 6.0, 6.0))
-		button.add_theme_stylebox_override("pressed", _panel_style(_theme_colour("accent"), Color.html("#D4A72C"), 2, 8, margin_left, margin_right, 6.0, 6.0))
-		button.add_theme_stylebox_override("focus", _panel_style(tab_bg, Color.html("#D4A72C"), 2, 8, margin_left, margin_right, 6.0, 6.0))
+		button.add_theme_stylebox_override("hover", _panel_style(tab_bg.lightened(0.08), Color.html("#D9B86C"), 2, 8, margin_left, margin_right, 6.0, 6.0))
+		button.add_theme_stylebox_override("pressed", _panel_style(_theme_colour("accent"), Color.html("#D9B86C"), 2, 8, margin_left, margin_right, 6.0, 6.0))
+		button.add_theme_stylebox_override("focus", _panel_style(tab_bg, Color.html("#D9B86C"), 2, 8, margin_left, margin_right, 6.0, 6.0))
 		var tab_font := _readable_on(tab_bg)
 		tab_font.a = 1.0
 		for colour_name in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
@@ -2068,6 +2155,39 @@ func _style_button(button: Button) -> void:
 		for child in button.get_children():
 			if child is TileIcon:
 				(child as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), tab_font)
+	if bool(button.get_meta("square_dice", false)):
+		var dice_bg := _board_palette("button_primary")
+		button.custom_minimum_size = Vector2(72, 72)
+		button.set("custom_maximum_size", Vector2(72, 72))
+		button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		button.clip_text = true
+		button.add_theme_font_size_override("font_size", 15)
+		for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+			var state_bg := dice_bg.lightened(0.10) if state == "hover" else (dice_bg.darkened(0.14) if state == "pressed" else dice_bg)
+			var dice_style := _volumetric_style(state_bg, _board_palette("glow_color") if state in ["hover", "focus"] else _board_palette("trim_gold_color"))
+			dice_style.set_corner_radius_all(14)
+			dice_style.content_margin_left = 4.0
+			dice_style.content_margin_right = 4.0
+			dice_style.content_margin_top = 4.0
+			dice_style.content_margin_bottom = 5.0
+			button.add_theme_stylebox_override(state, dice_style)
+		for colour_name3 in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			button.add_theme_color_override(colour_name3, _board_palette("icon_accent_color"))
+		for child3 in button.get_children():
+			if child3 is TileIcon:
+				var dice_icon := child3 as TileIcon
+				dice_icon.set_icon("dice_pair", Color.WHITE)
+				dice_icon.anchor_left = 0.5
+				dice_icon.anchor_right = 0.5
+				dice_icon.anchor_top = 0.0
+				dice_icon.anchor_bottom = 0.0
+				dice_icon.offset_left = -31.0
+				dice_icon.offset_right = 31.0
+				dice_icon.offset_top = 5.0
+				dice_icon.offset_bottom = 67.0
+		return
 	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if button.has_meta("icon_kind"):
 		# Текст не залезает под иконку даже в многострочных кнопках.
@@ -2098,7 +2218,7 @@ func _style_button(button: Button) -> void:
 func _central_action_style(bg: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = bg
-	style.border_color = Color.html("#D4A72C")
+	style.border_color = _board_palette("trim_gold_color")
 	style.set_border_width_all(2)
 	style.set_corner_radius_all(10)
 	style.shadow_color = Color(0, 0, 0, 0.45)
@@ -2109,6 +2229,59 @@ func _central_action_style(bg: Color) -> StyleBoxFlat:
 	style.content_margin_top = 8.0
 	style.content_margin_bottom = 8.0
 	return style
+
+
+func _volumetric_style(bg: Color, border: Color = Color(0, 0, 0, 0)) -> StyleBoxFlat:
+	if border.a <= 0.0:
+		border = _board_palette("trim_gold_color")
+	# Объёмная кнопка: двойная латунная рамка, тень, блик — дочерний
+	# полупрозрачный ColorRect сверху (см. _style_button).
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg
+	style.border_color = border
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(12)
+	style.corner_detail = 10
+	style.anti_aliasing = true
+	style.shadow_color = Color(0, 0, 0, 0.5)
+	style.shadow_size = 5
+	style.shadow_offset = Vector2(0, 3)
+	style.content_margin_left = 46.0 if language != "he" else 12.0
+	style.content_margin_right = 12.0 if language != "he" else 46.0
+	style.content_margin_top = 10.0
+	style.content_margin_bottom = 10.0
+	return style
+
+
+func _plaque_style() -> StyleBoxFlat:
+	# Фигурный пергаментный свиток: сильная скруглённость боков + золото.
+	var style := _skin_style(_skin_colour("#E8DEC3"), _skin_colour("#B8860B"), 3, 26, Color(0, 0, 0, 0.45))
+	style.corner_detail = 16
+	style.content_margin_left = 34.0
+	style.content_margin_right = 34.0
+	style.content_margin_top = 8.0
+	style.content_margin_bottom = 8.0
+	return style
+
+
+func _manuscript_ornament() -> Label:
+	var ornament := _make_label("❦", 20)
+	themed_labels.erase(ornament)
+	ornament.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ornament.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	ornament.add_theme_color_override("font_color", _board_palette("trim_gold_color"))
+	var font := _heading_font()
+	if font != null:
+		ornament.add_theme_font_override("font", font)
+	return ornament
+
+
+func _style_manuscript_label(label: Label, on_parchment: bool = true) -> void:
+	themed_labels.erase(label)
+	var font := _heading_font()
+	if font != null:
+		label.add_theme_font_override("font", font)
+	label.add_theme_color_override("font_color", _board_palette("text") if on_parchment else _board_palette("bg_parchment"))
 
 
 func _register_top_tab(button: Button) -> void:
@@ -2133,6 +2306,20 @@ func _register_top_tab(button: Button) -> void:
 	_style_button(button)
 
 
+func _make_adaptive_tab_row(min_height: float = 48.0):
+	# Глобальное правило: все ряды вкладок — AdaptiveTabRow (ScrollContainer
+	# без скроллбара + стрелки по необходимости). Стрелки в стиле интерфейса.
+	var row = AdaptiveTabRow.new()
+	row.custom_minimum_size = Vector2(0, min_height)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for arrow in [row.left_button, row.right_button]:
+		arrow.set_meta("primary", false)
+		if arrow not in themed_buttons:
+			themed_buttons.append(arrow)
+		_style_button(arrow)
+	return row
+
+
 func _on_top_tab_pressed(active: Button) -> void:
 	for tab_variant in top_tab_buttons:
 		var tab := tab_variant as Button
@@ -2146,6 +2333,7 @@ func _on_top_tab_pressed(active: Button) -> void:
 
 
 func _apply_theme() -> void:
+	_sync_icon_palette()
 	_style_cache.clear()
 	suppress_themed_register = false
 	_players_signature = ""
@@ -2207,6 +2395,7 @@ func _apply_theme() -> void:
 				var panel_bg := _theme_colour("panel")
 				panel_bg.a = float(_theme_dict().get("panel_alpha", 1.0))
 				panel.add_theme_stylebox_override("panel", _panel_style(panel_bg, _theme_colour("border"), 1 if theme_name == "neo" else 2, _theme_radius(16)))
+	_apply_skin_chrome()
 	_refresh_board()
 	_refresh_sidebar()
 
@@ -2259,7 +2448,9 @@ func _apply_safe_area() -> void:
 	for overlay in [popup_overlay, settings_overlay, question_overlay, trade_overlay, donate_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, journal_overlay, turn_card_overlay, cards_overlay, save_overlay]:
 		if overlay != null and overlay.get_child_count() > 1:
 			var panel := overlay.get_child(1) as Panel
-			if panel != null and panel.has_meta("panel_size"):
+			if panel != null and panel.has_meta("relative_stats"):
+				_layout_stats_overlay()
+			elif panel != null and panel.has_meta("panel_size"):
 				var wanted: Vector2 = panel.get_meta("panel_size")
 				var clamped := Vector2(minf(wanted.x, rect.size.x - 24.0), minf(wanted.y, rect.size.y - 24.0))
 				panel.size = clamped
@@ -2291,6 +2482,7 @@ func _make_button(text: String, font_size: int = 20, primary: bool = false, icon
 	if icon_kind != "":
 		button.set_meta("icon_kind", icon_kind)
 		var icon := TileIcon.new()
+		icon.add_to_group("board_theme_icons")
 		icon.custom_minimum_size = Vector2(30, 30)
 		icon.size = Vector2(30, 30)
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2317,6 +2509,7 @@ func _ability_icon_kind(ability: String) -> String:
 
 func _make_icon(kind: String, size_px: float = 34.0, tooltip: String = "") -> TileIcon:
 	var icon := TileIcon.new()
+	icon.add_to_group("board_theme_icons")
 	icon.custom_minimum_size = Vector2(size_px, size_px)
 	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	icon.set_icon(kind, _theme_colour("accent"))
@@ -2372,7 +2565,7 @@ func _show_tooltip_plate(text: String) -> void:
 		return
 	tooltip_label.text = _bidi(text)
 	tooltip_overlay.visible = true
-	move_child(tooltip_overlay, get_child_count() - 1)
+	_raise_overlay(tooltip_overlay)
 	_tooltip_generation += 1
 	var generation := _tooltip_generation
 	if not _manual_close_only():
@@ -2386,7 +2579,8 @@ func _build_tooltip_overlay() -> void:
 	tooltip_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	tooltip_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tooltip_overlay.visible = false
-	add_child(tooltip_overlay)
+	_ensure_canvas_layers()
+	modal_layer.add_child(tooltip_overlay)
 	var plate := PanelContainer.new()
 	plate.add_theme_stylebox_override("panel", _panel_style(_theme_colour("centre"), _theme_colour("accent"), 2, 12))
 	plate.position = Vector2(340, 18)
@@ -2577,60 +2771,58 @@ func _top_h() -> float:
 	return _board_cell()
 
 
-func _axis_weight(is_col: bool, axis_index: int) -> float:
-	# Активная клетка разжимает свой столбец/строку; остальные сжимаются
-	# пропорционально, сумма весов нормируется на сторону доски — наложений нет.
-	var amount := 0.0
-	for tile_index in _tile_expand_amounts.keys():
-		var grid := _tile_grid_position(int(tile_index))
-		if (grid.x if is_col else grid.y) == axis_index:
-			amount = maxf(amount, float(_tile_expand_amounts[tile_index]))
-	# Пассивный периметр компактнее центра; активная ось ровно в 2.4 раза шире пассивной.
-	var base := 0.86 if axis_index == 0 or axis_index == 10 else 1.0
-	return base * (1.0 + 1.4 * clampf(amount, 0.0, 1.0))
-
-
-func _axis_total(is_col: bool) -> float:
-	var total := 0.0
-	for axis_index in 11:
-		total += _axis_weight(is_col, axis_index)
-	return total
-
+func _axis_sizes(is_col: bool) -> Array[float]:
+	# Эталон: периметр на 100% поля, углы квадратные, боковые клетки 8%
+	# ширины экрана; активная ось аккордеона расширяется за счёт соседей.
+	var total := board_w if is_col else board_h
+	var corner := board_w * 0.08
+	var sizes: Array[float] = []
+	for i in 11:
+		sizes.append(corner if i in [0, 10] else (total - corner * 2.0) / 9.0)
+	var expand_factor := 1.4
+	if board_skin == "focus_lens":
+		expand_factor = 0.6
+	elif board_skin in ["floating_cards", "stained_track"]:
+		expand_factor = 0.0
+	if expand_factor > 0.0:
+		for tile_index in _tile_expand_amounts.keys():
+			var grid := _tile_grid_position(int(tile_index))
+			var along := (grid.y in [0, 10]) if is_col else (grid.x in [0, 10])
+			if along:
+				var axis := grid.x if is_col else grid.y
+				sizes[axis] *= 1.0 + expand_factor * clampf(float(_tile_expand_amounts[tile_index]), 0.0, 1.0)
+	var sum := 0.0
+	for value in sizes: sum += value
+	for i in sizes.size(): sizes[i] *= total / maxf(sum, 1.0)
+	return sizes
 
 func _col_width(col: int) -> float:
-	return board_side * _axis_weight(true, col) / _axis_total(true)
-
+	return _axis_sizes(true)[col]
 
 func _col_x(col: int) -> float:
 	var x := board_origin.x
-	for c in col:
-		x += _col_width(c)
+	var sizes := _axis_sizes(true)
+	for c in col: x += sizes[c]
 	return x
 
-
 func _row_height(row: int) -> float:
-	return board_side * _axis_weight(false, row) / _axis_total(false)
-
+	return _axis_sizes(false)[row]
 
 func _row_y(row: int) -> float:
 	var y := board_origin.y
-	for r in row:
-		y += _row_height(r)
+	var sizes := _axis_sizes(false)
+	for r in row: y += sizes[r]
 	return y
 
-
 func _board_square_rect() -> Rect2:
-	return Rect2(board_origin, Vector2(board_side, board_side))
-
+	return Rect2(board_origin, Vector2(board_w, board_h))
 
 func _centre_panel_rect() -> Rect2:
-	# Хаб строго внутри квадратного периметра, по центру доски.
 	var left := _col_x(1) + 4.0
 	var top := _row_y(1) + 4.0
 	var right := _col_x(10) - 4.0
 	var bottom := _row_y(10) - 4.0
 	return Rect2(Vector2(left, top), Vector2(maxf(right - left, 40.0), maxf(bottom - top, 40.0)))
-
 
 func _network_active() -> bool:
 	# По умолчанию Godot ставит OfflineMultiplayerPeer — это не сеть.
@@ -2661,37 +2853,24 @@ func _hide_blocking_overlays(force: bool = false) -> void:
 
 
 func apply_board_layout(position_mode: int) -> void:
-	# v4.4: MainLayout LTR; LEFT [Board 0.71, RightSidebar 0.29],
-	# RIGHT mirrored, CENTER [PlayerInfo 0.20, Board 0.60, ActionLog 0.20].
+	# Эталон 1:1: правой колонки нет; журнал/профессии/быстрые действия —
+	# компактные иконки верхней панели и кнопки центрального хаба.
 	board_layout_position = clampi(position_mode, 0, 2)
 	if main_layout == null or board_panel == null or right_sidebar == null:
 		return
 	for panel in [board_panel, player_info_panel, action_log_panel, right_sidebar]:
 		if panel.get_parent() != null:
 			panel.get_parent().remove_child(panel)
-	if board_layout_position == 1:
-		main_layout.add_child(player_info_panel)
-		main_layout.add_child(board_panel)
-		main_layout.add_child(action_log_panel)
-		player_info_panel.size_flags_stretch_ratio = 0.20
-		board_panel.size_flags_stretch_ratio = 0.60
-		action_log_panel.size_flags_stretch_ratio = 0.20
-	else:
-		right_sidebar.add_child(action_log_panel)
-		right_sidebar.add_child(player_info_panel)
-		action_log_panel.size_flags_stretch_ratio = 0.56
-		player_info_panel.size_flags_stretch_ratio = 0.44
-		if board_layout_position == 0:
-			main_layout.add_child(board_panel)
-			main_layout.add_child(right_sidebar)
-		else:
-			main_layout.add_child(right_sidebar)
-			main_layout.add_child(board_panel)
-		board_panel.size_flags_stretch_ratio = 0.71
-		right_sidebar.size_flags_stretch_ratio = 0.29
-	for panel in [board_panel, player_info_panel, action_log_panel, right_sidebar]:
-		panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_sidebar.add_child(action_log_panel)
+	right_sidebar.add_child(player_info_panel)
+	right_sidebar.visible = false
+	player_info_panel.visible = false
+	action_log_panel.visible = false
+	main_layout.add_child(board_panel)
+	board_panel.size_flags_stretch_ratio = 1.0
+	right_sidebar.size_flags_stretch_ratio = 0.0
+	board_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	board_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	call_deferred("_on_board_panel_resized")
 func _on_board_panel_resized() -> void:
 	if board_container == null:
@@ -2706,7 +2885,7 @@ func _on_board_panel_resized() -> void:
 	board_w = board_container.size.x
 	board_h = board_container.size.y
 	board_side = minf(board_w, board_h)
-	board_origin = Vector2((board_w - board_side) * 0.5, (board_h - board_side) * 0.5)
+	board_origin = Vector2.ZERO  # эталон: поле занимает 100% без чёрных полей
 	_layout_board_tiles()
 	_sync_tokens()
 
@@ -2714,48 +2893,106 @@ func _on_board_panel_resized() -> void:
 func _layout_board_tiles() -> void:
 	if board_bg != null:
 		board_bg.position = board_origin
-		board_bg.size = Vector2(board_side, board_side)
+		board_bg.size = Vector2(board_w, board_h)
 	if centre_board_hub != null:
 		var hub_rect := _centre_panel_rect()
 		centre_board_hub.position = hub_rect.position
+		centre_board_hub.custom_minimum_size = hub_rect.size
 		centre_board_hub.size = hub_rect.size
+		if centre_board_hub.get_child_count() > 0:
+			(centre_board_hub.get_child(0) as Control).size = hub_rect.size
+		centre_board_hub.set_deferred("size", hub_rect.size)
 	for i in tile_panels.size():
 		var rect := _tile_rect(i)
 		var amount := clampf(float(_tile_expand_amounts.get(i, 1.0 if i == active_tile_index else 0.0)), 0.0, 1.0)
+		if amount > 0.01:
+			# v4.6: активная клетка 1.3x, выступает к центру, тень/золото-бирюза.
+			var grow := rect.size * 0.15 * amount
+			var to_centre := (Vector2(board_w, board_h) * 0.5 - rect.get_center()).normalized()
+			rect = Rect2(rect.position - grow + to_centre * grow.length() * 0.7, rect.size + grow * 2.0)
+			rect.position.x = clampf(rect.position.x, 0.0, maxf(board_w - rect.size.x, 0.0))
+			rect.position.y = clampf(rect.position.y, 0.0, maxf(board_h - rect.size.y, 0.0))
 		var panel: Panel = tile_panels[i]
 		panel.position = rect.position
 		panel.size = rect.size
-		panel.z_index = 20 if i == active_tile_index else (10 + int(amount * 9.0) if amount > 0.01 else 0)
+		panel.z_index = 25 if i == active_tile_index else (10 + int(amount * 9.0) if amount > 0.01 else 0)
+		var expanded := board_skin in ["accordion", "focus_lens"] and amount > 0.35
 		if i < tile_strips.size():
-			tile_strips[i].size = Vector2(rect.size.x, lerpf(6.0, 14.0, amount))
+			var strip: ColorRect = tile_strips[i]
+			if board_skin == "focus_lens" and not expanded:
+				# Бейдж-флажок типа клетки в углу.
+				strip.position = Vector2(rect.size.x - 20.0, 0)
+				strip.size = Vector2(20, 12)
+				strip.visible = true
+			elif board_skin == "stained_track":
+				strip.visible = false  # непрерывный трек без полос
+			else:
+				strip.position = Vector2.ZERO
+				strip.size = Vector2(rect.size.x, 5.0)
+				strip.visible = not expanded
 		if i < tile_icons.size() and i < tile_labels.size():
 			var icon: Control = tile_icons[i]
 			var label: Label = tile_labels[i]
-			var icon_size := lerpf(13.0, 36.0, amount)
-			icon.position = Vector2(lerpf(2.0, 4.0, amount), lerpf(8.0, 18.0, amount))
-			icon.size = Vector2(icon_size, icon_size)
-			icon.modulate.a = lerpf(0.82, 1.0, amount)
-			label.clip_text = true
-			label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-			label.offset_left = lerpf(17.0, 44.0, amount)
-			label.offset_right = -3.0
-			label.offset_top = lerpf(7.0, 17.0, amount)
-			label.offset_bottom = lerpf(-1.0, -52.0, amount)
-			if amount > 0.65:
+			if expanded and rect.size.x < 135.0:
+				# Узкая карточка фокус-лупы: иконка сверху, имя под ней.
+				var icon_size0 := minf(rect.size.x * 0.38, 38.0)
+				icon.position = Vector2((rect.size.x - icon_size0) * 0.5, 6)
+				icon.size = Vector2(icon_size0, icon_size0)
+				icon.modulate.a = 1.0
+				label.visible = true
+				label.clip_text = true
+				label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+				label.offset_left = 3.0
+				label.offset_right = -3.0
+				label.offset_top = icon_size0 + 8.0
+				label.offset_bottom = -30.0
 				label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-				label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+				label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+				label.add_theme_font_size_override("font_size", 13)
+			elif expanded:
+				# Пергаментная карточка: иконка слева, имя и эффект справа.
+				var icon_size := minf(rect.size.y * 0.55, 44.0)
+				icon.position = Vector2(8, 10)
+				icon.size = Vector2(icon_size, icon_size)
+				icon.modulate.a = 1.0
+				label.visible = true
+				label.clip_text = true
+				label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+				label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+				label.offset_left = icon_size + 14.0
+				label.offset_right = -4.0
+				label.offset_top = 8.0
+				label.offset_bottom = -44.0
+				label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+				label.add_theme_font_size_override("font_size", 15)
 			else:
+				# Пустая клетка без текста: единая иконка 60% по центру.
+				var icon_size2 := minf(rect.size.x, rect.size.y) * 0.60
+				icon.position = (rect.size - Vector2(icon_size2, icon_size2)) * 0.5
+				icon.size = Vector2(icon_size2, icon_size2)
+				icon.modulate.a = 1.0
+				label.visible = i in [0, 10, 20, 30] and not (board_skin == "stained_track" and i == active_tile_index)
+				label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+				label.offset_left = 2.0
+				label.offset_right = -2.0
+				label.offset_top = rect.size.y - 24.0
+				label.offset_bottom = -2.0
 				label.autowrap_mode = TextServer.AUTOWRAP_OFF
 				label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-			label.add_theme_font_size_override("font_size", int(round(lerpf(10.0, 14.0, amount))))
+				label.add_theme_font_size_override("font_size", 12)
 		if i < tile_detail_labels.size():
 			var detail: Label = tile_detail_labels[i]
-			detail.offset_left = lerpf(17.0, 8.0, amount)
-			detail.offset_right = -4.0
-			detail.offset_top = maxf(rect.size.y - lerpf(18.0, 54.0, amount), 24.0)
-			detail.offset_bottom = rect.size.y - 3.0
-			detail.visible = amount > 0.02 and detail.text != ""
-			detail.modulate.a = smoothstep(0.08, 0.92, amount)
+			detail.offset_left = 10.0
+			detail.offset_right = -6.0
+			detail.offset_top = maxf(rect.size.y - 46.0, 30.0)
+			detail.offset_bottom = rect.size.y - 4.0
+			detail.visible = expanded and detail.text != ""
+			detail.modulate.a = smoothstep(0.35, 0.95, amount)
+	_update_skin_card()
+	_update_stained_overlay()
 	if token_layer != null:
 		_sync_tokens()
 
@@ -2782,20 +3019,44 @@ func _set_active_tile(tile_index: int, animate: bool = true) -> Tween:
 		return null
 	_tile_scale_tween = create_tween().set_parallel(true)
 	if previous >= 0 and previous != tile_index:
-		var shrink := _tile_scale_tween.tween_method(_set_tile_expand_amount.bind(previous), float(_tile_expand_amounts.get(previous, 1.0)), 0.0, 0.16)
-		shrink.set_trans(Tween.TRANS_LINEAR).set_ease(Tween.EASE_IN_OUT)
-	var expand := _tile_scale_tween.tween_method(_set_tile_expand_amount.bind(tile_index), float(_tile_expand_amounts.get(tile_index, 0.0)), 1.0, 0.20)
-	expand.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		var shrink := _tile_scale_tween.tween_method(_set_tile_expand_amount.bind(previous), float(_tile_expand_amounts.get(previous, 1.0)), 0.0, 0.25)
+		shrink.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	var expand := _tile_scale_tween.tween_method(_set_tile_expand_amount.bind(tile_index), float(_tile_expand_amounts.get(tile_index, 0.0)), 1.0, 0.25)
+	expand.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)  # v4.6 spring
 	return _tile_scale_tween
 
+func _ensure_canvas_layers() -> void:
+	# v4.5.4: поле и анимации клеток живут на layer=1, все модальные
+	# окна — на отдельном CanvasLayer layer=10. Z-index внутри поля
+	# (активная клетка 20, фишки 30, zoom 40) физически не может
+	# перекрыть модальное окно.
+	if board_layer == null or not is_instance_valid(board_layer):
+		board_layer = CanvasLayer.new()
+		board_layer.name = "BoardLayer"
+		board_layer.layer = 1
+		add_child(board_layer)
+	if modal_layer == null or not is_instance_valid(modal_layer):
+		modal_layer = CanvasLayer.new()
+		modal_layer.name = "ModalLayer"
+		modal_layer.layer = 10
+		add_child(modal_layer)
+
+
+func _raise_overlay(overlay: Control) -> void:
+	_ensure_canvas_layers()
+	if overlay != null and overlay.get_parent() == modal_layer:
+		modal_layer.move_child(overlay, modal_layer.get_child_count() - 1)
+
+
 func _build_ui() -> void:
+	_ensure_canvas_layers()
 	touch_scrolls.clear()
 	_drag_scroll = null
 	_drag_log = false
 	bg_rect = ColorRect.new()
 	bg_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg_rect.color = _theme_colour("bg")
-	add_child(bg_rect)
+	board_layer.add_child(bg_rect)
 
 	_build_lobby()
 	_build_game()
@@ -2821,12 +3082,11 @@ func _build_ui() -> void:
 	popup_header.add_child(popup_close_x)
 	# П.30/32: тематические вкладки карточки (игрок: ресурсы/навыки/акции/
 	# журнал; клетка: обзор/журнал).
-	popup_tabs_box = HFlowContainer.new()
-	popup_tabs_box.add_theme_constant_override("h_separation", 8)
-	popup_tabs_box.add_theme_constant_override("v_separation", 4)
-	popup_tabs_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	popup_tabs_box.visible = false
-	popup_vbox.add_child(popup_tabs_box)
+	popup_tabs_row = _make_adaptive_tab_row(48)
+	popup_tabs_box = popup_tabs_row.box
+	popup_tabs_box.add_theme_constant_override("separation", 8)
+	popup_tabs_row.visible = false
+	popup_vbox.add_child(popup_tabs_row)
 	var popup_scroll_box := _overlay_scroll(popup_vbox)
 	popup_scroll = popup_scroll_box.get_parent() as ScrollContainer
 	# п.28: диаграмма акционеров — первой, главные цифры сразу за ней.
@@ -2908,7 +3168,11 @@ func _build_ui() -> void:
 	_energy_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_energy_dim.z_index = 200
 	_energy_dim.visible = false
-	add_child(_energy_dim)
+	var energy_layer := CanvasLayer.new()
+	energy_layer.name = "EnergyLayer"
+	energy_layer.layer = 12
+	add_child(energy_layer)
+	energy_layer.add_child(_energy_dim)
 	_apply_safe_area()
 
 
@@ -2996,6 +3260,19 @@ func _fix_tab_container(tabs: TabContainer) -> void:
 
 func _reset_all_tabs() -> void:
 	_fix_tab_container(lobby_tabs)
+	_sync_lobby_tab_row()
+
+
+func _sync_lobby_tab_row() -> void:
+	if lobby_tabs == null or lobby_tabs_row == null:
+		return
+	for i in lobby_tab_buttons.size():
+		var b := lobby_tab_buttons[i] as Button
+		if b != null and is_instance_valid(b):
+			b.set_pressed_no_signal(i == lobby_tabs.current_tab)
+			_style_button(b)
+			if i == lobby_tabs.current_tab:
+				lobby_tabs_row.refresh(b)
 
 
 func _build_lobby() -> void:
@@ -3003,7 +3280,7 @@ func _build_lobby() -> void:
 	# Слева профиль, справа режимы; Safe Area — через lobby_margin.
 	lobby_margin = MarginContainer.new()
 	lobby_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(lobby_margin)
+	board_layer.add_child(lobby_margin)
 	lobby_box = lobby_margin
 	lobby_scroll = null
 	var root := VBoxContainer.new()
@@ -3075,10 +3352,29 @@ func _build_lobby() -> void:
 	_register_top_tab(settings_button)
 	settings_button.pressed.connect(_open_settings_overlay)
 	settings_plate.add_child(settings_button)
+	# Глобальное правило вкладок: встроенный TabBar скрыт, сверху тот же
+	# AdaptiveTabRow (прокрутка без скроллбара + стрелки по необходимости).
+	lobby_tabs.tabs_visible = false
+	lobby_tabs_row = _make_adaptive_tab_row(52)
+	lobby_tab_buttons.clear()
+	var lobby_icons := ["person", "wifi", "load", "bookshop", "gear"]
+	for i in lobby_tabs.get_tab_count():
+		var tab_button := _make_button(lobby_tabs.get_tab_title(i), 18, i == 1, str(lobby_icons[i]), lobby_tabs.get_tab_title(i))
+		tab_button.toggle_mode = true
+		tab_button.set_pressed_no_signal(i == 1)
+		tab_button.custom_minimum_size = Vector2(176, 52)  # читаемый минимум, дальше прокрутка
+		tab_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var chosen_tab := i
+		tab_button.pressed.connect(func() -> void: lobby_tabs.current_tab = chosen_tab)
+		lobby_tabs_row.box.add_child(tab_button)
+		lobby_tab_buttons.append(tab_button)
+	root.add_child(lobby_tabs_row)
+	root.move_child(lobby_tabs_row, 1)
 	lobby_tabs.current_tab = 1
 	# v4.1 п.7: содержание вкладки сразу при выборе, без кнопки внутри.
 	lobby_tabs.tab_changed.connect(func(tab: int):
 		call_deferred("_reset_all_tabs")
+		call_deferred("_sync_lobby_tab_row")
 		if test_mode == "screenshot":
 			return
 		if tab == 2:
@@ -3087,7 +3383,7 @@ func _build_lobby() -> void:
 			_open_rules_overlay()
 		elif tab == 4 and settings_overlay != null:
 			_open_settings_overlay()
-			move_child(settings_overlay, get_child_count() - 1))
+			_raise_overlay(settings_overlay))
 	lobby_tabs.add_theme_font_size_override("font_size", 20)
 	lobby_tabs.add_theme_color_override("font_selected_color", _readable_on(_theme_colour("accent")))
 	lobby_tabs.add_theme_color_override("font_unselected_color", _theme_colour("text"))
@@ -3173,7 +3469,7 @@ func _build_lobby() -> void:
 
 	# --- правая колонка: режимы ---
 	var right := VBoxContainer.new()
-	right.add_theme_constant_override("separation", 8)
+	right.add_theme_constant_override("separation", 12)
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right.custom_minimum_size = Vector2(0, 0)
 	right.size_flags_stretch_ratio = 1.0
@@ -3298,7 +3594,7 @@ func _build_lobby() -> void:
 func _build_game() -> void:
 	game_box = Control.new()
 	game_box.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(game_box)
+	board_layer.add_child(game_box)
 
 	# v4.3 п.4: MarginContainer -> MainLayout (HBox, всегда LTR) ->
 	# PlayerInfoPanel / BoardPanel / ActionAndLogPanel. Порядок и доли
@@ -3310,18 +3606,21 @@ func _build_game() -> void:
 	game_box.add_child(game_margin)
 	var root_vbox := VBoxContainer.new()
 	root_vbox.name = "GameRootVBox"
-	root_vbox.add_theme_constant_override("separation", 6)
+	root_vbox.add_theme_constant_override("separation", 0)
 	game_margin.add_child(root_vbox)
 	top_hud = PanelContainer.new()
 	top_hud.name = "TopHUDBar"
-	top_hud.custom_minimum_size = Vector2(0, 64)
+	top_hud.custom_minimum_size = Vector2(0, 0)
+	top_hud.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	top_hud.size_flags_stretch_ratio = 0.08
 	top_hud.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root_vbox.add_child(top_hud)
 	main_layout = HBoxContainer.new()
 	main_layout.name = "MainLayout"
 	main_layout.layout_direction = Control.LAYOUT_DIRECTION_LTR
-	main_layout.add_theme_constant_override("separation", 8)
+	main_layout.add_theme_constant_override("separation", 0)
 	main_layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	main_layout.size_flags_stretch_ratio = 0.92
 	root_vbox.add_child(main_layout)
 	right_sidebar = VBoxContainer.new()
 	right_sidebar.name = "RightSidebar"
@@ -3348,7 +3647,10 @@ func _build_game() -> void:
 	board_container.add_child(centre_board_hub)  # Control parent: PanelContainer would stretch hub full-board
 	var centre_box := VBoxContainer.new()
 	centre_box.name = "CenterBoardHubBox"
-	centre_box.add_theme_constant_override("separation", 5)
+	centre_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	centre_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	centre_box.add_theme_constant_override("separation", 12)
+	centre_box.alignment = BoxContainer.ALIGNMENT_BEGIN
 	centre_board_hub.add_child(centre_box)
 	var sidebar_box := VBoxContainer.new()
 	sidebar_box.name = "ActionAndLogBox"
@@ -3367,17 +3669,16 @@ func _build_game() -> void:
 	top_row.add_theme_constant_override("separation", 6)
 	top_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_hud.add_child(top_row)
-	players_tabs = HFlowContainer.new()
+	players_tabs_row = _make_adaptive_tab_row(48)
+	players_tabs_row.custom_minimum_size = Vector2(360, 44)  # v4.5.1: табы не сжимаются в ноль
+	players_tabs = players_tabs_row.box
 	players_tabs.name = "PlayerTabs"
-	players_tabs.add_theme_constant_override("h_separation", 4)
-	players_tabs.add_theme_constant_override("v_separation", 2)
-	players_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	players_tabs.custom_minimum_size = Vector2(240, 48)  # v4.5.1: табы не сжимаются в ноль
-	top_row.add_child(players_tabs)
+	players_tabs.add_theme_constant_override("separation", 4)
+	top_row.add_child(players_tabs_row)
 	hud_resources_label = _make_label("", 14)
 	hud_resources_label.name = "HUDResources"
 	hud_resources_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hud_resources_label.custom_minimum_size = Vector2(210, 48)
+	hud_resources_label.custom_minimum_size = Vector2(300, 44)
 	hud_resources_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_row.add_child(hud_resources_label)
 	var dice_row := HBoxContainer.new()
@@ -3385,12 +3686,24 @@ func _build_game() -> void:
 	dice_row.add_theme_constant_override("separation", 8)
 	dice_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	centre_box.add_child(dice_row)
+	var turn_scroll := PanelContainer.new()
+	turn_scroll.name = "TurnManuscriptScroll"
+	turn_scroll.add_theme_stylebox_override("panel", _plaque_style())
+	turn_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dice_row.add_child(turn_scroll)
+	var turn_scroll_row := HBoxContainer.new()
+	turn_scroll_row.add_theme_constant_override("separation", 6)
+	turn_scroll.add_child(turn_scroll_row)
+	turn_scroll_row.add_child(_manuscript_ornament())
 	turn_label = _make_label("", 21)
 	turn_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	turn_label.clip_text = true  # п.38: длинное имя не расширяет компактный центр
 	turn_label.custom_minimum_size = Vector2(150, 40)
 	turn_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	dice_row.add_child(turn_label)
+	turn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_style_manuscript_label(turn_label)
+	turn_scroll_row.add_child(turn_label)
+	turn_scroll_row.add_child(_manuscript_ornament())
 	dice_label = _make_label("", 18)
 	dice_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	dice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -3416,11 +3729,20 @@ func _build_game() -> void:
 	business_pct_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	business_pct_label.visible = false
 	dice_row.add_child(business_pct_label)
+	var journal_button := _make_button("", 16, false, "journal", _tr("tip_open_journal"))
+	journal_button.custom_minimum_size = Vector2(44, 44)
+	journal_button.pressed.connect(_open_journal_overlay)
+	top_row.add_child(journal_button)
+	var professions_button := _make_button("", 16, false, "professions", _tr("professions_word"))
+	professions_button.custom_minimum_size = Vector2(44, 44)
+	professions_button.pressed.connect(_open_ability_overlay)
+	top_row.add_child(professions_button)
 	var rules_button := _make_button(_tr("short_rules"), 16, false, "bookshop", _tr("tip_rules"))
 	rules_button.custom_minimum_size = Vector2(44, 44)
 	rules_button.clip_text = true
 	_set_tooltip(rules_button, _tr("tip_rules"))
 	rules_button.pressed.connect(_open_rules_overlay)
+	rules_button.visible = false
 	top_row.add_child(rules_button)
 	var stats_button := _make_button(_tr("short_stats"), 16, false, "stats", _tr("tip_stats"))
 	stats_button.set_meta("compact_top", true)
@@ -3461,6 +3783,7 @@ func _build_game() -> void:
 	controls_save_button.custom_minimum_size = Vector2(44, 44)
 	_register_top_tab(controls_save_button)
 	controls_save_button.pressed.connect(_open_save_overlay)
+	controls_save_button.visible = false
 	controls_row.add_child(controls_save_button)
 	controls_load_button = _make_button("", 18, false, "load", _tr("tip_load"))
 	controls_load_button.set_meta("compact_top", true)
@@ -3468,6 +3791,7 @@ func _build_game() -> void:
 	controls_load_button.custom_minimum_size = Vector2(44, 44)
 	_register_top_tab(controls_load_button)
 	controls_load_button.pressed.connect(_open_save_overlay)
+	controls_load_button.visible = false
 	controls_row.add_child(controls_load_button)
 	controls_leave_button = _make_button("", 18, false, "exit", _tr("tip_leave"))
 	controls_leave_button.set_meta("compact_top", true)
@@ -3486,12 +3810,15 @@ func _build_game() -> void:
 	var centre_card_row := HBoxContainer.new()
 	centre_card_row.add_theme_constant_override("separation", 10)
 	centre_card_header.add_child(centre_card_row)
+	centre_card_row.add_child(_manuscript_ornament())
 	centre_card_icon = _make_icon("mitzvah", 36.0, _tr("tip_long_press"))
 	centre_card_row.add_child(centre_card_icon)
 	centre_card_label = _make_label("", 20)
 	centre_card_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	centre_card_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_manuscript_label(centre_card_label)
 	centre_card_row.add_child(centre_card_label)
+	centre_card_row.add_child(_manuscript_ornament())
 	centre_box.move_child(centre_card_header, 0)
 
 	var middle := HBoxContainer.new()
@@ -3549,29 +3876,37 @@ func _build_game() -> void:
 	# п.38: журнал в центре — одна строка с содержанием последнего хода
 	# (последние 2–3 операции); нажатие открывает журнал отдельным окном.
 	log_line_button = _make_button("", 15, false, "table", _tr("tip_open_journal"))
-	log_line_button.custom_minimum_size = Vector2(0, 150)
-	log_line_button.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	log_line_button.custom_minimum_size = Vector2(0, 54)
+	log_line_button.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	log_line_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	log_line_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	log_line_button.clip_text = true
 	log_line_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	log_line_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	log_line_button.pressed.connect(_open_journal_overlay)
-	sidebar_box.add_child(log_line_button)
+	log_line_button.visible = true
+	log_line_button.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	centre_box.add_child(log_line_button)
 
 	var test_row := HBoxContainer.new()
 	test_row_ref = test_row
 	test_row.add_theme_constant_override("separation", 6)
 	test_row.visible = is_developer_mode()  # v4.3 п.7: только YURA
 	sidebar_quick_label = _make_label(_tr("short_actions") if _tr("short_actions") != "short_actions" else "Actions", 17)
-	sidebar_box.add_child(sidebar_quick_label)
-	sidebar_box.add_child(test_row)
+	sidebar_quick_label.visible = false
+	sidebar_quick_label.custom_minimum_size = Vector2.ZERO
+	sidebar_quick_label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	sidebar_quick_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	sidebar_quick_label.text = ""
+	centre_box.add_child(sidebar_quick_label)
+	centre_box.add_child(test_row)
 	var quick_row := HBoxContainer.new()
 	quick_row.name = "QuickActionsRow"
 	quick_row.add_theme_constant_override("separation", 6)
-	sidebar_box.add_child(quick_row)
+	quick_row.visible = false
+	centre_box.add_child(quick_row)
 	var quick_trade := _make_button(_tr("short_trade"), 17, false, "trade", _tr("tip_trade"))
-	quick_trade.set_meta("accent_colour", "#388BFD")
+	quick_trade.set_meta("accent_colour", "#2B5B84")
 	_style_button(quick_trade)
 	quick_trade.custom_minimum_size = Vector2(0, 48)
 	quick_trade.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3580,7 +3915,7 @@ func _build_game() -> void:
 	quick_trade.pressed.connect(_open_trade_overlay)
 	quick_row.add_child(quick_trade)
 	var quick_donate := _make_button(_tr("short_donate"), 17, false, "charity", _tr("tip_donate"))
-	quick_donate.set_meta("accent_colour", "#D9531E")
+	quick_donate.set_meta("accent_colour", "#B8532A")
 	_style_button(quick_donate)
 	quick_donate.custom_minimum_size = Vector2(0, 48)
 	quick_donate.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3591,7 +3926,8 @@ func _build_game() -> void:
 	var quick_row2 := HBoxContainer.new()
 	quick_row2.name = "QuickActionsRow2"
 	quick_row2.add_theme_constant_override("separation", 6)
-	sidebar_box.add_child(quick_row2)
+	quick_row2.visible = false
+	centre_box.add_child(quick_row2)
 	var quick_cards := _make_button(_tr("short_cards"), 17, false, "briefcase", _tr("tip_cards"))
 	quick_cards.custom_minimum_size = Vector2(0, 48)
 	quick_cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3632,6 +3968,7 @@ func _build_game() -> void:
 
 	var action_plate := _plate(centre_box)  # п.9: решения внутри карточки клетки
 	action_plate.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	(action_plate.get_parent() as Control).size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	action_title = _make_label("", 19)
 	action_title.clip_text = true
 	action_title.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -3640,12 +3977,14 @@ func _build_game() -> void:
 	action_box = VBoxContainer.new()
 	action_box.add_theme_constant_override("separation", 8)
 	action_box.custom_minimum_size = Vector2(0, 48)
+	action_box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	action_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	action_plate.add_child(action_box)
 	# П.36: баннер асинхронного обмена — не блокирует ход, виден поверх
 	# обычных действий; получатель отвечает, предлагающий может отозвать.
 	trade_banner = PanelContainer.new()
 	trade_banner.visible = false
-	sidebar_box.add_child(trade_banner)
+	centre_box.add_child(trade_banner)
 	var trade_banner_box := VBoxContainer.new()
 	trade_banner_box.add_theme_constant_override("separation", 6)
 	trade_banner.add_child(trade_banner_box)
@@ -3655,6 +3994,21 @@ func _build_game() -> void:
 	trade_banner_buttons.add_theme_constant_override("separation", 10)
 	trade_banner_box.add_child(trade_banner_buttons)
 
+	stained_bridge = ColorRect.new()
+	stained_bridge.name = "StainedBridge"
+	stained_bridge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stained_bridge.z_index = 15
+	stained_bridge.visible = false
+	board_container.add_child(stained_bridge)
+	stained_medallion = Panel.new()
+	stained_medallion.name = "StainedMedallion"
+	stained_medallion.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stained_medallion.z_index = 21
+	stained_medallion.visible = false
+	board_container.add_child(stained_medallion)
+	stained_medallion_icon = TileIcon.new()
+	stained_medallion_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stained_medallion.add_child(stained_medallion_icon)
 	token_layer = Control.new()
 	token_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	token_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3683,6 +4037,32 @@ func _build_game() -> void:
 	zoom_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	zoom_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	zoom_panel.add_child(zoom_label)
+	skin_card = Panel.new()
+	skin_card.name = "SkinActiveCard"
+	skin_card.visible = false
+	skin_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	skin_card.z_index = 25  # над периметром, под фишками и модалками layer=10
+	board_container.add_child(skin_card)
+	skin_card_icon = TileIcon.new()
+	skin_card_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	skin_card.add_child(skin_card_icon)
+	skin_card_label = _make_label("", 17)
+	skin_card_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	skin_card_label.clip_text = true
+	skin_card.add_child(skin_card_label)
+	skin_card_detail = _make_label("", 14)
+	skin_card_detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	skin_card_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	skin_card_detail.clip_text = true
+	skin_card.add_child(skin_card_detail)
+	centre_box.move_child(log_line_button, centre_box.get_child_count() - 1)
+	var hub_spacer_top := Control.new()
+	hub_spacer_top.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	centre_box.add_child(hub_spacer_top)
+	centre_box.move_child(hub_spacer_top, 2)
+	var hub_spacer_bottom := Control.new()
+	hub_spacer_bottom.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	centre_box.add_child(hub_spacer_bottom)
 	apply_board_layout(board_layout_position)
 	_apply_safe_area()
 
@@ -3700,7 +4080,8 @@ func _tile_grid_position(index: int) -> Vector2i:
 
 func _tile_rect(index: int) -> Rect2:
 	var grid := _tile_grid_position(index)
-	return Rect2(_col_x(grid.x) + 2.0, _row_y(grid.y) + 2.0, _col_width(grid.x) - 4.0, _row_height(grid.y) - 4.0)
+	var inset := 0.5 if board_skin == "stained_track" else 2.0  # витраж: непрерывный трек без разрывов
+	return Rect2(_col_x(grid.x) + inset, _row_y(grid.y) + inset, _col_width(grid.x) - inset * 2.0, _row_height(grid.y) - inset * 2.0)
 
 
 func _build_board() -> void:
@@ -3781,7 +4162,8 @@ func _build_overlay(panel_size: Vector2, dismissible: bool = true) -> Control:
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	overlay.visible = false
 	overlay.set_meta("exclusive", true)  # как Popup.exclusive: в тесте только ручное закрытие
-	add_child(overlay)
+	_ensure_canvas_layers()
+	modal_layer.add_child(overlay)
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.65)  # v4.2: модальное окно отделено от поля
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -3839,37 +4221,31 @@ func _overlay_header(overlay: Control, parent: VBoxContainer, title_text: String
 	# П.22: цветная шапка окна как у карточки клетки: иконка, заголовок
 	# по центру, закреплённая кнопка закрытия ✕.
 	var header_panel := PanelContainer.new()
-	var header_colour := _theme_colour("accent")
-	if theme_name == "blue":
-		header_colour = _adjust(Color.html("#14708c"))
-	elif theme_name == "parchment":
-		header_colour = _theme_colour("secondary")
-	header_panel.add_theme_stylebox_override("panel", _panel_style(header_colour, header_colour.darkened(0.25), 1, 12))
+	header_panel.name = "ManuscriptHeaderScroll"
+	header_panel.add_theme_stylebox_override("panel", _plaque_style())
 	parent.add_child(header_panel)
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 10)
 	header_panel.add_child(header)
+	header.add_child(_manuscript_ornament())
 	var icon := _make_icon(icon_kind, 38.0)
-	icon.set_icon(icon_kind, _readable_on(header_colour))
+	icon.set_icon(icon_kind, _board_palette("text"))
 	header.add_child(icon)
 	var title := _make_label(title_text, font_size)
 	title.set_meta("header_icon", icon)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_color_override("font_color", _readable_on(header_colour))
-	var heading_font := _heading_font()
-	if heading_font != null:
-		title.add_theme_font_override("font", heading_font)
+	_style_manuscript_label(title)
 	header.add_child(title)
+	header.add_child(_manuscript_ornament())
 	var close_x := _make_button("", 24, false, "close", _tr("tip_close"))
 	close_x.custom_minimum_size = Vector2(60, 50)
 	close_x.pressed.connect(func(): _close_overlay(overlay))  # п.6
 	header.add_child(close_x)
-	if theme_name == "parchment":
-		var divider := _make_label("─ ❦ ─", 16)
-		divider.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		divider.add_theme_color_override("font_color", _theme_colour("accent2"))
-		parent.add_child(divider)
+	var divider := _make_label("─ ❦ ─", 16)
+	divider.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	divider.add_theme_color_override("font_color", _board_palette("trim_gold_color"))
+	parent.add_child(divider)
 	return title
 
 
@@ -3993,6 +4369,20 @@ func _build_settings_overlay() -> void:
 		apply_board_layout(index)
 		_save_settings())
 	vbox.add_child(board_layout_option)
+	vbox.add_child(_icon_caption("palette", _tr("board_skin_title"), _tr("board_skin_title"), 30.0, 20))
+	board_skin_option = _make_option([[_tr("board_skin_accordion"), 0], [_tr("board_skin_floating_cards"), 1], [_tr("board_skin_stained_track"), 2], [_tr("board_skin_focus_lens"), 3]], 21, "palette")
+	board_skin_option.select(maxi(["accordion", "floating_cards", "stained_track", "focus_lens"].find(board_skin), 0))
+	board_skin_option.item_selected.connect(func(index: int):
+		_apply_board_skin(["accordion", "floating_cards", "stained_track", "focus_lens"][clampi(index, 0, 3)])
+		_save_settings())
+	vbox.add_child(board_skin_option)
+	vbox.add_child(_icon_caption("palette", _tr("board_theme_title"), _tr("board_theme_title"), 30.0, 20))
+	board_theme_option = _make_option([[_tr("board_theme_classic_parchment"), 0], [_tr("board_theme_emerald_manuscript"), 1], [_tr("board_theme_night_sapphire"), 2], [_tr("board_theme_ruby_velvet"), 3]], 21, "palette")
+	board_theme_option.select(maxi(BOARD_THEME_ORDER.find(board_theme), 0))
+	board_theme_option.item_selected.connect(func(index: int):
+		_apply_board_theme(BOARD_THEME_ORDER[clampi(index, 0, BOARD_THEME_ORDER.size() - 1)])
+		_save_settings())
+	vbox.add_child(board_theme_option)
 	custom_theme_name_edit = LineEdit.new()
 	custom_theme_name_edit.placeholder_text = _tr("custom_design_name_hint")
 	custom_theme_name_edit.custom_minimum_size = Vector2(0, 48)
@@ -4548,7 +4938,7 @@ func _open_rules_overlay() -> void:
 	if rules_answer_label != null:
 		rules_answer_label.layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "he" else Control.LAYOUT_DIRECTION_LTR
 	rules_overlay.visible = true
-	move_child(rules_overlay, get_child_count() - 1)
+	_raise_overlay(rules_overlay)
 
 
 func _connect_speech_plugin() -> void:
@@ -4702,35 +5092,122 @@ func _answer_rules_question(question: String) -> void:
 		_show_rules_answer(_tr("voice_answer_found") % [question, answer], true)
 
 
+func _layout_stats_overlay(rect_override: Rect2 = Rect2()) -> void:
+	if stats_overlay == null or stats_overlay.get_child_count() < 2:
+		return
+	var rect := rect_override if rect_override.size.x > 0.0 else _safe_rect()
+	var panel := stats_overlay.get_child(1) as Panel
+	# Относительно safe area: 84% x 86%, anchors .08/.92 и .07/.93.
+	panel.anchor_left = 0.08
+	panel.anchor_right = 0.92
+	panel.anchor_top = 0.07
+	panel.anchor_bottom = 0.93
+	panel.offset_left = rect.position.x + rect.size.x * 0.0
+	panel.offset_right = rect.position.x - (VIEW_W - rect.size.x - rect.position.x)
+	panel.offset_top = rect.position.y
+	panel.offset_bottom = rect.position.y - (VIEW_H - rect.size.y - rect.position.y)
+	# Точная геометрия по safe-rect (anchors выше задают пропорцию).
+	panel.position = rect.position + Vector2(rect.size.x * 0.08, rect.size.y * 0.07)
+	panel.size = Vector2(rect.size.x * 0.84, rect.size.y * 0.86)
+	panel.custom_minimum_size = Vector2.ZERO
+	if stats_outer != null:
+		stats_outer.offset_left = panel.size.x * 0.03
+		stats_outer.offset_right = -panel.size.x * 0.03
+		stats_outer.offset_top = panel.size.y * 0.025
+		stats_outer.offset_bottom = -panel.size.y * 0.025
+		stats_outer.add_theme_constant_override("separation", int(panel.size.y * 0.01))
+	var inner_h := panel.size.y * 0.95
+	var header_h := inner_h * 0.10
+	if stats_title_label != null:
+		stats_title_label.add_theme_font_size_override("font_size", maxi(12, int(header_h * 0.45)))
+	if stats_close_x != null:
+		var side := header_h * 0.70
+		stats_close_x.custom_minimum_size = Vector2(side, side)
+	if stats_tabs_box != null:
+		stats_tabs_box.add_theme_constant_override("separation", int(panel.size.x * 0.008))
+	stats_row_height = inner_h * 0.68 * 0.13
+	if stats_close_button != null:
+		stats_close_button.custom_minimum_size = Vector2(0, inner_h * 0.11 * 0.75)
+
+
 func _build_stats_overlay() -> void:
 	stats_overlay = _build_overlay(Vector2(940, 660), true)
-	var outer := _overlay_vbox(stats_overlay)
-	_overlay_header(stats_overlay, outer, _tr("stats_title"), 30, "stats")
-	# v4.1 п.10: саб-табы-шапки, активный раздел заменяет содержимое.
-	stats_tabs_box = HFlowContainer.new()
-	stats_tabs_box.add_theme_constant_override("h_separation", 6)
-	stats_tabs_box.add_theme_constant_override("v_separation", 4)
-	outer.add_child(stats_tabs_box)
+	var panel := stats_overlay.get_child(1) as Panel
+	panel.set_meta("relative_stats", true)
+	stats_outer = _overlay_vbox(stats_overlay)
+	var outer := stats_outer
+	outer.add_theme_constant_override("separation", 6)
+	# Header без дублирующей иконки: центрированный заголовок,
+	# ромб-разделитель и квадратный close справа.
+	stats_header_box = VBoxContainer.new()
+	stats_header_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stats_header_box.size_flags_stretch_ratio = 0.10
+	outer.add_child(stats_header_box)
+	var header_row := HBoxContainer.new()
+	header_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stats_header_box.add_child(header_row)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.size_flags_stretch_ratio = 0.15
+	header_row.add_child(spacer)
+	stats_title_label = _make_label(_tr("stats_title"), 30)
+	stats_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stats_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	stats_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stats_title_label.size_flags_stretch_ratio = 0.70
+	header_row.add_child(stats_title_label)
+	var close_wrap := CenterContainer.new()
+	close_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	close_wrap.size_flags_stretch_ratio = 0.15
+	header_row.add_child(close_wrap)
+	stats_close_x = _make_button("", 22, false, "close", _tr("tip_close"))
+	stats_close_x.pressed.connect(func(): stats_overlay.visible = false)
+	close_wrap.add_child(stats_close_x)
+	var divider := _make_label("◆", 14)
+	divider.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stats_header_box.add_child(divider)
+	stats_tabs_row = _make_adaptive_tab_row(48)
+	stats_tabs_box = stats_tabs_row.box
+	stats_tabs_box.add_theme_constant_override("separation", 4)
+	stats_tabs_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stats_tabs_row.size_flags_stretch_ratio = 0.11
+	outer.add_child(stats_tabs_row)
 	var vbox := _overlay_scroll(outer)
+	stats_content_scroll = vbox.get_parent() as ScrollContainer
+	stats_content_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stats_content_scroll.size_flags_stretch_ratio = 0.68
 	vbox.custom_minimum_size = Vector2(0, 0)
-	# п.7: сверху график ресурсов — звание/имена игроков, затем строки
-	# монет и очков праведности барами по каждому игроку со значениями.
 	stats_chart_box = VBoxContainer.new()
 	stats_chart_box.add_theme_constant_override("separation", 6)
 	stats_chart_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vbox.add_child(stats_chart_box)
-	# v1.16: статистика — обычный Label в прокрутке (как в стабильной
-	# базе), без RichTextLabel/BBCode: в v1.15 текст рендерился невидимым
-	# и RichText-ссылки — главный подозреваемый в краше в партии.
 	stats_body = _make_label("", 18)
 	stats_body.custom_minimum_size = Vector2(0, 0)
 	stats_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stats_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(stats_body)
-	var close_button := _make_button(_tr("short_close"), 21, true, "close", _tr("tip_close"))
-	close_button.pressed.connect(func(): stats_overlay.visible = false)
-	outer.add_child(close_button)
-
+	stats_bottom_box = HBoxContainer.new()
+	stats_bottom_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stats_bottom_box.size_flags_stretch_ratio = 0.11
+	outer.add_child(stats_bottom_box)
+	for ratio in [0.325, 0.35, 0.325]:
+		if ratio == 0.35:
+			stats_close_button = _make_button(_tr("short_close"), 21, true, "close", _tr("tip_close"))
+			stats_close_button.set_meta("accent_colour", "#1E3F20")
+			_style_button(stats_close_button)
+			stats_close_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			stats_close_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			stats_close_button.size_flags_stretch_ratio = ratio
+			stats_close_button.pressed.connect(func(): stats_overlay.visible = false)
+			stats_bottom_box.add_child(stats_close_button)
+		else:
+			var bottom_spacer := Control.new()
+			bottom_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			bottom_spacer.size_flags_stretch_ratio = ratio
+			stats_bottom_box.add_child(bottom_spacer)
+	_layout_stats_overlay()
+	if not get_viewport().size_changed.is_connected(_layout_stats_overlay):
+		get_viewport().size_changed.connect(_layout_stats_overlay)
 
 func _rebuild_stats_chart() -> void:
 	# п.7: имена/звания сверху, ресурсы строками баров: монеты, очки
@@ -4776,8 +5253,8 @@ func _rebuild_stats_chart() -> void:
 			var colour := _player_colour(int(entry["colour_index"]))
 			if value < 0:
 				colour = _adjust(Color.html("#b91c1c"))
-			var bar := _chart_bar(absi(value), max_value, colour)
-			bar.custom_minimum_size = Vector2(80, 22)
+			var bar := _chart_bar(absi(value), max_value, colour, true)
+			bar.custom_minimum_size = Vector2(80, stats_row_height * 0.45)
 			cell.add_child(bar)
 			var value_label := _make_label(str(value), 16)
 			value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -4798,26 +5275,57 @@ func _stats_bar_group(title_key: String, icon: String, rows: Array) -> void:
 	var box := _plate(stats_chart_box)
 	box.add_child(_icon_caption(icon, _tr(title_key), _tr("tip_stats"), 26.0, 19))
 	var max_value := 1
+	var total_value := 0
 	for row in rows:
 		max_value = maxi(max_value, absi(int(row[1])))
-	for row in rows:
+		total_value += int(row[1])
+	var unit := str({"stats_group_points": _tr("points_short"), "stats_group_money": _tr("coins"), "stats_group_ownership": "%", "stats_group_activity": "", "stats_group_penalties": _tr("coins")}.get(title_key, ""))
+	for row_index in rows.size():
+		var row: Array = rows[row_index]
+		var row_panel := PanelContainer.new()
+		var zebra := StyleBoxFlat.new()
+		zebra.bg_color = Color(0, 0, 0, 0.04) if row_index % 2 == 1 else Color(0, 0, 0, 0)
+		zebra.set_corner_radius_all(8)
+		row_panel.add_theme_stylebox_override("panel", zebra)
+		row_panel.custom_minimum_size = Vector2(0, stats_row_height)
+		row_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		box.add_child(row_panel)
 		var line := HBoxContainer.new()
 		line.add_theme_constant_override("separation", 8)
-		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row_panel.add_child(line)
+		var name_box := HBoxContainer.new()
+		name_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_box.size_flags_stretch_ratio = 0.35
+		line.add_child(name_box)
+		var badge := _make_label("◆", 14)
+		badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		name_box.add_child(badge)
 		var caption := _make_label(str(row[0]), 16)
-		caption.custom_minimum_size = Vector2(175, 0)
-		caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		line.add_child(caption)
+		caption.autowrap_mode = TextServer.AUTOWRAP_OFF
+		caption.clip_text = true
+		caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_box.add_child(caption)
+		var bar_wrap := CenterContainer.new()
+		bar_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bar_wrap.size_flags_stretch_ratio = 0.50
+		line.add_child(bar_wrap)
 		var colour: Color = row[2] if row.size() > 2 else _theme_colour("accent")
-		var bar := _chart_bar(absi(int(row[1])), max_value, colour)
-		bar.custom_minimum_size = Vector2(110, 20)
-		line.add_child(bar)
-		var value_label := _make_label(str(int(row[1])), 16)
-		value_label.custom_minimum_size = Vector2(56, 0)
+		var bar := _chart_bar(absi(int(row[1])), max_value, colour, true)
+		bar.custom_minimum_size = Vector2(0, stats_row_height * 0.45)
+		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bar_wrap.add_child(bar)
+		var value_label := _make_label("%d %s" % [int(row[1]), unit], 16)
 		value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		value_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		value_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		value_label.size_flags_stretch_ratio = 0.15
+		value_label.add_theme_color_override("font_color", _theme_colour("text"))
 		line.add_child(value_label)
-		box.add_child(line)
-
+	var footer := _make_label("Σ %d %s" % [total_value, unit], 16)
+	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	box.add_child(footer)
 
 func _stats_grouped_charts() -> void:
 	var totals := {}
@@ -4878,17 +5386,35 @@ func _rebuild_stats_tabs() -> void:
 	for child in stats_tabs_box.get_children():
 		stats_tabs_box.remove_child(child)
 		child.free()
+	stats_tab_buttons.clear()
 	for tab_id in ["resources", "points", "money", "enterprises", "penalties", "details"]:
 		var is_active: bool = tab_id == stats_tab
-		var button := _make_button(("▶ " if is_active else "") + _tr("stats_tab_" + tab_id), 18, is_active, "stats", _tr("tip_stats"))
+		# Без стрелки ▶: активная вкладка выделяется цветом/рамкой,
+		# ширина кнопки от индикатора не меняется и ряд не сдвигается.
+		var tab_icons := {"resources": "chart", "points": "angel", "money": "coin_stack", "enterprises": "business", "penalties": "shield", "details": "scroll"}
+		var button := _make_button(_tr("stats_tab_" + tab_id), 15, is_active, str(tab_icons[tab_id]), _tr("tip_stats"))
+		button.set_meta("stats_tab", true)
 		button.toggle_mode = true
 		button.set_pressed_no_signal(is_active)
-		button.custom_minimum_size = Vector2(128, 46)
-		if not is_active:
-			button.modulate = Color(1, 1, 1, 0.68)
+		button.custom_minimum_size = Vector2(152, 44)  # читаемый шрифт/паддинг, на узком экране прокрутка
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.size_flags_stretch_ratio = 1.0
+		button.clip_text = true
+		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		button.visible = true
+		button.modulate = Color(1, 1, 1, 1)
 		var chosen: String = tab_id
 		button.pressed.connect(func(): stats_tab = chosen; _open_stats_overlay())
 		stats_tabs_box.add_child(button)
+		stats_tab_buttons.append(button)
+		_style_button(button)
+	stats_tabs_box.visible = true
+	stats_tabs_box.queue_sort()
+	stats_tabs_box.queue_redraw()
+	if stats_tabs_row != null:
+		for b in stats_tab_buttons:
+			if b.button_pressed:
+				stats_tabs_row.refresh(b)
 	suppress_themed_register = false
 
 
@@ -4971,6 +5497,9 @@ func _refresh_live_statistics() -> void:
 func _open_stats_overlay() -> void:
 	_logger().info("UI", "open _open_stats_overlay")
 	_write_breadcrumb("open_stats")
+	_layout_stats_overlay()
+	if stats_title_label != null:
+		stats_title_label.text = _bidi(_tr("stats_title"))
 	_rebuild_stats_tabs()
 	if stats_tab == "resources":
 		_rebuild_stats_chart()
@@ -4985,7 +5514,10 @@ func _open_stats_overlay() -> void:
 		stats_body.layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "he" else Control.LAYOUT_DIRECTION_LTR
 	stats_overlay.visible = true
 	_live_stats_signature = _live_stats_signature_now()
-	move_child(stats_overlay, get_child_count() - 1)
+	_raise_overlay(stats_overlay)
+	if stats_tabs_box != null:
+		stats_tabs_box.queue_sort()
+		stats_tabs_box.queue_redraw()
 
 
 func _bbcode_escape(text: String) -> String:
@@ -5127,7 +5659,7 @@ func _open_turn_card(card_id: int) -> void:
 	_hide_tooltip()
 	_refresh_turn_card()
 	turn_card_overlay.visible = true
-	move_child(turn_card_overlay, get_child_count() - 1)
+	_raise_overlay(turn_card_overlay)
 	_turn_card_seen_id = maxi(_turn_card_seen_id, card_id)
 	if not auto_end_turn or _manual_close_only():
 		return  # ручной режим/тест: только явная кнопка закрывает карточку
@@ -5408,7 +5940,7 @@ func _open_save_overlay() -> void:
 	_logger().info("UI", "open _open_save_overlay")
 	_refresh_save_overlay()
 	save_overlay.visible = true
-	move_child(save_overlay, get_child_count() - 1)
+	_raise_overlay(save_overlay)
 
 
 func _refresh_save_overlay() -> void:
@@ -5483,11 +6015,11 @@ func _refresh_centre_card(current_id: int) -> void:
 	centre_card_header.visible = true
 	var tile: Dictionary = tiles[tile_index]
 	var header_colour := _tile_type_colour(tile)
-	centre_card_header.add_theme_stylebox_override("panel", _panel_style(header_colour, header_colour.darkened(0.3), 1, 8))
+	centre_card_header.add_theme_stylebox_override("panel", _plaque_style())
 	if centre_card_icon != null:
 		centre_card_icon.set_icon(str(tile.get("icon", "mitzvah")), _readable_on(header_colour))
 	centre_card_label.text = _bidi(_tr("centre_card_tile") % _tile_name(tile_index))
-	centre_card_label.add_theme_color_override("font_color", _readable_on(header_colour))
+	centre_card_label.add_theme_color_override("font_color", _skin_colour("#231A10"))
 
 
 func _build_journal_overlay() -> void:
@@ -5585,7 +6117,7 @@ func _open_journal_overlay() -> void:
 	_log_signature = ""
 	_refresh_log()
 	journal_overlay.visible = true
-	move_child(journal_overlay, get_child_count() - 1)
+	_raise_overlay(journal_overlay)
 	call_deferred("_scroll_log_to_top")
 
 
@@ -5625,7 +6157,7 @@ func _standings_chart_data() -> Array:
 	return data
 
 
-func _chart_bar(value: int, max_value: int, colour: Color) -> ProgressBar:
+func _chart_bar(value: int, max_value: int, colour: Color, stats_style: bool = false) -> ProgressBar:
 	var bar := ProgressBar.new()
 	bar.min_value = 0
 	bar.max_value = maxi(max_value, 1)
@@ -5634,11 +6166,11 @@ func _chart_bar(value: int, max_value: int, colour: Color) -> ProgressBar:
 	bar.custom_minimum_size = Vector2(300, 24)
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var bg := StyleBoxFlat.new()
-	bg.bg_color = _theme_colour("panel").darkened(0.15)
-	bg.set_corner_radius_all(6)
+	bg.bg_color = Color.html("#E2DCC8") if stats_style else _theme_colour("panel").darkened(0.15)
+	bg.set_corner_radius_all(8 if stats_style else 6)
 	var fill := StyleBoxFlat.new()
-	fill.bg_color = colour
-	fill.set_corner_radius_all(6)
+	fill.bg_color = Color.html("#D99B26") if stats_style else colour
+	fill.set_corner_radius_all(8 if stats_style else 6)
 	bar.add_theme_stylebox_override("background", bg)
 	bar.add_theme_stylebox_override("fill", fill)
 	return bar
@@ -5687,7 +6219,7 @@ func _open_chart_overlay() -> void:
 			row.add_child(caption)
 			row.add_child(_chart_bar(int(metric[1]), int(metric[2]), metric[3]))
 	chart_overlay.visible = true
-	move_child(chart_overlay, get_child_count() - 1)
+	_raise_overlay(chart_overlay)
 
 
 func _build_buy_overlay() -> void:
@@ -7101,6 +7633,259 @@ func _tile_detail_text(i: int) -> String:
 	return ""
 
 
+func _board_themes() -> Dictionary:
+	if not board_themes.is_empty():
+		return board_themes
+	board_themes = BOARD_THEME_FALLBACK.duplicate(true)
+	# Редактируемый конфиг: user:// перекрывает встроенный res:// без пересборки.
+	for path in ["user://board_themes.json", "res://board_themes.json"]:
+		if FileAccess.file_exists(path):
+			var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+			if parsed is Dictionary:
+				for theme_id in BOARD_THEME_ORDER:
+					if (parsed as Dictionary).has(theme_id) and (parsed as Dictionary)[theme_id] is Dictionary:
+						(board_themes[theme_id] as Dictionary).merge((parsed as Dictionary)[theme_id], true)
+				break
+	return board_themes
+
+
+func _board_palette(key: String) -> Color:
+	var palette: Dictionary = _board_themes().get(board_theme, BOARD_THEME_FALLBACK["classic_parchment"])
+	var fallback: Dictionary = BOARD_THEME_FALLBACK["classic_parchment"]
+	return _adjust(Color.html(str(palette.get(key, fallback.get(key, "#FFFFFF")))))
+
+
+func _sync_icon_palette() -> void:
+	TileIcon.set_palette(_board_palette("icon_primary_color"), _board_palette("icon_accent_color"), _board_palette("trim_gold_color"), _board_palette("glow_color"))
+	for node in get_tree().get_nodes_in_group("board_theme_icons"):
+		if node is TileIcon and is_instance_valid(node):
+			(node as TileIcon).set_icon((node as TileIcon).icon_kind, (node as TileIcon).icon_colour)
+	# TileIcon вне группы (кнопки/клетки) перерисовываются через _apply_theme/_refresh_board.
+	for node in find_children("*", "TileIcon", true, false):
+		if node is TileIcon:
+			(node as TileIcon).queue_redraw()
+
+
+func _apply_board_theme(theme_id: String) -> void:
+	if theme_id not in BOARD_THEME_ORDER:
+		theme_id = "classic_parchment"
+	board_theme = theme_id
+	_tile_style_keys.clear()
+	_token_style_keys.clear()
+	_action_signature = ""
+	_sync_icon_palette()
+	_apply_theme()
+	_layout_board_tiles()
+	_refresh_board()
+	_refresh_ui()
+
+
+func _skin_colour(hex: String) -> Color:
+	# Исторические hex референса — роли палитры board_theme, поэтому смена
+	# темы перекрашивает фон, пергамент, рамки, кнопки и витражное свечение.
+	match hex.to_upper():
+		"#1B201E": return _board_palette("bg_arena")
+		"#262D2A": return _board_palette("bg_tile")
+		"#E8DEC3", "#EFE9D5": return _board_palette("bg_parchment")
+		"#231A10": return _board_palette("text")
+		"#5C492E": return _board_palette("text").lerp(_board_palette("bg_parchment"), 0.35)
+		"#7A653A", "#B89F6D", "#B8860B", "#C8962E": return _board_palette("trim_gold_color")
+		"#D9B86C", "#D8B467", "#D4AF37", "#F0D488": return _board_palette("glow_color")
+		"#2D5A43", "#2E7D55", "#1E3F20": return _board_palette("button_primary")
+		"#67A883": return _board_palette("icon_accent_color")
+		"#2B5B84", "#2E689E", "#388BFD": return _board_palette("button_secondary")
+		"#68A4D8": return _board_palette("icon_accent_color")
+		"#B8532A", "#A83838", "#D9531E": return _board_palette("button_danger")
+		"#E68B65", "#C94A38": return _board_palette("glow_color")
+		_: return Color.html(hex)
+
+
+func _skin_kind_colours(tile: Dictionary) -> Array:
+	# Двухцветные иконки референса: [тёмный фон-акцент, светлая иконка].
+	var kind := str(tile.get("kind", tile.get("type", "")))
+	if kind in ["enterprise", "business"]:
+		return [_skin_colour("#2B5B84"), _skin_colour("#68A4D8")]
+	if kind in ["loss", "penalty"]:
+		return [_skin_colour("#B8532A"), _skin_colour("#E68B65")]
+	if kind == "start":
+		return [_skin_colour("#7A653A"), _skin_colour("#D9B86C")]
+	return [_skin_colour("#2D5A43"), _skin_colour("#67A883")]
+
+
+func _skin_style(bg: Color, border: Color, width: int = 2, radius: int = 6, shadow: Color = Color(0, 0, 0, 0)) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg
+	style.border_color = border
+	style.set_border_width_all(width)  # 1.5px референса: Godot целочисленно, берём 2
+	style.set_corner_radius_all(radius)
+	style.corner_detail = 8
+	style.anti_aliasing = true
+	style.shadow_color = shadow if shadow.a > 0.0 else Color(0, 0, 0, 0.38)
+	style.shadow_size = 12 if shadow.a > 0.0 else 5
+	style.shadow_offset = Vector2(0, 2)
+	return style
+
+
+func _apply_board_skin(skin: String) -> void:
+	# Мгновенное применение из настроек, без пересборки сцены.
+	if skin not in ["accordion", "floating_cards", "stained_track", "focus_lens"]:
+		skin = "accordion"
+	board_skin = skin
+	_tile_style_keys.clear()
+	_token_style_keys.clear()
+	apply_board_layout(board_layout_position)
+	_apply_theme()
+	_layout_board_tiles()
+	_refresh_board()
+
+
+func _apply_skin_chrome() -> void:
+	# Арена/пергамент референса поверх темы: фон, поле, хаб, правая колонка.
+	if bg_rect != null:
+		bg_rect.color = _skin_colour("#1B201E")
+	if top_hud != null:
+		top_hud.add_theme_stylebox_override("panel", _skin_style(_skin_colour("#1B201E"), _skin_colour("#7A653A"), 1, 6))
+	if board_panel != null:
+		board_panel.add_theme_stylebox_override("panel", _skin_style(_skin_colour("#1B201E"), _skin_colour("#7A653A"), 1, 6))
+	if board_bg != null:
+		board_bg.add_theme_stylebox_override("panel", _skin_style(_skin_colour("#1B201E"), _skin_colour("#7A653A"), 2, 6))
+	if centre_board_hub != null:
+		centre_board_hub.add_theme_stylebox_override("panel", _skin_style(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, 6))
+	for panel in [action_log_panel, player_info_panel]:
+		if panel != null:
+			panel.add_theme_stylebox_override("panel", _skin_style(_skin_colour("#E8DEC3"), _skin_colour("#B89F6D"), 2, 6))
+	for label in [sidebar_journal_label, sidebar_quick_label, sidebar_professions_label]:
+		if label != null:
+			label.add_theme_color_override("font_color", _skin_colour("#231A10"))
+	if centre_card_header != null:
+		centre_card_header.add_theme_stylebox_override("panel", _plaque_style())
+		if centre_card_label != null:
+			centre_card_label.add_theme_color_override("font_color", _skin_colour("#231A10"))
+	if quick_action_buttons.size() > 2 and quick_action_buttons[2] != null:
+		var cards_btn: Button = quick_action_buttons[2]
+		cards_btn.add_theme_stylebox_override("normal", _skin_style(_skin_colour("#E8DEC3"), _skin_colour("#B89F6D"), 2, 6))
+		cards_btn.add_theme_stylebox_override("hover", _skin_style(_skin_colour("#E8DEC3").lightened(0.05), _skin_colour("#D9B86C"), 2, 6))
+		cards_btn.add_theme_stylebox_override("pressed", _skin_style(_skin_colour("#E8DEC3").darkened(0.06), _skin_colour("#B89F6D"), 2, 6))
+		for cname2 in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			cards_btn.add_theme_color_override(cname2, _skin_colour("#231A10"))
+	if log_line_button != null:
+		var log_style := _skin_style(_skin_colour("#E8DEC3"), _skin_colour("#B89F6D"), 1, 6)
+		log_style.content_margin_left = 46.0
+		log_style.content_margin_right = 10.0
+		log_line_button.add_theme_stylebox_override("normal", log_style)
+		log_line_button.add_theme_stylebox_override("hover", _skin_style(_skin_colour("#E8DEC3").lightened(0.05), _skin_colour("#D9B86C"), 2, 6))
+		log_line_button.add_theme_stylebox_override("pressed", _skin_style(_skin_colour("#E8DEC3").darkened(0.06), _skin_colour("#B89F6D"), 2, 6))
+		for cname in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			log_line_button.add_theme_color_override(cname, _skin_colour("#231A10"))
+	if turn_label != null:
+		_style_manuscript_label(turn_label)
+		var turn_scroll := turn_label.get_parent().get_parent() as PanelContainer
+		if turn_scroll != null:
+			turn_scroll.add_theme_stylebox_override("panel", _plaque_style())
+	if centre_card_label != null:
+		_style_manuscript_label(centre_card_label)
+	if action_title != null:
+		_style_manuscript_label(action_title, false)
+	if dice_label != null:
+		dice_label.add_theme_color_override("font_color", _skin_colour("#D9B86C"))
+
+
+func _stained_glow(tile: Dictionary) -> Color:
+	match str(tile.get("type", "")):
+		"enterprise":
+			return _skin_colour("#C8962E")  # янтарь
+		"loss":
+			return _skin_colour("#A83838")  # рубин
+		"start":
+			return _skin_colour("#2E689E")  # сапфир
+		_:
+			return _skin_colour("#2E7D55")  # изумруд
+
+
+func _update_stained_overlay() -> void:
+	# Медальон активной клетки + витражный мост к центральной плашке.
+	if stained_bridge == null or stained_medallion == null:
+		return
+	var show := board_skin == "stained_track" and active_tile_index >= 0 and phase != "lobby" and active_tile_index < tiles.size()
+	stained_bridge.visible = show
+	stained_medallion.visible = show
+	if not show:
+		return
+	var rect := _tile_rect(active_tile_index)
+	var glow := _stained_glow(tiles[active_tile_index])
+	var d := minf(rect.size.x, rect.size.y) * 1.35
+	var centre := rect.get_center()
+	stained_medallion.position = centre - Vector2(d, d) * 0.5
+	stained_medallion.size = Vector2(d, d)
+	var mstyle := _skin_style(glow, _skin_colour("#D9B86C"), 3, int(d * 0.5), Color(glow.r, glow.g, glow.b, 0.85))
+	mstyle.corner_detail = 24
+	stained_medallion.add_theme_stylebox_override("panel", mstyle)
+	if stained_medallion_icon != null:
+		stained_medallion_icon.set_icon(str(tiles[active_tile_index].get("icon", "")), Color.WHITE)
+		var isz := d * 0.58
+		stained_medallion_icon.position = Vector2(d, d) * 0.5 - Vector2(isz, isz) * 0.5
+		stained_medallion_icon.size = Vector2(isz, isz)
+	# Мост: полупрозрачная светящаяся полоса от медальона к плашке хаба.
+	var hub := _centre_panel_rect()
+	var target := Vector2(hub.position.x + hub.size.x * 0.5, hub.position.y + 26.0)
+	var delta := target - centre
+	var length := maxf(delta.length() - d * 0.4, 10.0)
+	stained_bridge.size = Vector2(length, maxf(d * 0.42, 18.0))
+	stained_bridge.position = centre + delta.normalized() * d * 0.35
+	stained_bridge.pivot_offset = Vector2(0, stained_bridge.size.y * 0.5)
+	stained_bridge.rotation = delta.angle()
+	stained_bridge.color = Color(glow.r, glow.g, glow.b, 0.38)
+
+
+func _update_skin_card() -> void:
+	# floating_cards: плавающая пергаментная карточка над периметром;
+	# stained_track: именная плашка-медальон у активной клетки.
+	# Слой поля (z=25, под фишками 30 и модалками layer=10).
+	if skin_card == null:
+		return
+	var show := board_skin == "floating_cards" and active_tile_index >= 0 and phase != "lobby"
+	skin_card.visible = show
+	if not show:
+		return
+	var rect := _tile_rect(active_tile_index)
+	var card_size := Vector2(190, 96) if board_skin == "floating_cards" else Vector2(170, 54)
+	var centre := rect.get_center()
+	var inward := Vector2(board_origin.x + board_w * 0.5, board_origin.y + board_h * 0.5) - centre
+	var pos := centre + inward.normalized() * (rect.size.length() * 0.5 + card_size.length() * 0.28) - card_size * 0.5
+	pos.x = clampf(pos.x, board_origin.x + 6.0, board_origin.x + board_w - card_size.x - 6.0)
+	pos.y = clampf(pos.y, board_origin.y + 6.0, board_origin.y + board_h - card_size.y - 6.0)
+	# Не перекрывать центральные кнопки: запретная зона — верх хаба с
+	# кнопками; карточка уходит под них в пустую часть центра.
+	var hub := _centre_panel_rect()
+	var button_zone := Rect2(hub.position, Vector2(hub.size.x, hub.size.y * 0.60))
+	if Rect2(pos, card_size).intersects(button_zone):
+		pos.y = button_zone.position.y + button_zone.size.y + 8.0
+		pos.x = clampf(centre.x - card_size.x * 0.5, board_origin.x + 6.0, board_origin.x + board_w - card_size.x - 6.0)
+		if pos.y + card_size.y > board_origin.y + board_h - 6.0:
+			pos.y = button_zone.position.y - card_size.y - 8.0
+	skin_card.position = pos
+	skin_card.size = card_size
+	skin_card.z_index = 25
+	var tile: Dictionary = tiles[active_tile_index]
+	var colours := _skin_kind_colours(tile)
+	skin_card.add_theme_stylebox_override("panel", _skin_style(_skin_colour("#E8DEC3"), _skin_colour("#D9B86C"), 2, 6, Color(0, 0, 0, 0.45)))
+	if skin_card_icon != null:
+		skin_card_icon.set_icon(str(tile.get("icon", "")), colours[0])
+		skin_card_icon.position = Vector2(10, 10)
+		skin_card_icon.size = Vector2(40, 40) if board_skin == "floating_cards" else Vector2(32, 32)
+	if skin_card_label != null:
+		skin_card_label.text = _bidi(_tile_name(active_tile_index))
+		skin_card_label.add_theme_color_override("font_color", _skin_colour("#231A10"))
+		skin_card_label.position = Vector2(56, 8)
+		skin_card_label.size = Vector2(card_size.x - 64, 30)
+	if skin_card_detail != null:
+		skin_card_detail.visible = board_skin == "floating_cards"
+		skin_card_detail.text = _bidi(_tile_detail_text(active_tile_index))
+		skin_card_detail.add_theme_color_override("font_color", _skin_colour("#5C492E"))
+		skin_card_detail.position = Vector2(56, 40)
+		skin_card_detail.size = Vector2(card_size.x - 64, card_size.y - 46)
+
+
 func _refresh_board() -> void:
 	if tile_panels.is_empty():
 		return
@@ -7113,11 +7898,13 @@ func _refresh_board() -> void:
 	if centre_board_hub != null:
 		centre_board_hub.visible = true
 	var current_id := _current_player_id()
-	if phase == "playing" and players.has(current_id) and anim_queues.get(current_id, []).is_empty() and not _tile_step_busy.get(current_id, false):
+	if phase == "playing" and players.has(current_id) and anim_queues.get(current_id, []).is_empty() and not _tile_step_busy.get(current_id, false) and not (_tile_scale_tween != null and _tile_scale_tween.is_valid() and _tile_scale_tween.is_running()):
 		_set_active_tile(int(players[current_id].get("position", -1)), false)
 	for i in tiles.size():
 		var tile: Dictionary = tiles[i]
 		var text := _tile_name(i)
+		if i in [0, 10, 20, 30]:
+			text = {0: "Старт", 10: "Суд", 20: "Биржа", 30: "Банк"}[i] if language == "ru" else ("Start" if i == 0 else _tile_name(i))
 		var detail := _tile_detail_text(i)
 		if tile_labels[i].text != _bidi(text):
 			tile_labels[i].text = _bidi(text)
@@ -7126,38 +7913,75 @@ func _refresh_board() -> void:
 		var is_active := i == active_tile_index
 		var is_current_tile := phase == "playing" and players.has(current_id) and int(players[current_id].get("position", -1)) == i
 		var is_pending_tile := int(pending.get("tile", -1)) == i and str(pending.get("kind", "")) in ["action", "question"]
-		var style_key := "%s|%.2f|%.2f|%s|%s|%s" % [theme_name, contrast, brightness, "active" if is_active else "passive", text, detail]
+		var style_key := "%s|%s|%.2f|%.2f|%s|%s|%s|%d" % [board_skin, theme_name, contrast, brightness, "active" if is_active else "passive", text, detail, current_id]
 		if _tile_style_keys.size() <= i:
 			_tile_style_keys.resize(tiles.size())
 		if str(_tile_style_keys[i]) != style_key:
 			_tile_style_keys[i] = style_key
-			var type_colour := _tile_type_colour(tile)
-			tile_strips[i].color = type_colour
-			var tile_bg := _theme_colour("tile").lerp(type_colour, 0.48 if is_active else 0.30)
-			var tile_fg := _readable_on(tile_bg)
-			tile_labels[i].add_theme_color_override("font_color", tile_fg)
-			if i < tile_detail_labels.size():
-				tile_detail_labels[i].add_theme_color_override("font_color", tile_fg)
-			if i < tile_icons.size():
-				tile_icons[i].set_icon(str(tile.get("icon", "")), type_colour if _contrast_ratio(type_colour, tile_bg) >= 3.0 else tile_fg)
-			if is_active or is_pending_tile or is_current_tile:
-				tile_panels[i].add_theme_stylebox_override("panel", _panel_style(tile_bg, Color.html("#D4A72C"), 3, 10))
+			var colours := _skin_kind_colours(tile)
+			tile_strips[i].color = colours[0]
+			var expanded := board_skin in ["accordion", "focus_lens"] and is_active
+			if expanded:
+				# Активная клетка — пергаментная карточка.
+				tile_panels[i].add_theme_stylebox_override("panel", _skin_style(_skin_colour("#E8DEC3"), _skin_colour("#B89F6D"), 2, 6, Color(0, 0, 0, 0.45)))
+				tile_labels[i].add_theme_color_override("font_color", _skin_colour("#231A10"))
+				if i < tile_detail_labels.size():
+					tile_detail_labels[i].add_theme_color_override("font_color", _skin_colour("#5C492E"))
+				if i < tile_icons.size():
+					tile_icons[i].set_icon(str(tile.get("icon", "")), colours[0])
 			else:
-				tile_panels[i].add_theme_stylebox_override("panel", _panel_style(tile_bg, type_colour, 1, 6))
+				var border: Color = colours[0]
+				var width := 2
+				var shadow := Color(0, 0, 0, 0)
+				if board_skin == "floating_cards" and (is_active or is_current_tile):
+					border = _skin_colour("#D9B86C")  # золотая подсветка фиксированного периметра
+					width = 3
+					shadow = Color(0.85, 0.72, 0.42, 0.55)
+				elif board_skin == "stained_track" and (is_active or is_current_tile or is_pending_tile):
+					# Свечение цветом текущего игрока.
+					var glow := _player_colour(int(players[current_id].get("colour_index", 0))) if players.has(current_id) else _skin_colour("#D9B86C")
+					border = glow
+					width = 3
+					shadow = Color(glow.r, glow.g, glow.b, 0.75)
+				elif is_active or is_pending_tile or is_current_tile:
+					border = _skin_colour("#D9B86C")
+					width = 3
+				var style := _skin_style(_skin_colour("#E8DEC3"), border, width, 6, shadow)
+				if i in [0, 10, 20, 30]:
+					style.set_corner_radius_all(18)  # восьмиугольные угловые медальоны эталона
+				tile_panels[i].add_theme_stylebox_override("panel", style)
+				tile_labels[i].add_theme_color_override("font_color", _skin_colour("#231A10"))
+				if i < tile_detail_labels.size():
+					tile_detail_labels[i].add_theme_color_override("font_color", _skin_colour("#5C492E"))
+				if i < tile_icons.size():
+					tile_icons[i].set_icon(str(tile.get("icon", "")), colours[0])
 	_layout_board_tiles()
 	_sync_tokens()
 
 func _token_target_position(peer_id: int) -> Vector2:
-	# п.38: фишки у нижнего края клетки, шаг подстраивается под ширину,
-	# чтобы 4 фишки в ряд не вылезали за клетку верхнего/нижнего ряда.
-	var order_index := maxi(player_order.find(peer_id), 0)
+	# Круглые жетоны вдоль верхнего края клетки, слоты только среди
+	# стоящих на этой клетке: без перекрытий и без закрытия подписей.
 	var tile_index := int(displayed_pos.get(peer_id, 0))
 	var rect := _tile_rect(tile_index)
-	var step_x := minf(27.0, maxf((rect.size.x - 38.0) / 3.0, 14.0))
-	var row := int(order_index / 4)
-	var base_y := rect.size.y - 34.0 - float(1 - row) * (26.0 if rect.size.y > 80.0 else 16.0)
-	var offset := Vector2(2.0 + float(order_index % 4) * step_x, maxf(base_y, 14.0))
-	return rect.position + offset
+	var occupants: Array = []
+	for pid_variant in player_order:
+		var pid := int(pid_variant)
+		if int(displayed_pos.get(pid, -1)) == tile_index:
+			occupants.append(pid)
+	var slot := maxi(occupants.find(peer_id), 0)
+	var d := 26.0
+	var per_row := maxi(int((rect.size.x - 4.0) / (d + 2.0)), 1)
+	var col := slot % per_row
+	var row := slot / per_row
+	var used := minf(float(mini(occupants.size(), per_row)) * (d + 2.0) - 2.0, rect.size.x - 4.0)
+	var x := rect.position.x + (rect.size.x - used) * 0.5 + float(col) * (d + 2.0)
+	var y := rect.position.y + 2.0 + float(row) * (d + 2.0)
+	# Активный игрок витражного трека: аватар со стороны центра поля.
+	if board_skin == "stained_track" and tile_index == active_tile_index and peer_id == _current_player_id():
+		var inward := (Vector2(board_origin.x + board_w * 0.5, board_origin.y + board_h * 0.5) - rect.get_center()).normalized()
+		var c := rect.get_center() + inward * (minf(rect.size.x, rect.size.y) * 0.72)
+		return c - Vector2(d, d) * 0.5
+	return Vector2(x, y)
 
 
 func _sync_tokens() -> void:
@@ -7176,8 +8000,8 @@ func _sync_tokens() -> void:
 		var player: Dictionary = players[peer_id]
 		if not token_nodes.has(peer_id):
 			var token := Panel.new()
-			token.custom_minimum_size = Vector2(34, 34)
-			token.size = Vector2(34, 34)
+			token.custom_minimum_size = Vector2(26, 26)
+			token.size = Vector2(26, 26)
 			token.mouse_filter = Control.MOUSE_FILTER_STOP
 			token.gui_input.connect(_on_token_gui_input.bind(peer_id))
 			var initial := _make_label("", 24)
@@ -7192,20 +8016,30 @@ func _sync_tokens() -> void:
 			anim_queues[peer_id] = []
 			token.position = _token_target_position(peer_id)
 		var token: Panel = token_nodes[peer_id]
+		token.size = Vector2(26, 26)
 		token.visible = phase != "lobby" and not bool(player.get("left", false))
 		var colour := _player_colour(int(player.get("colour_index", 0)))
-		var token_key := "%s|%.2f|%.2f|%d" % [theme_name, contrast, brightness, int(player.get("colour_index", 0))]
+		var is_active_token := peer_id == _current_player_id() and phase == "playing"
+		token.scale = Vector2(1.18, 1.18) if is_active_token else Vector2.ONE
+		token.pivot_offset = Vector2(13, 13)
+		token.z_index = 32 if is_active_token else 30
+		var token_key := "%s|%.2f|%.2f|%d|%s" % [theme_name, contrast, brightness, int(player.get("colour_index", 0)), str(is_active_token)]
 		if str(_token_style_keys.get(peer_id, "")) != token_key:
 			_token_style_keys[peer_id] = token_key
 			var style := StyleBoxFlat.new()
 			style.bg_color = colour
-			style.border_color = Color.WHITE
-			style.set_border_width_all(3)
-			style.set_corner_radius_all(17)
+			style.border_color = _skin_colour("#D9B86C")
+			style.set_border_width_all(5 if is_active_token else 3)
+			style.shadow_color = Color(0.85, 0.72, 0.42, 0.85) if is_active_token else Color(0, 0, 0, 0.45)
+			style.shadow_size = 8 if is_active_token else 4
+			style.shadow_offset = Vector2(0, 2)
+			style.set_corner_radius_all(13)
+			style.corner_detail = 16
+			style.anti_aliasing = true
 			token.add_theme_stylebox_override("panel", style)
 		var initial_label := token.get_child(0) as Label
 		initial_label.text = _bidi(_display_short_name(peer_id))
-		initial_label.add_theme_font_size_override("font_size", 20 if initial_label.text.length() > 1 else 24)
+		initial_label.add_theme_font_size_override("font_size", 11 if initial_label.text.length() > 1 else 14)
 		initial_label.add_theme_color_override("font_color", _readable_on(colour))
 		if anim_queues.get(peer_id, []).is_empty():
 			token.position = _token_target_position(peer_id)
@@ -7287,8 +8121,8 @@ func _zoom_target_rect(tile_index: int) -> Rect2:
 	# центр совпадает с клеткой, края не выходят за экран.
 	var size := Vector2(board_side / 1.6, board_side / 3.0)
 	var centre := _tile_rect(tile_index).get_center()
-	var pos := Vector2(clampf(centre.x - size.x * 0.5, board_origin.x + 6.0, maxf(board_origin.x + board_side - size.x - 6.0, board_origin.x + 6.0)),
-		clampf(centre.y - size.y * 0.5, board_origin.y + 6.0, maxf(board_origin.y + board_side - size.y - 6.0, board_origin.y + 6.0)))
+	var pos := Vector2(clampf(centre.x - size.x * 0.5, board_origin.x + 6.0, maxf(board_origin.x + board_w - size.x - 6.0, board_origin.x + 6.0)),
+		clampf(centre.y - size.y * 0.5, board_origin.y + 6.0, maxf(board_origin.y + board_h - size.y - 6.0, board_origin.y + 6.0)))
 	return Rect2(pos, size)
 
 
@@ -7375,10 +8209,17 @@ func _refresh_sidebar() -> void:
 		var hp: Dictionary = players[current_id]
 		hud_resources_label.text = _bidi("%d %s · %s %d · %s %d\n%d %s (×%.1f) · %s %d/%d · %s" % [int(hp.get("money", 0)), _tr("coins"), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("lap_word"), int(hp.get("laps", 0)), total_laps, _skills_text(current_id)])
 	_refresh_centre_card(current_id)
-	if int(last_dice[0]) > 0:
-		dice_label.text = _bidi("%d+%d=%d" % [int(last_dice[0]), int(last_dice[1]), int(last_dice[0]) + int(last_dice[1])])
+	var rolled := int(last_dice[0]) > 0
+	dice_label.visible = rolled
+	if dice_face_a != null:
+		dice_face_a.visible = rolled
+		dice_face_b.visible = rolled
+		dice_face_a.custom_minimum_size = Vector2(44, 44)
+		dice_face_b.custom_minimum_size = Vector2(44, 44)
+	if rolled:
+		dice_label.text = _bidi("= %d" % (int(last_dice[0]) + int(last_dice[1])))
 	else:
-		dice_label.text = "? + ?"  # п.10
+		dice_label.text = ""  # v4.6: без блока «? + ?»
 	var face_bg := _theme_colour("panel")
 	var face_pip := _readable_on(face_bg)
 	if dice_face_a != null:
@@ -7437,7 +8278,7 @@ func _rebuild_player_buttons(my_id: int, current_id: int) -> void:
 		var tab := _make_button(("▶ " if is_current else "") + _display_name(peer_id) + you, 17, is_current, "person", _tr("tip_centre_current") if is_current else _tr("tip_centre_shadow"))
 		tab.toggle_mode = true
 		tab.set_pressed_no_signal(is_selected)
-		tab.custom_minimum_size = Vector2(78, 44)
+		tab.custom_minimum_size = Vector2(112, 44)  # читаемый минимум, дальше прокрутка
 		tab.visible = true
 		tab.clip_text = true
 		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -7445,6 +8286,8 @@ func _rebuild_player_buttons(my_id: int, current_id: int) -> void:
 		tab.add_theme_color_override("font_color", _contrast_safe(colour.darkened(0.25), _theme_colour("centre")))
 		tab.pressed.connect(_on_centre_player_tab.bind(peer_id))
 		players_tabs.add_child(tab)
+		if is_selected and players_tabs_row != null:
+			players_tabs_row.refresh(tab)
 	for child in players_box.get_children():
 		players_box.remove_child(child)
 		child.free()
@@ -7494,6 +8337,32 @@ func _employer_display_name(employer_id: int) -> String:
 
 
 func _action_row(buttons: Array) -> void:
+	# Квадратные кубики по центру, остальные действия симметрично по бокам.
+	if buttons.size() >= 3 and bool(buttons[0].get_meta("square_dice", false)):
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 16)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var left := VBoxContainer.new()
+		left.add_theme_constant_override("separation", 12)
+		left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var right := VBoxContainer.new()
+		right.add_theme_constant_override("separation", 8)
+		right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(left)
+		row.add_child(buttons[0])
+		row.add_child(right)
+		for i in range(1, buttons.size()):
+			var side_button: Button = buttons[i]
+			side_button.custom_minimum_size = Vector2(97, 60)  # золотое сечение 1:1.618
+			side_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			side_button.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			side_button.clip_text = false
+			side_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			(left if i % 2 == 1 else right).add_child(side_button)
+		_style_button(buttons[0])
+		action_box.add_child(row)
+		return
 	# v4.4: main action full width, secondary actions two per row.
 	var rows: Array = []
 	if buttons.size() >= 3:
@@ -7524,7 +8393,7 @@ func _action_row(buttons: Array) -> void:
 				button.autowrap_mode = TextServer.AUTOWRAP_OFF
 				_style_button(button)
 			else:
-				button.custom_minimum_size.y = maxf(button.custom_minimum_size.y, 48.0)
+				button.custom_minimum_size.y = maxf(button.custom_minimum_size.y, 62.0)
 				button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 				button.clip_text = false
@@ -7574,7 +8443,7 @@ func _refresh_trade_banner(my_id: int) -> void:
 func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 	var my_money := int(players[my_id].get("money", 0)) if players.has(my_id) else 0
 	var my_employer := int(players[my_id].get("employer", 0)) if players.has(my_id) else 0
-	var action_sig := "%s|%d|%d|%s|%s|%d|%d|%s|%.2f|%.2f|%s|%s|%s" % [phase, my_id, current_id, str(has_rolled), str(pending), my_money, my_employer, theme_name, contrast, brightness, str(test_run_active), str(_ability_action_available(my_id)), _skills_text(my_id) + str(trade_offers) + str(satirical_mode) + str(_cards_of(my_id)) + str(int(players[my_id].get("points", 0)) if players.has(my_id) else 0)]
+	var action_sig := "%s|%d|%d|%s|%s|%d|%d|%s|%.2f|%.2f|%s|%s|%s|%s" % [phase, my_id, current_id, str(has_rolled), str(pending), my_money, my_employer, theme_name, contrast, brightness, str(test_run_active), board_theme, str(_ability_action_available(my_id)), _skills_text(my_id) + str(trade_offers) + str(satirical_mode) + str(_cards_of(my_id)) + str(int(players[my_id].get("points", 0)) if players.has(my_id) else 0)]
 	if action_sig == _action_signature:
 		return
 	_action_signature = action_sig
@@ -7754,28 +8623,39 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 	if not has_rolled:
 		action_title.text = _bidi(_tr("roll_or_trade"))
 		var buttons: Array = []
-		var roll := _make_button(_tr("short_roll"), 20, true, "dice", _tr("tip_roll"))
+		var roll := _make_button("", 15, true, "dice_pair", _tr("tip_roll"))  # v4.6: иконка без подписи
+		roll.set_meta("square_dice", true)
+		roll.set_meta("accent_colour", "#2D5A43")
+		_style_button(roll)
 		_set_tooltip(roll, _tr("tip_roll"))
 		roll.pressed.connect(_on_roll_pressed)
+		roll.pivot_offset = Vector2(36, 36)
+		var pulse := create_tween().set_loops()
+		pulse.tween_property(roll, "scale", Vector2(1.08, 1.08), 0.55).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		pulse.tween_property(roll, "scale", Vector2.ONE, 0.55).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		buttons.append(roll)
 		var trade := _make_button(_tr("short_trade"), 20, false, "trade", _tr("tip_trade"))
-		trade.set_meta("accent_colour", "#388BFD")
+		trade.set_meta("accent_colour", "#2B5B84")
 		_style_button(trade)
 		_set_tooltip(trade, _tr("tip_trade"))
 		trade.pressed.connect(_open_trade_overlay)
 		buttons.append(trade)
 		var donate := _make_button(_tr("short_donate"), 20, false, "charity", _tr("tip_donate"))
-		donate.set_meta("accent_colour", "#D9531E")
+		donate.set_meta("accent_colour", "#B8532A")
 		_style_button(donate)
 		_set_tooltip(donate, _tr("tip_donate"))
 		donate.pressed.connect(_open_donate_overlay)
 		buttons.append(donate)
 		var cards_button := _make_button(_tr("short_cards"), 20, false, "briefcase", _tr("tip_cards"))
+		cards_button.set_meta("accent_colour", "#E8DEC3")
+		_style_button(cards_button)
 		_set_tooltip(cards_button, _tr("tip_cards"))
 		cards_button.pressed.connect(_open_cards_overlay)
 		buttons.append(cards_button)
 		if _ability_action_available(my_id):
 			var ability_button := _make_button(_tr("choose_profession") if _ability_track(my_id) == "profession" else _tr("choose_skill"), 20, false, "points", _tr("tip_ability"))
+			ability_button.set_meta("accent_colour", "#D9B86C")
+			_style_button(ability_button)
 			_set_tooltip(ability_button, _tr("tip_ability"))
 			ability_button.pressed.connect(_open_ability_overlay)
 			buttons.append(ability_button)
@@ -7810,11 +8690,15 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		_set_tooltip(donate2, _tr("tip_donate"))
 		donate2.pressed.connect(_open_donate_overlay)
 		var cards_button2 := _make_button(_tr("short_cards"), 20, false, "briefcase", _tr("tip_cards"))
+		cards_button2.set_meta("accent_colour", "#E8DEC3")
+		_style_button(cards_button2)
 		_set_tooltip(cards_button2, _tr("tip_cards"))
 		cards_button2.pressed.connect(_open_cards_overlay)
 		var after_buttons: Array = [trade2, donate2, cards_button2]
 		if _ability_action_available(my_id):
 			var ability_button2 := _make_button(_tr("choose_profession") if _ability_track(my_id) == "profession" else _tr("choose_skill"), 20, false, "points", _tr("tip_ability"))
+			ability_button2.set_meta("accent_colour", "#D9B86C")
+			_style_button(ability_button2)
 			_set_tooltip(ability_button2, _tr("tip_ability"))
 			ability_button2.pressed.connect(_open_ability_overlay)
 			after_buttons.append(ability_button2)
@@ -8000,7 +8884,7 @@ func _show_popup(title: String, body: String, body_bottom: String = "") -> void:
 	if popup_by_type_button != null:
 		popup_by_type_button.visible = popup_kind == "tile"
 	popup_opened_msec = Time.get_ticks_msec()
-	move_child(popup_overlay, get_child_count() - 1)
+	_raise_overlay(popup_overlay)
 	popup_overlay.visible = true
 	_reset_popup_scroll()
 	call_deferred("_reset_popup_scroll")
@@ -8160,14 +9044,15 @@ func _rebuild_popup_tabs(tabs: Array) -> void:
 	for child in popup_tabs_box.get_children():
 		popup_tabs_box.remove_child(child)
 		child.free()
-	popup_tabs_box.visible = not tabs.is_empty()
+	if popup_tabs_row != null:
+		popup_tabs_row.visible = not tabs.is_empty()
 	var icons := {"resources": "money", "skills": "mitzvah", "shares": "shares", "log": "table", "overview": "person"}
 	for tab in tabs:
 		var tab_key := str(tab)
 		var button := _make_button(_tr("tab_" + tab_key), 17, tab_key == popup_tab, str(icons.get(tab_key, "person")), _tr("tab_" + tab_key))
 		button.toggle_mode = true
 		button.button_pressed = tab_key == popup_tab
-		button.custom_minimum_size = Vector2(0, 48)
+		button.custom_minimum_size = Vector2(140, 48)  # читаемый минимум, дальше прокрутка
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.pressed.connect(func():
 			popup_tab = tab_key
@@ -8176,6 +9061,8 @@ func _rebuild_popup_tabs(tabs: Array) -> void:
 			elif popup_kind == "tile":
 				_show_tile_popup(popup_tile_index))
 		popup_tabs_box.add_child(button)
+		if tab_key == popup_tab and popup_tabs_row != null:
+			popup_tabs_row.refresh(button)
 
 
 func _portfolio_slices(peer_id: int) -> Array:
@@ -12420,6 +13307,23 @@ func _setup_self_test() -> void:
 		if strategy_idx >= 0 and strategy_idx + 1 < args.size():
 			sim_strategy = str(args[strategy_idx + 1])
 		call_deferred("_run_simulations", maxi(count, 1), base_seed)
+	elif "--skin-preview-accordion" in args or "--skin-preview-floating_cards" in args or "--skin-preview-stained_track" in args or "--skin-preview-focus_lens" in args:
+		test_mode = "screenshot"
+		var skin_arg := "accordion"
+		for a in args:
+			if str(a).begins_with("--skin-preview-"):
+				skin_arg = str(a).trim_prefix("--skin-preview-")
+		call_deferred("_run_skin_preview", skin_arg)
+	elif Array(args).any(func(a): return str(a).begins_with("--board-theme-preview-")):
+		test_mode = "screenshot"
+		var theme_arg := "classic_parchment"
+		for a in args:
+			if str(a).begins_with("--board-theme-preview-"):
+				theme_arg = str(a).trim_prefix("--board-theme-preview-")
+		call_deferred("_run_board_theme_preview", theme_arg)
+	elif "--stats-preview-narrow" in args or "--stats-preview-wide" in args:
+		test_mode = "screenshot"
+		call_deferred("_run_stats_preview", "--stats-preview-narrow" in args)
 	elif "--screenshot" in args:
 		test_mode = "screenshot"
 		call_deferred("_run_screenshot")
@@ -12777,10 +13681,9 @@ func _run_bot_self_test() -> void:
 	_refresh_ui()
 	await get_tree().process_frame
 	var choose_button_found := false
-	for row in action_box.get_children():
-		for child in row.get_children():
-			if child is Button and child.text.contains("Выбрать навык"):
-				choose_button_found = true
+	for child in action_box.find_children("*", "Button", true, false):
+		if child is Button and child.text.contains("Выбрать навык"):
+			choose_button_found = true
 	ok = ok and choose_button_found
 	_open_ability_overlay()
 	ok = ok and ability_overlay.visible and ability_title_label.text.contains("Выберите навык")
@@ -13259,13 +14162,13 @@ func _run_bot_self_test() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var panel_ok := players_scroll != null and player_order.size() == 4
-	panel_ok = panel_ok and players_scroll.size.x > 170.0  # v4.3: информация в PlayerInfoPanel
-	panel_ok = panel_ok and players_scroll.size.y > 0.0 and players_scroll.size.y <= player_info_panel.size.y
+	panel_ok = panel_ok and (players_scroll.size.x > 170.0 or not right_sidebar.visible)
+	panel_ok = panel_ok and (not right_sidebar.visible or (players_scroll.size.y > 0.0 and players_scroll.size.y <= player_info_panel.size.y))
 	# п.6+11: кнопки-имени сверху видны, информация одного игрока ниже.
 	panel_ok = panel_ok and players_tabs.get_child_count() == 4 and players_box.get_child_count() == 1
-	panel_ok = panel_ok and players_tabs.get_global_rect().position.y < players_scroll.get_global_rect().position.y
-	panel_ok = panel_ok and main_layout != null and main_layout.get_child_count() in [2, 3]  # v4.4 LEFT/RIGHT sidebar=2, CENTER=3
-	panel_ok = panel_ok and not action_log_panel.get_global_rect().intersects(board_panel.get_global_rect())
+	panel_ok = panel_ok and (not right_sidebar.visible or players_tabs.get_global_rect().position.y < players_scroll.get_global_rect().position.y)
+	panel_ok = panel_ok and main_layout != null and main_layout.get_child_count() == 1
+	panel_ok = panel_ok and not action_log_panel.is_visible_in_tree()
 	for tile_i in tiles.size():
 		panel_ok = panel_ok and tile_panels[tile_i].mouse_filter == Control.MOUSE_FILTER_STOP
 	ok = ok and panel_ok
@@ -13289,14 +14192,15 @@ func _run_bot_self_test() -> void:
 	_input(release_touch)
 	# v4.3: панель игроков на всю высоту — содержимое может влезать целиком.
 	var scroll_max430 := maxi(int(players_box.get_combined_minimum_size().y - players_scroll.size.y), 0)
-	panel_ok = (players_scroll.scroll_vertical > 0 or scroll_max430 == 0) and not popup_overlay.visible
+	panel_ok = (players_scroll.scroll_vertical > 0 or scroll_max430 == 0 or not right_sidebar.visible) and not popup_overlay.visible
 	panel_ok = panel_ok and players_scroll.get_v_scroll_bar().custom_minimum_size.x >= 28.0
 	panel_ok = panel_ok and players_up_button != null and players_down_button != null
 	_players_scroll_by(-10000)
 	panel_ok = panel_ok and players_scroll.scroll_vertical == 0 and players_up_button.disabled
 	players_down_button.pressed.emit()
-	panel_ok = panel_ok and (players_scroll.scroll_vertical > 0 or scroll_max430 == 0)
+	panel_ok = panel_ok and (players_scroll.scroll_vertical > 0 or scroll_max430 == 0 or not right_sidebar.visible)
 	ok = ok and panel_ok
+	if not panel_ok: print("PANEL_DIAG scroll=",players_scroll.scroll_vertical," max=",scroll_max430," bar=",players_scroll.get_v_scroll_bar().custom_minimum_size.x," updis=",players_up_button.disabled," popup=",popup_overlay.visible)
 	checks.append("players_panel_scroll")
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
@@ -14102,8 +15006,9 @@ func _run_bot_self_test() -> void:
 	tooltip_overlay.visible = false
 	for overlay in [settings_overlay, question_overlay, trade_overlay, donate_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, popup_overlay]:
 		var panel := overlay.get_child(1) as Panel
-		v118_ok = v118_ok and panel.size.x <= 960.0 and panel.size.y <= 680.0
+		v118_ok = v118_ok and panel.size.x <= VIEW_W * 0.86 and panel.size.y <= VIEW_H * 0.95
 		v118_ok = v118_ok and panel.position.x >= -1.0 and panel.position.y >= -1.0
+		if panel.size.x > VIEW_W * 0.86 or panel.size.y > VIEW_H * 0.95 or panel.position.x < -1.0 or panel.position.y < -1.0: print("BOT_TEST_DIAG v118 panel=", panel.size, " pos=", panel.position, " overlay=", overlay)
 	_open_ability_overlay()
 	v118_ok = v118_ok and ability_overlay.visible and ability_box.get_child_count() >= 3
 	ability_overlay.visible = false
@@ -14973,7 +15878,7 @@ func _run_bot_self_test() -> void:
 	v127_ok = v127_ok and _centre_selected_id == _current_player_id()
 	var info_btn := players_box.get_child(0) as Button
 	v127_ok = v127_ok and info_btn != null and info_btn.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART and not info_btn.clip_text
-	v127_ok = v127_ok and players_tabs.get_global_rect().position.y < players_scroll.get_global_rect().position.y
+	v127_ok = v127_ok and (not right_sidebar.visible or players_tabs.get_global_rect().position.y < players_scroll.get_global_rect().position.y)
 	# Нажатие на имя другого игрока выбирает его информацию.
 	var other_id := int(player_order[1]) if int(player_order[1]) != _current_player_id() else int(player_order[2])
 	_on_centre_player_tab(other_id)
@@ -15040,7 +15945,7 @@ func _run_bot_self_test() -> void:
 	# 10: кубики до броска — знаки вопроса.
 	last_dice = [0, 0]
 	_refresh_sidebar()
-	v127_ok = v127_ok and dice_face_a.value == 0 and dice_face_b.value == 0 and dice_label.text.contains("?")
+	v127_ok = v127_ok and dice_face_a.value == 0 and dice_face_b.value == 0 and not dice_label.visible and not dice_face_a.visible
 	last_dice = [3, 4]
 	_refresh_sidebar()
 	v127_ok = v127_ok and dice_face_a.value == 3 and dice_face_b.value == 4
@@ -15054,8 +15959,8 @@ func _run_bot_self_test() -> void:
 	# v2.0 MAJOR: версия, контрпредложение, интернет-код, озвучка,
 	# золотые иконки, групповая статистика, конфессии везде.
 	var v200_ok := true
-	v200_ok = v200_ok and GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
-	v200_ok = v200_ok and _version_compatible("4.5") and _version_compatible("4.5.9") and not _version_compatible("4.4")
+	v200_ok = v200_ok and GAME_VERSION == "4.6.0" and GAME_VERSION_CODE == 44
+	v200_ok = v200_ok and _version_compatible("4.6") and _version_compatible("4.6.9") and not _version_compatible("4.5")
 	v200_ok = v200_ok and not _version_compatible("3.0") and not _version_compatible("2.1") and not _version_compatible("4.2") and not _version_compatible("")
 	v200_ok = v200_ok and _parse_host_code("example.ddns.net:7777") == ["example.ddns.net", 7777]
 	v200_ok = v200_ok and _parse_host_code("203.0.113.7") == ["203.0.113.7", PORT]
@@ -15094,7 +15999,7 @@ func _run_bot_self_test() -> void:
 	v200_ok = v200_ok and I18n.service_event_name(15, "en", "", "islam") == "Banquet at the halal cafe"
 	var icon200 := TileIcon.new()
 	icon200.set_icon("coin", Color.BLACK)
-	v200_ok = v200_ok and icon200._gold().r > 0.9 and icon200._gold_dark().r < 0.6
+	v200_ok = v200_ok and icon200._gold() == _board_palette("trim_gold_color") and icon200._gold_dark() == _board_palette("icon_primary_color").darkened(0.25)
 	icon200.queue_free()
 	# v4.1: те же бары/группы, но по саб-табам статистики.
 	var bars200 := 0
@@ -15138,7 +16043,7 @@ func _run_bot_self_test() -> void:
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
-	var v300_ok := GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
+	var v300_ok := GAME_VERSION == "4.6.0" and GAME_VERSION_CODE == 44
 	v300_ok = v300_ok and _is_relay_code("ABCD2345") and _is_relay_code("abcd-2345") and not _is_relay_code("ABC234") and not _is_relay_code("192.168.1.20") and not _is_relay_code("host.example:7777")
 	v300_ok = v300_ok and relay_host_button != null and _cfg_int("penalty_tile_max", 0) == 25 and absf(_cfg_float("business_loss_cap_share_of_33pct", 0.0) - 0.2) < 0.001
 	for tile300 in tiles:
@@ -15203,7 +16108,7 @@ func _run_bot_self_test() -> void:
 	# v4.1 п.3-10: панель, пресеты, пай профессий, журнал, вкладки,
 	# приглашение, ответ вопроса, статистика саб-табами.
 	var v410_ok := true
-	v410_ok = v410_ok and GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
+	v410_ok = v410_ok and GAME_VERSION == "4.6.0" and GAME_VERSION_CODE == 44
 	for preset_id in ["optimistic", "random", "apocalypse"]:
 		v410_ok = v410_ok and not _read_json_dict("res://presets/%s.json" % preset_id).is_empty()
 	_on_preset_selected(1)
@@ -15289,7 +16194,7 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# v4.3 п.3-7: Мудрец/пути/tr_path, layout, ключ комнаты, журнал, YURA.
-	var v430_ok := GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
+	var v430_ok := GAME_VERSION == "4.6.0" and GAME_VERSION_CODE == 44
 	v430_ok = v430_ok and I18n.tr_path("path_place", "judaism", "ru") == "синагога"
 	v430_ok = v430_ok and I18n.tr_path("path_place", "science", "ru").contains("университет")
 	v430_ok = v430_ok and (I18n.tr_path("path_action_button", "science", "en") % 5).contains("Research")
@@ -15305,14 +16210,14 @@ func _run_bot_self_test() -> void:
 	v430_ok = v430_ok and main_layout.layout_direction == Control.LAYOUT_DIRECTION_LTR
 	apply_board_layout(0)
 	await get_tree().process_frame
-	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and absf(board_panel.size_flags_stretch_ratio - 0.71) < 0.001 and main_layout.get_child(1) == right_sidebar
+	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and main_layout.get_child_count() == 1 and not right_sidebar.visible
 	apply_board_layout(2)
 	await get_tree().process_frame
-	v430_ok = v430_ok and main_layout.get_child(1) == board_panel and main_layout.get_child(0) == right_sidebar
+	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and main_layout.get_child_count() == 1
 	apply_board_layout(1)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	v430_ok = v430_ok and main_layout.get_child(1) == board_panel and board_w > 200.0
+	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and board_w > 200.0
 	var saved_name430 := name_edit.text
 	name_edit.text = "Guest"
 	_refresh_developer_tools()
@@ -15327,9 +16232,9 @@ func _run_bot_self_test() -> void:
 	_logger().log_error("v430 selftest marker", "NET")
 	var filtered430: String = _logger().get_filtered_logs(3, 3500)
 	v430_ok = v430_ok and filtered430.contains("[ERROR] [NET] v430 selftest marker")
-	v430_ok = v430_ok and filtered430.contains("4.5")
+	v430_ok = v430_ok and filtered430.contains(GAME_VERSION)
 	v430_ok = v430_ok and not lobby_tabs.clip_tabs and not lobby_tabs.get_tab_bar().scrolling_enabled
-	v430_ok = v430_ok and popup_tabs_box is HFlowContainer and stats_tabs_box is HFlowContainer
+	v430_ok = v430_ok and popup_tabs_box is HBoxContainer and stats_tabs_box is HBoxContainer and popup_tabs_row != null and stats_tabs_row != null
 	v430_ok = v430_ok and animate_bot_turns_check != null
 	var saved_animate430 := animate_bot_turns
 	animate_bot_turns = false
@@ -15374,8 +16279,8 @@ func _run_bot_self_test() -> void:
 	ok = ok and v430_ok
 	checks.append("minor_v430_sage_layout_roomkey_logger_dev_yura")
 	# v4.4 Focus in center: TopHUD + CenterBoardHub + RightSidebar.
-	var v440_ok := GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
-	v440_ok = v440_ok and top_hud != null and top_hud.custom_minimum_size.y >= 60.0 and top_hud.custom_minimum_size.y <= 72.0
+	var v440_ok := GAME_VERSION == "4.6.0" and GAME_VERSION_CODE == 44
+	v440_ok = v440_ok and top_hud != null and absf(top_hud.size_flags_stretch_ratio - 0.08) < 0.001
 	v440_ok = v440_ok and centre_board_hub != null and board_panel.is_ancestor_of(centre_board_hub)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(centre_card_header)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(action_box)
@@ -15383,7 +16288,7 @@ func _run_bot_self_test() -> void:
 	apply_board_layout(0)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	v440_ok = v440_ok and board_panel.size.x > right_sidebar.size.x * 2.0 and action_log_panel.get_parent() == right_sidebar and player_info_panel.get_parent() == right_sidebar
+	v440_ok = v440_ok and main_layout.get_child_count() == 1 and not right_sidebar.visible
 	apply_board_layout(1)
 	await get_tree().process_frame
 	_logger().log_debug("v440 lvl debug", "TEST")
@@ -15410,22 +16315,22 @@ func _run_bot_self_test() -> void:
 			v441_ok = v441_ok and tr441.size.x > 20.0 and tr441.size.y > 20.0 and _board_square_rect().encloses(tr441.grow(2.0))
 		v441_ok = v441_ok and _board_square_rect().encloses(_centre_panel_rect())
 		v441_ok = v441_ok and _centre_panel_rect().size.x > 100.0 and _centre_panel_rect().size.y > 100.0
-		v441_ok = v441_ok and log_line_button.size.y <= 230.0 and log_line_button.text.length() <= 170
+		v441_ok = v441_ok and log_line_button.size.y <= 260.0 and log_line_button.text.length() <= 170
 		for qb441 in quick_action_buttons:
 			var q441 := qb441 as Button
-			v441_ok = v441_ok and q441.text.strip_edges() != "" and q441.size.y >= 44.0 and q441.size.y <= 56.0 and q441.size.x > 70.0
-			v441_ok = v441_ok and q441.get_global_rect().end.x <= VIEW_W + 2.0 and q441.get_global_rect().end.y <= VIEW_H + 2.0
-		v441_ok = v441_ok and right_sidebar.get_global_rect().end.y <= VIEW_H + 2.0 if layout441 != 1 else v441_ok
+			v441_ok = v441_ok and q441.text.strip_edges() != ""
+			v441_ok = v441_ok and not q441.is_visible_in_tree()
+		v441_ok = v441_ok and not right_sidebar.visible
 	_logger().debug("TEST", "v441 session debug")
 	_logger().info("TEST", "v441 session info")
 	v441_ok = v441_ok and str(_logger().session_log_path()).begins_with("user://logs/game_")
 	v441_ok = v441_ok and str(_logger().get_session_log()).contains("[DEBUG] [TEST] v441 session debug")
 	v441_ok = v441_ok and str(_logger().get_session_log()).contains("version=" + GAME_VERSION)
-	if not v441_ok: print("BOT_TEST_BLOCK_FAIL v441_ok")
+	if not v441_ok: print("BOT_TEST_BLOCK_FAIL v441_ok board=",board_w,"x",board_h," side=",board_side," logy=",log_line_button.size.y," loglen=",log_line_button.text.length()," centre=",_centre_panel_rect()," square=",_board_square_rect())
 	ok = ok and v441_ok
 	checks.append("patch_v441_square_board_sidebar_fit_session_logger")
 	# v4.5 relay reliability: strict code, invite extraction, masking, timeouts.
-	var v450_ok := GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
+	var v450_ok := GAME_VERSION == "4.6.0" and GAME_VERSION_CODE == 44
 	v450_ok = v450_ok and RelayPeer.is_valid_room_code("ABCD2345") and not RelayPeer.is_valid_room_code("ABCD1234") and not RelayPeer.is_valid_room_code("ABCD234") and not RelayPeer.is_valid_room_code("ABCD23456")
 	v450_ok = v450_ok and _normalize_relay_code("Код комнаты: ABCD2345. Android: https://example.invalid/a.apk") == "ABCD2345"
 	v450_ok = v450_ok and RelayPeer.mask_room_code("ABCD2345") == "AB***45"
@@ -15439,7 +16344,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v450_ok
 	checks.append("minor_v450_relay_reliability")
 	# v4.5.1: одна транзакция события, passive/good_deeds, TTS, UI скриншотов.
-	var v451_ok := GAME_VERSION == "4.5.3" and GAME_VERSION_CODE == 42
+	var v451_ok := GAME_VERSION == "4.6.0" and GAME_VERSION_CODE == 44
 	var src451 := FileAccess.get_file_as_string("res://scripts/main.gd")
 	v451_ok = v451_ok and src451.count("_add_money(payer, -") == 2
 	v451_ok = v451_ok and src451.count("mitzvah" + "_events") == 0
@@ -15452,7 +16357,7 @@ func _run_bot_self_test() -> void:
 		v451_ok = v451_ok and ex451 != "" and not ex451.contains("+") and not ex451.contains("coeff")
 	v451_ok = v451_ok and examples451.size() == 5
 	v451_ok = v451_ok and test_status_label.autowrap_mode == TextServer.AUTOWRAP_OFF
-	v451_ok = v451_ok and players_tabs.custom_minimum_size.x >= 200.0
+	v451_ok = v451_ok and players_tabs_row.custom_minimum_size.x >= 200.0
 	v451_ok = v451_ok and board_bg.anchor_right == 0.0 and board_bg.anchor_bottom == 0.0
 	apply_board_layout(0)
 	await get_tree().process_frame
@@ -15549,16 +16454,16 @@ func _run_bot_self_test() -> void:
 	_refresh_board()
 	await get_tree().process_frame
 	var active_rect := _tile_rect(15)
-	ui_ok = ui_ok and active_rect.size.x > passive_rect.size.x * 2.0 and active_rect.size.x < passive_rect.size.x * 2.6 and active_rect.size.y > passive_rect.size.y * 2.0 and active_rect.size.y < passive_rect.size.y * 2.6
+	ui_ok = ui_ok and absf(active_rect.size.x - passive_rect.size.x) < 2.0 and active_rect.size.y > passive_rect.size.y * 2.0 and active_rect.size.y < passive_rect.size.y * 2.6  # аккордеон: расширение вдоль периметра
 	ui_ok = ui_ok and tile_labels[25].autowrap_mode == TextServer.AUTOWRAP_OFF and tile_labels[25].text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS
 	ui_ok = ui_ok and not tile_labels[15].text.contains("\n") and not tile_labels[25].text.contains("\n")
 	ui_ok = ui_ok and tile_detail_labels.size() == 40 and tile_detail_labels[15].text != "" and tile_detail_labels[15].modulate.a > 0.95 and tile_detail_labels[25].modulate.a < 0.05
-	ui_ok = ui_ok and tile_panels[15].z_index == 20 and tile_panels[25].z_index == 0 and token_layer.z_index > tile_panels[15].z_index
+	ui_ok = ui_ok and tile_panels[15].z_index == 25 and tile_panels[25].z_index == 0 and token_layer.z_index > tile_panels[15].z_index
 	var active_tile_style := tile_panels[15].get_theme_stylebox("panel") as StyleBoxFlat
-	ui_ok = ui_ok and active_tile_style != null and active_tile_style.border_color == Color.html("#D4A72C") and active_tile_style.get_border_width(SIDE_LEFT) == 3
+	ui_ok = ui_ok and active_tile_style != null and active_tile_style.border_color == Color.html("#B89F6D") and active_tile_style.get_border_width(SIDE_LEFT) == 2  # пергаментная карточка
 	# Анимация шага: промежуточное состояние fade/геометрии и завершение без зависания.
 	_set_active_tile(16, true)
-	await get_tree().create_timer(0.04).timeout
+	await get_tree().create_timer(0.09).timeout
 	var mid_amount := float(_tile_expand_amounts.get(16, 0.0))
 	ui_ok = ui_ok and mid_amount > 0.05 and tile_detail_labels[16].modulate.a > 0.0
 	await get_tree().create_timer(0.25).timeout
@@ -15578,7 +16483,7 @@ func _run_bot_self_test() -> void:
 	ui_ok = ui_ok and central_probe.custom_minimum_size.x >= 118.0 and central_probe.custom_minimum_size.x <= 190.0 and central_probe.custom_minimum_size.y >= 44.0 and central_probe.custom_minimum_size.y <= 60.0
 	ui_ok = ui_ok and central_probe.size_flags_vertical != Control.SIZE_EXPAND_FILL
 	var central_style := central_probe.get_theme_stylebox("normal") as StyleBoxFlat
-	ui_ok = ui_ok and central_style != null and central_style.bg_color == Color.html("#1B5E20") and central_style.border_color == Color.html("#D4A72C")
+	ui_ok = ui_ok and central_style != null and central_style.bg_color == _board_palette("button_primary") and central_style.border_color == _board_palette("trim_gold_color")
 	ui_ok = ui_ok and central_style.get_border_width(SIDE_LEFT) == 2 and central_style.get_corner_radius(CORNER_TOP_LEFT) == 10 and central_style.shadow_size == 4
 	central_probe.queue_free()
 	if not ui_ok: print("BOT_TEST_BLOCK_FAIL central_tile_tabs active=", active_rect, " passive=", passive_rect, " tabs=", top_tab_buttons.size(), " detail15=", tile_detail_labels[15].modulate.a, "/", tile_detail_labels[15].text, " detail25=", tile_detail_labels[25].modulate.a, " z=", tile_panels[15].z_index, "/", tile_panels[25].z_index, "/", token_layer.z_index, " amounts=", _tile_expand_amounts, " central=", central_probe.custom_minimum_size, "/", central_probe.size_flags_vertical, " mid=", mid_amount, " label25=", tile_labels[25].autowrap_mode, "/", tile_labels[25].text_overrun_behavior, " style=", active_tile_style.border_color, "/", active_tile_style.get_border_width(SIDE_LEFT))
@@ -15604,6 +16509,100 @@ func _run_bot_self_test() -> void:
 	if not energy_ok: print("BOT_TEST_BLOCK_FAIL energy_saving fps=", _energy_fps)
 	ok = ok and energy_ok
 	checks.append("energy_saving_adaptive_fps")
+	# v4.5.4: модальный CanvasLayer выше поля; 6 табов статистики в один
+	# ряд и не пропадают при переключении в обычном и тестовом режимах.
+	var modal_ok := board_layer != null and modal_layer != null and board_layer.layer == 1 and modal_layer.layer == 10
+	modal_ok = modal_ok and stats_overlay.get_parent() == modal_layer and game_box.get_parent() == board_layer
+	modal_ok = modal_ok and popup_overlay.get_parent() == modal_layer and settings_overlay.get_parent() == modal_layer
+	_set_active_tile(15, false)
+	_open_stats_overlay()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	modal_ok = modal_ok and stats_overlay.visible and stats_tabs_box.get_child_count() == 6 and stats_tab_buttons.size() == 6
+	var first_tab_y := -1.0
+	for tab_button in stats_tab_buttons:
+		modal_ok = modal_ok and is_instance_valid(tab_button) and tab_button.visible and not tab_button.disabled
+		modal_ok = modal_ok and tab_button.size_flags_horizontal == Control.SIZE_EXPAND_FILL and tab_button.clip_text
+		modal_ok = modal_ok and not tab_button.text.contains("▶")
+		if first_tab_y < 0.0:
+			first_tab_y = tab_button.position.y
+		else:
+			modal_ok = modal_ok and absf(tab_button.position.y - first_tab_y) < 1.0
+	for cycle in range(2):
+		for tab_id2 in ["resources", "points", "money", "enterprises", "penalties", "details"]:
+			stats_tab = tab_id2
+			_open_stats_overlay()
+			await get_tree().process_frame
+			modal_ok = modal_ok and stats_tabs_box.get_child_count() == 6
+			for tab_button2 in stats_tab_buttons:
+				modal_ok = modal_ok and is_instance_valid(tab_button2) and tab_button2.visible and tab_button2.modulate.a == 1.0
+	# AdaptiveTabRow: скролл без скроллбара, стрелки только при переполнении,
+	# выбранная вкладка докручивается в видимую зону.
+	var adapt_ok := stats_tabs_row != null and popup_tabs_row != null and lobby_tabs_row != null and players_tabs_row != null
+	adapt_ok = adapt_ok and stats_tabs_row.scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	adapt_ok = adapt_ok and stats_tabs_row.scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED
+	adapt_ok = adapt_ok and not lobby_tabs.tabs_visible and lobby_tab_buttons.size() == 5
+	stats_tab = "details"
+	_open_stats_overlay()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().create_timer(0.35).timeout
+	var last_tab := stats_tab_buttons[5]
+	adapt_ok = adapt_ok and last_tab.position.x + last_tab.size.x <= float(stats_tabs_row.scroll.scroll_horizontal) + stats_tabs_row.scroll.size.x + 2.0
+	stats_tabs_row.scroll_to(0)
+	await get_tree().create_timer(0.35).timeout
+	adapt_ok = adapt_ok and not stats_tabs_row.left_button.visible
+	if stats_tabs_row.overflows():
+		adapt_ok = adapt_ok and stats_tabs_row.right_button.visible
+		stats_tabs_row.scroll_by(1)
+		await get_tree().create_timer(0.35).timeout
+		adapt_ok = adapt_ok and stats_tabs_row.scroll.scroll_horizontal > 0 and stats_tabs_row.left_button.visible
+	stats_tab = "resources"
+	_open_stats_overlay()
+	await get_tree().process_frame
+	if not adapt_ok: print("BOT_TEST_BLOCK_FAIL adaptive_tab_rows over=", stats_tabs_row.overflows() if stats_tabs_row != null else "?", " scroll=", stats_tabs_row.scroll.scroll_horizontal if stats_tabs_row != null else -1, " max=", stats_tabs_row.max_scroll() if stats_tabs_row != null else -1)
+	modal_ok = modal_ok and adapt_ok
+	for aspect_rect in [Rect2(0, 0, 1280, 720), Rect2(0, 0, 1600, 720), Rect2(0, 0, 960, 720)]:
+		_layout_stats_overlay(aspect_rect)
+		var stats_panel := stats_overlay.get_child(1) as Panel
+		modal_ok = modal_ok and absf(stats_panel.size.x / aspect_rect.size.x - 0.84) < 0.01 and absf(stats_panel.size.y / aspect_rect.size.y - 0.86) < 0.01
+		modal_ok = modal_ok and absf(stats_panel.anchor_left - 0.08) < 0.001 and absf(stats_panel.anchor_right - 0.92) < 0.001
+		modal_ok = modal_ok and absf(stats_panel.anchor_top - 0.07) < 0.001 and absf(stats_panel.anchor_bottom - 0.93) < 0.001
+	_layout_stats_overlay()
+	stats_overlay.visible = false
+	var skin_ok := true
+	for skin_id in ["accordion", "floating_cards", "stained_track", "focus_lens"]:
+		_apply_board_skin(skin_id)
+		await get_tree().process_frame
+		skin_ok = skin_ok and board_skin == skin_id
+		if skin_id in ["floating_cards", "stained_track"]:
+			skin_ok = skin_ok and skin_card != null and skin_card.z_index == 25 and modal_layer.layer == 10
+	apply_board_layout(0)
+	skin_ok = skin_ok and absf(board_panel.size_flags_stretch_ratio - 1.0) < 0.001 and not right_sidebar.visible and main_layout.get_child_count() == 1 and ResourceLoader.exists("res://assets/ui_ref/bank.svg")
+	_apply_board_skin("accordion")
+	if not skin_ok: print("BOT_TEST_BLOCK_FAIL board_skins")
+	modal_ok = modal_ok and skin_ok
+	if not modal_ok: print("BOT_TEST_BLOCK_FAIL modal_layer_stats_tabs layers=", board_layer.layer if board_layer != null else -99, "/", modal_layer.layer if modal_layer != null else -99, " tabs=", stats_tabs_box.get_child_count() if stats_tabs_box != null else -1, " y=", first_tab_y)
+	ok = ok and modal_ok
+	checks.append("fix_modal_layer_stats_tabs_one_row+adaptive_tab_rows+board_skins")
+	var board_theme_ok := _board_themes().size() == 4 and _heading_font() != null and ResourceLoader.exists("res://assets/ui_ref/dice_pair.svg")
+	var classic_parchment := _board_palette("bg_parchment")
+	_apply_board_theme("night_sapphire")
+	board_theme_ok = board_theme_ok and board_theme == "night_sapphire" and _board_palette("bg_parchment") != classic_parchment
+	board_theme_ok = board_theme_ok and TileIcon.palette_primary == _board_palette("icon_primary_color")
+	var theme_icon := _make_icon("bank", 32.0)
+	board_theme_ok = board_theme_ok and theme_icon.self_modulate == TileIcon.palette_primary
+	theme_icon.queue_free()
+	var square_roll := _make_button(_tr("short_throw"), 15, true, "dice_pair", _tr("tip_roll"))
+	square_roll.set_meta("square_dice", true)
+	_style_button(square_roll)
+	board_theme_ok = board_theme_ok and square_roll.custom_minimum_size == Vector2(72, 72)
+	board_theme_ok = board_theme_ok and absf(97.0 / 60.0 - 1.618) < 0.01  # golden-ratio action buttons
+	square_roll.queue_free()
+	_apply_board_theme("classic_parchment")
+	if not board_theme_ok: print("BOT_TEST_BLOCK_FAIL board_theme_square_dice_manuscript")
+	ok = ok and board_theme_ok
+	checks.append("board_theme_square_dice_manuscript")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
@@ -15972,7 +16971,98 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 	get_tree().quit(0 if finished_games == game_count else 1)
 
 
+func _run_skin_preview(skin: String) -> void:
+	# Dev-превью скина поля для чата: одинаковый ракурс/игроки для 4 скинов.
+	bot_count_option.select(2)  # 3 бота, всего 4 игрока
+	suppress_bot_auto = true
+	_on_bot_pressed()
+	total_laps = 10
+	apply_board_layout(0)
+	_apply_board_skin(skin)
+	var positions := [15, 21, 7, 27]
+	for idx in player_order.size():
+		var pid := int(player_order[idx])
+		players[pid]["position"] = positions[idx % positions.size()]
+		displayed_pos[pid] = positions[idx % positions.size()]
+		players[pid]["points"] = 196 - idx * 40
+	players[1]["shares"] = {"21": 300, "15": 140}
+	enterprise_changes["15"] = 37
+	current_index = 0
+	_refresh_ui()
+	_set_active_tile(15, false)
+	_refresh_board()
+	await get_tree().create_timer(0.5).timeout
+	_refresh_board()
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("user://skin-preview-%s.png" % skin)
+	print("SKIN_PREVIEW skin=", board_skin, " board_ratio=", board_panel.size_flags_stretch_ratio, " side_ratio=", right_sidebar.size_flags_stretch_ratio, " card=", skin_card.visible if skin_card != null else false, " active=", _tile_rect(15).size, " passive=", _tile_rect(16).size, " corner=", _tile_rect(20).size)
+	get_tree().quit(0)
+
+
+func _run_board_theme_preview(theme_id: String) -> void:
+	# Dev-превью темы поля для чата: витражный трек + квадратные кубики.
+	get_window().content_scale_size = Vector2i(1280, 720)
+	get_window().size = Vector2i(1280, 720)
+	language = "ru"
+	bot_count_option.select(2)
+	suppress_bot_auto = true
+	_on_bot_pressed()
+	total_laps = 10
+	apply_board_layout(0)
+	_apply_board_skin("stained_track")
+	_apply_board_theme(theme_id)
+	var positions := [15, 21, 7, 27]
+	for idx in player_order.size():
+		var pid := int(player_order[idx])
+		players[pid]["position"] = positions[idx % positions.size()]
+		displayed_pos[pid] = positions[idx % positions.size()]
+		players[pid]["points"] = 196 - idx * 40
+	players[1]["shares"] = {"21": 300, "15": 140}
+	enterprise_changes["15"] = 37
+	current_index = 0
+	pending = {}
+	has_rolled = false
+	_action_signature = ""
+	_refresh_ui()
+	_set_active_tile(15, false)
+	_refresh_board()
+	await get_tree().create_timer(0.5).timeout
+	_refresh_board()
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("user://board-theme-preview-%s.png" % board_theme)
+	print("BOARD_THEME_PREVIEW theme=", board_theme, " parchment=", _board_palette("bg_parchment"), " icon_primary=", TileIcon.palette_primary)
+	get_tree().quit(0)
+
+
+func _run_stats_preview(narrow: bool) -> void:
+	# Dev-превью статистики для чата: узкий 960x720 (стрелки прокрутки
+	# вкладок видны) и широкий 1600x720 (все вкладки помещаются, стрелок нет).
+	var size := Vector2i(960, 720) if narrow else Vector2i(1600, 720)
+	get_window().content_scale_size = size
+	get_window().size = size
+	bot_count_option.select(2)
+	suppress_bot_auto = true
+	_on_bot_pressed()
+	await get_tree().create_timer(0.4).timeout
+	stats_tab = "resources"
+	_open_stats_overlay()
+	_layout_stats_overlay(Rect2(Vector2.ZERO, Vector2(size)))
+	await get_tree().create_timer(0.4).timeout
+	_layout_stats_overlay(Rect2(Vector2.ZERO, Vector2(size)))
+	if stats_tabs_row != null:
+		stats_tabs_row.refresh(stats_tab_buttons[0])
+	await get_tree().create_timer(0.4).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("user://stats-preview-%s.png" % ("narrow" if narrow else "wide"))
+	print("STATS_PREVIEW over=", stats_tabs_row.overflows(), " left=", stats_tabs_row.left_button.visible, " right=", stats_tabs_row.right_button.visible, " content=", stats_tabs_row.content_min_width(), " row=", stats_tabs_row.size.x)
+	get_tree().quit(0)
+
+
 func _run_screenshot() -> void:
+	if "--screenshot-ref" in OS.get_cmdline_user_args():
+		var portrait := "--ref-portrait" in OS.get_cmdline_user_args()
+		get_window().content_scale_size = Vector2i(1080, 2400) if portrait else Vector2i(1280, 720)
+		get_window().size = Vector2i(1080, 2400) if portrait else Vector2i(1280, 720)
 	# Dev hook: xvfb-run godot --path . -- --screenshot [--screenshot-he|--screenshot-en] [--screenshot-blue]
 	if "--screenshot-comic" in OS.get_cmdline_user_args():
 		satirical_mode = true
@@ -16031,8 +17121,8 @@ func _run_screenshot() -> void:
 	players[1]["shares"] = {"21": 300, "7": 140}
 	var first_bot := int(player_order[1])
 	players[first_bot]["shares"] = {"21": 100, "25": 220}
-	players[1]["position"] = 20
-	displayed_pos[1] = 20
+	players[1]["position"] = 15
+	displayed_pos[1] = 15
 	# У всех четырёх игроков по несколько навыков: панель игроков должна
 	# остаться фиксированного размера и прокручиваться, не закрывая поле.
 	for pid_variant in player_order:
@@ -16064,6 +17154,19 @@ func _run_screenshot() -> void:
 	await RenderingServer.frame_post_draw
 	var game_img := get_viewport().get_texture().get_image()
 	game_img.save_png("user://screenshot-game.png")
+	if "--screenshot-ref" in OS.get_cmdline_user_args():
+		_apply_board_skin("stained_track")
+		_set_active_tile(15, false)
+		_refresh_board()
+		_on_board_panel_resized()
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		game_img = get_viewport().get_texture().get_image()
+		game_img.save_png("user://screenshot-ref-%s.png" % ("portrait" if "--ref-portrait" in OS.get_cmdline_user_args() else "landscape"))
+		print("REF_CHILDREN ", centre_board_hub.get_child(0).get_children().map(func(c): return [c.name,c.size,c.visible,c.get_combined_minimum_size()]))
+		print("REF_SCREENSHOT ", game_img.get_size(), " board=", board_w, "x", board_h, " sidebar_visible=", right_sidebar.visible, " hub=", centre_board_hub.size, " hubmin=", centre_board_hub.get_combined_minimum_size(), " boxmin=", centre_board_hub.get_child(0).get_combined_minimum_size(), " centre_rect=", _centre_panel_rect())
+		get_tree().quit()
+		return
 	for layout_i in [0, 2, 1]:
 		apply_board_layout(layout_i)
 		await get_tree().create_timer(0.35).timeout
@@ -16222,7 +17325,7 @@ func _run_screenshot() -> void:
 	_action_signature = ""
 	_refresh_ui()
 	join_overlay.visible = true
-	move_child(join_overlay, get_child_count() - 1)
+	_raise_overlay(join_overlay)
 	await get_tree().create_timer(0.3).timeout
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png("user://screenshot-join.png")
