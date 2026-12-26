@@ -19,6 +19,7 @@ const LapEventManager := preload("res://scripts/lap_event_manager.gd")
 const AdaptiveTabRow := preload("res://scripts/adaptive_tab_row.gd")
 const VoiceCommandControllerScript := preload("res://scripts/voice_command_controller.gd")
 const LobbyHubScript := preload("res://scripts/lobby_hub.gd")
+const StartupDiagnosticsScript := preload("res://scripts/startup_diagnostics.gd")
 const GAME_VERSION := "4.7.0"
 const GAME_VERSION_CODE := 45
 # п.47: адрес маленького файла последней версии (JSON или текст вида
@@ -550,6 +551,9 @@ var rules_voice_button: Button
 var rules_question_edit: LineEdit
 var rules_answer_label: Label
 var speech_plugin: Object = null
+var _native_speech_recognizer: Object = null
+var _native_speech_listener: Object = null
+var _native_speech_available: bool = false
 var voice_commands_enabled: bool = false  # default off: battery, lazy mic
 var voice_controller: Node = null
 var voice_mic_button: Button = null
@@ -766,8 +770,6 @@ func _cfg_int(key: String, fallback: int) -> int:
 
 func _apply_balance_config_to_tiles() -> void:
 	var scale := _cfg_float("penalty_tile_scale", 1.0)
-	var lo := _cfg_int("penalty_tile_min", 10)
-	var hi := _cfg_int("penalty_tile_max", 25)
 	var model: Dictionary = balance_config.get("_game_model", {})
 	var model_tiles: Array = model.get("tiles", [])
 	for i in mini(tiles.size(), model_tiles.size()):
@@ -897,6 +899,10 @@ func _on_invite_whatsapp_pressed() -> void:
 	OS.shell_open("https://wa.me/?text=" + text.uri_encode())
 
 
+func _startup_diagnostics() -> Node:
+	return get_node_or_null("/root/StartupDiagnostics")
+
+
 func _ready() -> void:
 	randomize()
 	_energy_wake()
@@ -914,6 +920,7 @@ func _ready() -> void:
 	# журнал/статистика простым текстом, карточки — обычными кнопками.
 	safe_mode = _startup_breadcrumb_prev.begins_with("in_game") or _startup_breadcrumb_prev.begins_with("open_")
 	_write_breadcrumb("ready_start")
+	_startup_diagnostics().mark_stage("main_ready_start")
 	tiles = BoardData.get_tiles()
 	_load_settings()
 	_load_balance_config()
@@ -933,12 +940,14 @@ func _ready() -> void:
 	_apply_theme()
 	_refresh_ui()
 	_write_breadcrumb("ready_done")
+	_startup_diagnostics().mark_stage("main_ready_done")
 	# v1.17 п.18: техническая строка breadcrumb — только в настройках,
 	# не в лобби.
 	# Первый отрисованный кадр = запуск реально дошёл до экрана.
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_write_breadcrumb("first_frame")
+	_startup_diagnostics().mark_success()
 	_setup_self_test()
 	if test_mode == "":
 		_check_for_update(false)  # п.47: тихо, офлайн не мешает игре
@@ -3918,13 +3927,13 @@ func _build_game() -> void:
 	controls_row.add_child(controls_leave_button)
 	voice_mic_button = _make_button("", 16, false, "mic", _tr("voice_commands"))
 	voice_mic_button.custom_minimum_size = Vector2(48, 48)
-	voice_mic_button.visible = voice_commands_enabled and Engine.has_singleton("SpeechRecognizerPlugin")
+	voice_mic_button.visible = voice_commands_enabled and _voice_input_possible()
 	voice_mic_button.pressed.connect(_on_voice_command_pressed)
 	top_row.add_child(voice_mic_button)
 	voice_status_label = _make_label("", 13)
 	voice_status_label.custom_minimum_size = Vector2(110, 44)
 	voice_status_label.clip_text = true
-	voice_status_label.visible = voice_commands_enabled and Engine.has_singleton("SpeechRecognizerPlugin")
+	voice_status_label.visible = voice_commands_enabled and _voice_input_possible()
 	top_row.add_child(voice_status_label)
 	_top_tabs_ready = true
 	if not top_hud.resized.is_connected(_sync_top_tabs):
@@ -4631,8 +4640,8 @@ func _build_settings_overlay() -> void:
 	voice_commands_check.toggled.connect(func(enabled: bool):
 		voice_commands_enabled = enabled
 		_save_settings()
-		if voice_mic_button != null: voice_mic_button.visible = enabled and Engine.has_singleton("SpeechRecognizerPlugin")
-		if voice_status_label != null: voice_status_label.visible = enabled and Engine.has_singleton("SpeechRecognizerPlugin"))
+		if voice_mic_button != null: voice_mic_button.visible = enabled and _voice_input_possible()
+		if voice_status_label != null: voice_status_label.visible = enabled and _voice_input_possible())
 	themed_buttons.append(voice_commands_check)
 	vbox.add_child(voice_commands_check)
 	var narration_rate_row := HBoxContainer.new()
@@ -5199,6 +5208,111 @@ func _quit_game() -> void:
 	_logger().info("SYS", "exit confirmed; settings/logs saved")
 	get_tree().quit()
 
+func _voice_input_possible() -> bool:
+	# DisplayServer TTS is speech output only. Speech input on Android is
+	# android.speech.SpeechRecognizer: reachable without our AAR only via
+	# JavaClassWrapper + AndroidRuntime, introduced in Godot 4.4. This project
+	# is Godot 4.3, so the tiny plugin wrapping the same native service stays
+	# as the fallback; on 4.4+ the native path below is tried first.
+	return Engine.has_singleton("SpeechRecognizerPlugin") or (Engine.has_singleton("JavaClassWrapper") and Engine.has_singleton("AndroidRuntime"))
+
+
+func _native_speech_check() -> bool:
+	if not (Engine.has_singleton("JavaClassWrapper") and Engine.has_singleton("AndroidRuntime")):
+		return false
+	var wrapper: Object = Engine.get_singleton("JavaClassWrapper")
+	var runtime: Object = Engine.get_singleton("AndroidRuntime")
+	if wrapper == null or runtime == null or not runtime.has_method("getActivity"):
+		return false
+	var activity: Object = runtime.call("getActivity")
+	if activity == null:
+		return false
+	var recognizer_class: Object = wrapper.call("wrap", "android.speech.SpeechRecognizer")
+	if recognizer_class == null:
+		return false
+	var available: bool = bool(recognizer_class.call("isRecognitionAvailable", activity))
+	if wrapper.has_method("get_exception") and wrapper.call("get_exception") != null:
+		return false
+	_native_speech_available = available
+	return available
+
+
+func _start_native_speech(lang_code: String) -> bool:
+	if not _native_speech_available:
+		return false
+	var wrapper: Object = Engine.get_singleton("JavaClassWrapper")
+	var runtime: Object = Engine.get_singleton("AndroidRuntime")
+	var activity: Object = runtime.call("getActivity")
+	if OS.has_method("request_permissions"):
+		OS.call("request_permissions")
+	var start := func() -> void:
+		var recognizer_class: Object = wrapper.call("wrap", "android.speech.SpeechRecognizer")
+		if _native_speech_recognizer != null:
+			_native_speech_recognizer.call("destroy")
+		_native_speech_recognizer = recognizer_class.call("createSpeechRecognizer", activity)
+		_native_speech_listener = wrapper.call("create_proxy", self, PackedStringArray(["android.speech.RecognitionListener"]))
+		if _native_speech_recognizer == null or _native_speech_listener == null:
+			call_deferred("_on_speech_error", 5, "native recognizer unavailable")
+			return
+		_native_speech_recognizer.call("setRecognitionListener", _native_speech_listener)
+		var intent_class: Object = wrapper.call("wrap", "android.content.Intent")
+		var intent: Object = intent_class.call("Intent", "android.speech.action.RECOGNIZE_SPEECH")
+		intent.call("putExtra", "android.speech.extra.LANGUAGE_MODEL", "free_form")
+		intent.call("putExtra", "android.speech.extra.LANGUAGE", lang_code)
+		intent.call("putExtra", "android.speech.extra.PARTIAL_RESULTS", false)
+		_native_speech_recognizer.call("startListening", intent)
+	if activity.has_method("runOnUiThread") and runtime.has_method("createRunnableFromGodotCallable"):
+		activity.call("runOnUiThread", runtime.call("createRunnableFromGodotCallable", start))
+	else:
+		start.call()
+	return true
+
+
+# android.speech.RecognitionListener proxy callbacks (native path only).
+# Java interface names are camelCase by contract.
+# gdlint: disable=function-name
+func onReadyForSpeech(_params: Object) -> void:
+	pass
+
+
+func onBeginningOfSpeech() -> void:
+	pass
+
+
+func onRmsChanged(_rms_db: float) -> void:
+	pass
+
+
+func onBufferReceived(_buffer: Variant) -> void:
+	pass
+
+
+func onEndOfSpeech() -> void:
+	pass
+
+
+func onError(error: int) -> void:
+	call_deferred("_on_speech_error", error, "SpeechRecognizer error %d" % error)
+
+
+func onResults(results: Object) -> void:
+	var text := ""
+	if results != null:
+		var list: Object = results.call("getStringArrayList", "results_recognition")
+		if list != null and int(list.call("size")) > 0:
+			text = str(list.call("get", 0))
+	call_deferred("_on_speech_result", text)
+
+
+func onPartialResults(_partial_results: Object) -> void:
+	pass
+
+
+func onEvent(_event_type: int, _params: Object) -> void:
+	pass
+# gdlint: enable=function-name
+
+
 func _connect_speech_plugin() -> bool:
 	# Lazy + safe on PC/missing plugin: only on mic/rules voice tap.
 	if speech_plugin != null:
@@ -5215,6 +5329,8 @@ func _connect_speech_plugin() -> bool:
 	return true
 
 func _speech_available() -> bool:
+	if _native_speech_check():
+		return true
 	return _connect_speech_plugin() and speech_plugin.has_method("isAvailable") and bool(speech_plugin.call("isAvailable"))
 
 func _ensure_voice_controller() -> Node:
@@ -5241,6 +5357,8 @@ func _start_speech(mode: String) -> void:
 		_show_rules_answer(_tr("voice_listening"), false)
 	elif voice_status_label != null:
 		voice_status_label.text = _bidi(_tr("voice_command_listening"))
+	if _native_speech_available and _start_native_speech(lang_code):
+		return
 	speech_plugin.call("startListening", lang_code)
 
 func _on_voice_command_pressed() -> void:
@@ -7387,7 +7505,6 @@ func _ability_fee(base_pay: int, recipient: int, ability: String) -> int:
 
 
 func _performer_points(recipient: int, ability: String) -> int:
-	var level := _ability_level(recipient, ability) if recipient > 0 else 1
 	var pts := 1  # calibrated performer morality
 	if ability in LEADER_SKILLS and recipient > 0:
 		pts = _spiritual_gain(recipient, pts)  # п.5
@@ -13594,7 +13711,6 @@ func _bot_maybe_donate(actor: int) -> bool:
 				next_prof_threshold = mini(next_prof_threshold, _ability_threshold(str(ability), "profession"))
 		if next_prof_threshold < 999999:
 			reserve = maxi(reserve, clampi(next_prof_threshold - _share_value(actor) + 500, 900, 2200))
-	var donated := false
 	# Ради порога навыка: не хватает немного очков, а денег много.
 	var next_skill_threshold := 999999
 	for ability in _all_choices(actor, "spiritual"):
@@ -13709,7 +13825,6 @@ func _perform_bot_step(actor: int) -> void:
 				return
 			var money := int(player.get("money", 0))
 			var role := str(player.get("role", "sage"))
-			var coeff := _player_coefficient(actor)
 			var choose_mitzvah := false
 			var pending_tile := int(pending.get("tile", -1))
 			if pending_tile >= 0 and str(tiles[pending_tile].get("type", "")) != "enterprise":
@@ -14695,8 +14810,6 @@ func _run_bot_self_test() -> void:
 	# Схитрить: половина убытка и −10 очк.
 	players[1]["money"] = 1000
 	players[1]["points"] = 20
-	var trial_coeff := _player_coefficient(1)
-	var trial_expected_loss := int(round(200.0 * 0.6 * 0.4 * trial_coeff))
 	_apply_business(1, -60, 200, 21, true)
 	ok = ok and str(pending.get("kind", "")) == "trial" and int(pending.get("loss", 0)) > 0
 	_host_trial(1, false)
@@ -17272,6 +17385,10 @@ func _run_bot_self_test() -> void:
 	if not android_ui_ok: print("BOT_TEST_BLOCK_FAIL android_ui_dice_trade_buttons dicevis=", dice_label.visible, "/", dice_face_a.visible, " tradez=", trade_banner.z_index, "/", trade_banner.z_as_relative, " hubz=", centre_board_hub.z_index, " testparent=", test_row_ref.get_parent().name if test_row_ref.get_parent() != null else "null", " tile=", tile_panels[15].size, " base=", base_rect.size, " token1=", token_nodes.has(1), " result_ok=", result_ok)
 	ok = ok and android_ui_ok
 	checks.append("android_ui_dice_trade_buttons")
+	var startup_ok := StartupDiagnosticsScript.renderer_modes().has("angle") and StartupDiagnosticsScript.next_fallback_mode("opengl") == "angle" and StartupDiagnosticsScript.next_fallback_mode("vulkan") == "d3d12" and StartupDiagnosticsScript.next_fallback_mode("d3d12") == ""
+	if not startup_ok: print("BOT_TEST_BLOCK_FAIL windows_startup_diagnostics")
+	ok = ok and startup_ok
+	checks.append("windows_startup_diagnostics_renderer_fallback")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
