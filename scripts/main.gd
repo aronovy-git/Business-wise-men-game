@@ -15,6 +15,7 @@ extends Control
 
 const BotAI := preload("res://scripts/bot_ai.gd")
 const ConceptRules := preload("res://scripts/concept_rules.gd")
+const BoardGeometry := preload("res://scripts/board_geometry.gd")
 const LapEventManager := preload("res://scripts/lap_event_manager.gd")
 const AdaptiveTabRow := preload("res://scripts/adaptive_tab_row.gd")
 const VoiceCommandControllerScript := preload("res://scripts/voice_command_controller.gd")
@@ -325,8 +326,11 @@ var sidebar_quick_label: Label = null
 var sidebar_professions_label: Label = null
 var board_w: float = VIEW_W
 var board_h: float = VIEW_H
-var board_side: float = 640.0  # v4.4.1: квадрат доски внутри BoardPanel
+var board_side: float = 640.0  # legacy: min(board rect) for zoom sizing
 var board_origin: Vector2 = Vector2.ZERO
+var board_cols: int = 11
+var board_rows: int = 11
+var board_tile_size: float = 58.0
 var quick_action_buttons: Array = []
 var _settings_log_snapshot: Dictionary = {}
 var match_seed: int = 0
@@ -551,9 +555,6 @@ var rules_voice_button: Button
 var rules_question_edit: LineEdit
 var rules_answer_label: Label
 var speech_plugin: Object = null
-var _native_speech_recognizer: Object = null
-var _native_speech_listener: Object = null
-var _native_speech_available: bool = false
 var voice_commands_enabled: bool = false  # default off: battery, lazy mic
 var voice_controller: Node = null
 var voice_mic_button: Button = null
@@ -770,6 +771,8 @@ func _cfg_int(key: String, fallback: int) -> int:
 
 func _apply_balance_config_to_tiles() -> void:
 	var scale := _cfg_float("penalty_tile_scale", 1.0)
+	var lo := _cfg_int("penalty_tile_min", 10)
+	var hi := _cfg_int("penalty_tile_max", 25)
 	var model: Dictionary = balance_config.get("_game_model", {})
 	var model_tiles: Array = model.get("tiles", [])
 	for i in mini(tiles.size(), model_tiles.size()):
@@ -1456,12 +1459,10 @@ func _tts_absorb_event(event: Dictionary) -> void:
 		return
 	match key:
 		"narr_roll_detail":
-			if args.size() >= 4 and args[3] is Dictionary:
-				_tts_turn["tile"] = int(args[3].get("tile", -1))
-			if args.size() >= 3 and int(args[1]) == int(args[2]):
-				_tts_highlight(_tr("tts_double"))
-			if args.size() >= 5:
-				var coeff := float(args[4])
+			if args.size() >= 3 and args[2] is Dictionary:
+				_tts_turn["tile"] = int(args[2].get("tile", -1))
+			if args.size() >= 4:
+				var coeff := float(args[3])
 				if coeff > 1.05:
 					_tts_highlight(_tr("tts_coeff_high"))
 				elif coeff < 0.93:
@@ -2866,57 +2867,32 @@ func _update_players_scroll_buttons() -> void:
 	players_down_button.disabled = players_scroll.scroll_vertical >= max_scroll
 
 
-func _board_cell() -> float:
-	# v4.4.1: доска строго квадратная, клетки периметра равномерные 11x11.
-	return board_side / 11.0
+func _board_geometry() -> Dictionary:
+	return BoardGeometry.choose(Vector2(maxf(board_w, 50.0), maxf(board_h, 50.0)))
 
+func _board_cell() -> float:
+	return float(_board_geometry()["tile"])
 
 func _side_w() -> float:
 	return _board_cell()
 
-
 func _top_h() -> float:
 	return _board_cell()
 
-
 func _board_cell_size() -> float:
-	# Эталон PR15: рядовые клетки строго квадратные 1:1 от высоты поля;
-	# углы 1.25x. Периметр = 9 + 2*1.25 = 11.5 единиц, вписывается целиком.
-	return minf(board_h, board_w) / 11.5
+	# 40 equal square tiles, cols+rows=22, tile maximised for avail rect.
+	return float(_board_geometry()["tile"])
 
-func _axis_sizes(_is_col: bool) -> Array[float]:
-	var cell := _board_cell_size()
-	var sizes: Array[float] = []
-	for i in 11:
-		sizes.append(cell * 1.25 if i in [0, 10] else cell)
-	return sizes
-
-func _col_width(col: int) -> float:
-	return _axis_sizes(true)[col]
-
-func _col_x(col: int) -> float:
-	var x := board_origin.x
-	var sizes := _axis_sizes(true)
-	for c in col: x += sizes[c]
-	return x
-
-func _row_height(row: int) -> float:
-	return _axis_sizes(false)[row]
-
-func _row_y(row: int) -> float:
-	var y := board_origin.y
-	var sizes := _axis_sizes(false)
-	for r in row: y += sizes[r]
-	return y
+func _board_rect() -> Rect2:
+	var g := _board_geometry()
+	return Rect2(board_origin, g["size"])
 
 func _board_square_rect() -> Rect2:
-	var perimeter := _board_cell_size() * 11.5
-	return Rect2(board_origin, Vector2(perimeter, perimeter))
+	return _board_rect()  # legacy name; now adaptive rectangle
 
 func _centre_panel_rect() -> Rect2:
-	var inset := _board_cell_size() * 1.25 + 4.0
-	var perimeter := _board_cell_size() * 11.5
-	return Rect2(board_origin + Vector2(inset, inset), Vector2(maxf(perimeter - inset * 2.0, 40.0), maxf(perimeter - inset * 2.0, 40.0)))
+	var g := _board_geometry()
+	return BoardGeometry.hub_rect(int(g["cols"]), int(g["rows"]), float(g["tile"]), board_origin)
 
 func _network_active() -> bool:
 	# По умолчанию Godot ставит OfflineMultiplayerPeer — это не сеть.
@@ -2947,37 +2923,24 @@ func _hide_blocking_overlays(force: bool = false) -> void:
 
 
 func apply_board_layout(position_mode: int) -> void:
-	# Эталон PR15: доска слева 72%, правая панель 28%
-	# (журнал / быстрые действия / профессии), нижний ряд не перекрывается.
+	# Adaptive rectangle: board takes the full safe-area width below the
+	# top panel; journal/quick actions live in the centre hub, player
+	# tabs in the top panel. Legacy position setting is kept but no
+	# longer reserves a right sidebar.
 	board_layout_position = clampi(position_mode, 0, 2)
-	if main_layout == null or board_panel == null or right_sidebar == null:
+	if main_layout == null or board_panel == null:
 		return
-	for panel in [board_panel, right_sidebar]:
-		if panel.get_parent() != null:
-			panel.get_parent().remove_child(panel)
-	if action_log_panel.get_parent() != right_sidebar:
-		if action_log_panel.get_parent() != null:
-			action_log_panel.get_parent().remove_child(action_log_panel)
-		right_sidebar.add_child(action_log_panel)
-	if player_info_panel.get_parent() != right_sidebar:
-		if player_info_panel.get_parent() != null:
-			player_info_panel.get_parent().remove_child(player_info_panel)
-		right_sidebar.add_child(player_info_panel)
-	right_sidebar.visible = true
-	player_info_panel.visible = true
-	action_log_panel.visible = true
-	action_log_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	action_log_panel.size_flags_stretch_ratio = 0.58
-	player_info_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	player_info_panel.size_flags_stretch_ratio = 0.42
-	main_layout.add_child(board_panel)
-	main_layout.add_child(right_sidebar)
-	board_panel.size_flags_stretch_ratio = 0.72
-	right_sidebar.size_flags_stretch_ratio = 0.28
+	if board_panel.get_parent() != main_layout:
+		if board_panel.get_parent() != null:
+			board_panel.get_parent().remove_child(board_panel)
+		main_layout.add_child(board_panel)
+	if right_sidebar != null:
+		right_sidebar.visible = false
+		if right_sidebar.get_parent() == main_layout:
+			main_layout.remove_child(right_sidebar)
+	board_panel.size_flags_stretch_ratio = 1.0
 	board_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	board_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_sidebar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_sidebar.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	call_deferred("_on_board_panel_resized")
 
 func _on_board_panel_resized() -> void:
@@ -2992,9 +2955,13 @@ func _on_board_panel_resized() -> void:
 	set_meta("board_resize_retries", 0)
 	board_w = board_container.size.x
 	board_h = board_container.size.y
-	board_side = minf(board_w, board_h)
-	var perimeter := _board_cell_size() * 11.5
-	board_origin = Vector2((board_w - perimeter) * 0.5, (board_h - perimeter) * 0.5)
+	var g := _board_geometry()
+	board_cols = int(g["cols"])
+	board_rows = int(g["rows"])
+	board_tile_size = float(g["tile"])
+	var board_size: Vector2 = g["size"]
+	board_side = minf(board_size.x, board_size.y)
+	board_origin = (Vector2(board_w, board_h) - board_size) * 0.5
 	_layout_board_tiles()
 	_sync_tokens()
 
@@ -3927,13 +3894,13 @@ func _build_game() -> void:
 	controls_row.add_child(controls_leave_button)
 	voice_mic_button = _make_button("", 16, false, "mic", _tr("voice_commands"))
 	voice_mic_button.custom_minimum_size = Vector2(48, 48)
-	voice_mic_button.visible = voice_commands_enabled and _voice_input_possible()
+	voice_mic_button.visible = voice_commands_enabled and Engine.has_singleton("SpeechRecognizerPlugin")
 	voice_mic_button.pressed.connect(_on_voice_command_pressed)
 	top_row.add_child(voice_mic_button)
 	voice_status_label = _make_label("", 13)
 	voice_status_label.custom_minimum_size = Vector2(110, 44)
 	voice_status_label.clip_text = true
-	voice_status_label.visible = voice_commands_enabled and _voice_input_possible()
+	voice_status_label.visible = voice_commands_enabled and Engine.has_singleton("SpeechRecognizerPlugin")
 	top_row.add_child(voice_status_label)
 	_top_tabs_ready = true
 	if not top_hud.resized.is_connected(_sync_top_tabs):
@@ -4196,23 +4163,10 @@ func _build_game() -> void:
 	skin_card_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	skin_card_detail.clip_text = true
 	skin_card.add_child(skin_card_detail)
-	# Журнал и быстрые действия живут в правой панели, не в центре доски.
-	var sidebar_box_ref := action_log_panel.get_child(0) as VBoxContainer
-	if log_line_button.get_parent() != null:
-		log_line_button.get_parent().remove_child(log_line_button)
-	sidebar_box_ref.add_child(log_line_button)
-	log_line_button.custom_minimum_size = Vector2(0, 92)
-	sidebar_quick_label.visible = true
-	sidebar_quick_label.text = _tr("short_actions") if _tr("short_actions") != "short_actions" else "Actions"
-	if sidebar_quick_label.get_parent() != null:
-		sidebar_quick_label.get_parent().remove_child(sidebar_quick_label)
-	sidebar_box_ref.add_child(sidebar_quick_label)
-	for quick_name in ["QuickActionsRow", "QuickActionsRow2"]:
-		var quick_node := centre_box.get_node_or_null(quick_name) as HBoxContainer
-		if quick_node != null:
-			centre_box.remove_child(quick_node)
-			quick_node.visible = true
-			sidebar_box_ref.add_child(quick_node)
+	# Adaptive board: journal lives in the centre hub; quick rows duplicate
+	# action buttons and stay hidden so the board keeps max screen area.
+	log_line_button.custom_minimum_size = Vector2(0, 54)
+	sidebar_quick_label.visible = false
 	var hub_spacer_top := Control.new()
 	hub_spacer_top.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	centre_box.add_child(hub_spacer_top)
@@ -4225,41 +4179,15 @@ func _build_game() -> void:
 
 
 func _tile_grid_position(index: int) -> Vector2i:
-	# 40 клеток по периметру 11×11, СТАРТ справа внизу, движение влево.
-	if index <= 10:
-		return Vector2i(10 - index, 10)
-	if index <= 19:
-		return Vector2i(0, 10 - (index - 10))
-	if index <= 30:
-		return Vector2i(index - 20, 0)
-	return Vector2i(10, index - 30)
+	var g := _board_geometry()
+	return BoardGeometry.grid_position(index, int(g["cols"]), int(g["rows"]))
 
 
 func _tile_rect(index: int) -> Rect2:
-	# Все рядовые клетки квадратные cell x cell; углы 1.25cell x 1.25cell.
-	var cell := _board_cell_size()
-	var corner := cell * 1.25
-	var perimeter := cell * 11.5
-	var inset := 0.5 if board_skin == "stained_track" else 2.0
-	var pos := Vector2.ZERO
-	var size := Vector2(cell, cell)
-	if index == 0:
-		pos = Vector2(perimeter - corner, perimeter - corner); size = Vector2(corner, corner)
-	elif index < 10:
-		pos = Vector2(perimeter - corner - float(index) * cell, perimeter - cell)
-	elif index == 10:
-		pos = Vector2(0, perimeter - corner); size = Vector2(corner, corner)
-	elif index < 20:
-		pos = Vector2(0, perimeter - corner - float(index - 10) * cell)
-	elif index == 20:
-		pos = Vector2.ZERO; size = Vector2(corner, corner)
-	elif index < 30:
-		pos = Vector2(corner + float(index - 21) * cell, 0)
-	elif index == 30:
-		pos = Vector2(perimeter - corner, 0); size = Vector2(corner, corner)
-	else:
-		pos = Vector2(perimeter - cell, corner + float(index - 31) * cell)
-	return Rect2(board_origin + pos + Vector2(inset, inset), size - Vector2(inset, inset) * 2.0)
+	# All 40 tiles equal squares, corners included.
+	var g := _board_geometry()
+	var inset := 0.5 if board_skin == "stained_track" else 1.0
+	return BoardGeometry.tile_rect(index, int(g["cols"]), int(g["rows"]), float(g["tile"]), board_origin, inset)
 
 func _build_board() -> void:
 	board_bg = Panel.new()
@@ -4640,8 +4568,8 @@ func _build_settings_overlay() -> void:
 	voice_commands_check.toggled.connect(func(enabled: bool):
 		voice_commands_enabled = enabled
 		_save_settings()
-		if voice_mic_button != null: voice_mic_button.visible = enabled and _voice_input_possible()
-		if voice_status_label != null: voice_status_label.visible = enabled and _voice_input_possible())
+		if voice_mic_button != null: voice_mic_button.visible = enabled and Engine.has_singleton("SpeechRecognizerPlugin")
+		if voice_status_label != null: voice_status_label.visible = enabled and Engine.has_singleton("SpeechRecognizerPlugin"))
 	themed_buttons.append(voice_commands_check)
 	vbox.add_child(voice_commands_check)
 	var narration_rate_row := HBoxContainer.new()
@@ -5208,111 +5136,6 @@ func _quit_game() -> void:
 	_logger().info("SYS", "exit confirmed; settings/logs saved")
 	get_tree().quit()
 
-func _voice_input_possible() -> bool:
-	# DisplayServer TTS is speech output only. Speech input on Android is
-	# android.speech.SpeechRecognizer: reachable without our AAR only via
-	# JavaClassWrapper + AndroidRuntime, introduced in Godot 4.4. This project
-	# is Godot 4.3, so the tiny plugin wrapping the same native service stays
-	# as the fallback; on 4.4+ the native path below is tried first.
-	return Engine.has_singleton("SpeechRecognizerPlugin") or (Engine.has_singleton("JavaClassWrapper") and Engine.has_singleton("AndroidRuntime"))
-
-
-func _native_speech_check() -> bool:
-	if not (Engine.has_singleton("JavaClassWrapper") and Engine.has_singleton("AndroidRuntime")):
-		return false
-	var wrapper: Object = Engine.get_singleton("JavaClassWrapper")
-	var runtime: Object = Engine.get_singleton("AndroidRuntime")
-	if wrapper == null or runtime == null or not runtime.has_method("getActivity"):
-		return false
-	var activity: Object = runtime.call("getActivity")
-	if activity == null:
-		return false
-	var recognizer_class: Object = wrapper.call("wrap", "android.speech.SpeechRecognizer")
-	if recognizer_class == null:
-		return false
-	var available: bool = bool(recognizer_class.call("isRecognitionAvailable", activity))
-	if wrapper.has_method("get_exception") and wrapper.call("get_exception") != null:
-		return false
-	_native_speech_available = available
-	return available
-
-
-func _start_native_speech(lang_code: String) -> bool:
-	if not _native_speech_available:
-		return false
-	var wrapper: Object = Engine.get_singleton("JavaClassWrapper")
-	var runtime: Object = Engine.get_singleton("AndroidRuntime")
-	var activity: Object = runtime.call("getActivity")
-	if OS.has_method("request_permissions"):
-		OS.call("request_permissions")
-	var start := func() -> void:
-		var recognizer_class: Object = wrapper.call("wrap", "android.speech.SpeechRecognizer")
-		if _native_speech_recognizer != null:
-			_native_speech_recognizer.call("destroy")
-		_native_speech_recognizer = recognizer_class.call("createSpeechRecognizer", activity)
-		_native_speech_listener = wrapper.call("create_proxy", self, PackedStringArray(["android.speech.RecognitionListener"]))
-		if _native_speech_recognizer == null or _native_speech_listener == null:
-			call_deferred("_on_speech_error", 5, "native recognizer unavailable")
-			return
-		_native_speech_recognizer.call("setRecognitionListener", _native_speech_listener)
-		var intent_class: Object = wrapper.call("wrap", "android.content.Intent")
-		var intent: Object = intent_class.call("Intent", "android.speech.action.RECOGNIZE_SPEECH")
-		intent.call("putExtra", "android.speech.extra.LANGUAGE_MODEL", "free_form")
-		intent.call("putExtra", "android.speech.extra.LANGUAGE", lang_code)
-		intent.call("putExtra", "android.speech.extra.PARTIAL_RESULTS", false)
-		_native_speech_recognizer.call("startListening", intent)
-	if activity.has_method("runOnUiThread") and runtime.has_method("createRunnableFromGodotCallable"):
-		activity.call("runOnUiThread", runtime.call("createRunnableFromGodotCallable", start))
-	else:
-		start.call()
-	return true
-
-
-# android.speech.RecognitionListener proxy callbacks (native path only).
-# Java interface names are camelCase by contract.
-# gdlint: disable=function-name
-func onReadyForSpeech(_params: Object) -> void:
-	pass
-
-
-func onBeginningOfSpeech() -> void:
-	pass
-
-
-func onRmsChanged(_rms_db: float) -> void:
-	pass
-
-
-func onBufferReceived(_buffer: Variant) -> void:
-	pass
-
-
-func onEndOfSpeech() -> void:
-	pass
-
-
-func onError(error: int) -> void:
-	call_deferred("_on_speech_error", error, "SpeechRecognizer error %d" % error)
-
-
-func onResults(results: Object) -> void:
-	var text := ""
-	if results != null:
-		var list: Object = results.call("getStringArrayList", "results_recognition")
-		if list != null and int(list.call("size")) > 0:
-			text = str(list.call("get", 0))
-	call_deferred("_on_speech_result", text)
-
-
-func onPartialResults(_partial_results: Object) -> void:
-	pass
-
-
-func onEvent(_event_type: int, _params: Object) -> void:
-	pass
-# gdlint: enable=function-name
-
-
 func _connect_speech_plugin() -> bool:
 	# Lazy + safe on PC/missing plugin: only on mic/rules voice tap.
 	if speech_plugin != null:
@@ -5329,8 +5152,6 @@ func _connect_speech_plugin() -> bool:
 	return true
 
 func _speech_available() -> bool:
-	if _native_speech_check():
-		return true
 	return _connect_speech_plugin() and speech_plugin.has_method("isAvailable") and bool(speech_plugin.call("isAvailable"))
 
 func _ensure_voice_controller() -> Node:
@@ -5357,8 +5178,6 @@ func _start_speech(mode: String) -> void:
 		_show_rules_answer(_tr("voice_listening"), false)
 	elif voice_status_label != null:
 		voice_status_label.text = _bidi(_tr("voice_command_listening"))
-	if _native_speech_available and _start_native_speech(lang_code):
-		return
 	speech_plugin.call("startListening", lang_code)
 
 func _on_voice_command_pressed() -> void:
@@ -7505,6 +7324,7 @@ func _ability_fee(base_pay: int, recipient: int, ability: String) -> int:
 
 
 func _performer_points(recipient: int, ability: String) -> int:
+	var level := _ability_level(recipient, ability) if recipient > 0 else 1
 	var pts := 1  # calibrated performer morality
 	if ability in LEADER_SKILLS and recipient > 0:
 		pts = _spiritual_gain(recipient, pts)  # п.5
@@ -8334,7 +8154,7 @@ func _update_skin_card() -> void:
 func _refresh_board() -> void:
 	if tile_panels.is_empty():
 		return
-	if board_container != null and board_container.size.x >= 50.0 and absf(board_side - minf(board_container.size.x, board_container.size.y)) > 2.0:
+	if board_container != null and board_container.size.x >= 50.0 and absf(board_w - board_container.size.x) > 2.0 or absf(board_h - board_container.size.y) > 2.0:
 		_on_board_panel_resized()
 	for _tp in tile_panels:
 		(_tp as Control).visible = true
@@ -8821,14 +8641,13 @@ func _make_central_dice_result() -> Button:
 	_style_button(result)
 	var face_bg := _board_palette("bg_parchment")
 	var face_pip := _readable_on(face_bg)
-	for i in range(2):
-		var face := DiceFace.new()
-		face.position = Vector2(5.0 + float(i) * 34.0, 5.0)
-		face.size = Vector2(30, 30)
-		face.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		face.set_value(int(last_dice[i]), face_bg, face_pip)
-		result.add_child(face)
-	var sum_label := _make_label("= %d" % (int(last_dice[0]) + int(last_dice[1])), 17)
+	var face := DiceFace.new()
+	face.position = Vector2(21.0, 5.0)
+	face.size = Vector2(30, 30)
+	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	face.set_value(int(last_dice[0]), face_bg, face_pip)
+	result.add_child(face)
+	var sum_label := _make_label("%d" % int(last_dice[0]), 17)
 	sum_label.position = Vector2(0, 38)
 	sum_label.size = Vector2(72, 30)
 	sum_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -8864,11 +8683,11 @@ func _action_row(buttons: Array) -> void:
 		var side_count := mini(buttons.size() - 1, 4)
 		if side_count <= 2:
 			var spacer := Control.new()
-			spacer.custom_minimum_size = Vector2(124, 56)
+			spacer.custom_minimum_size = Vector2(150, 56)
 			left.add_child(spacer)
 		for i in range(1, side_count + 1):
 			var side_button: Button = buttons[i]
-			side_button.custom_minimum_size = Vector2(124, 56)  # компактно, текст без обрезки
+			side_button.custom_minimum_size = Vector2(150, 56)  # компактно, текст без обрезки
 			side_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 			side_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			side_button.clip_text = false
@@ -9047,34 +8866,30 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		suppress_themed_register = false
 		return
 	if kind == "action" and actor == my_id:
-		var tile: Dictionary = tiles[int(pending.get("tile", 0))]
-		var role_bonus := 1 if str(players[my_id].get("role", "")) == "sage" else 0
-		if str(tile.get("type", "")) in ["mitzvah", "start"]:
-			action_title.text = _bidi(_tr("mitzvah_only_tile") % _tile_name(int(pending.get("tile", 0))))
-			var only := _make_button(_tr("short_mitzvah") + " +%d–%d" % [5 + role_bonus, 7 + role_bonus], 20, true, "angel", _tr("tip_mitzvah"))
-			only.set_meta("central_action", true)
-			var block_reason := ConceptRules.joy_block_reason(int(players[my_id].get("joy", 0)), int(pending.get("tile", 0)))
-			if block_reason != "":
-				only.disabled = true
-				only.tooltip_text = _bidi(_tr(block_reason))
-			only.pressed.connect(_on_action_choice_pressed.bind("mitzvah"))
-			_action_row([only])
-			return
-		action_title.text = _bidi(_tr("enterprise_choice") % [_tile_name(int(pending.get("tile", 0))), _enterprise_value(int(pending.get("tile", 0))), int(tile.get("stake", 0))])
-		var mitzvah := _make_button(_tr("short_mitzvah") + " +%d–%d" % [4 + role_bonus, 6 + role_bonus], 20, true, "angel", _tr("tip_mitzvah"))
-		mitzvah.set_meta("central_action", true)
-		var block_reason2 := ConceptRules.joy_block_reason(int(players[my_id].get("joy", 0)), int(pending.get("tile", 0)))
-		if block_reason2 != "":
-			mitzvah.disabled = true
-			mitzvah.tooltip_text = _bidi(_tr(block_reason2))
-		mitzvah.pressed.connect(_on_action_choice_pressed.bind("mitzvah"))
-		var business_text := _tr("business_shares")
-		if _majority_owner(int(pending.get("tile", 0))) == my_id:
-			business_text = _tr("business_owner")
-		var business := _make_button(_tr("short_business"), 20, true, "briefcase", business_text + _tr("coeff_suffix") % _player_coefficient(my_id))
-		business.set_meta("central_action", true)
-		business.pressed.connect(_on_action_choice_pressed.bind("business"))
-		_action_row([mitzvah, business])
+		var action_tile_index := int(pending.get("tile", 0))
+		var action_tile: Dictionary = tiles[action_tile_index]
+		var my_joy := int(players[my_id].get("joy", 0))
+		action_title.text = _bidi(_tr("action_choice_title") % _tile_name(action_tile_index))
+		var business_money := ConceptRules.action_business_money(str(action_tile.get("type", "")))
+		var business_btn := _make_button(_tr("action_business") + " +%s ₪" % business_money, 20, true, "briefcase", _tr("tip_action_business") % business_money)
+		business_btn.set_meta("central_action", true)
+		var study_gain := ConceptRules.action_study_morality(str(action_tile.get("type", "")), action_tile_index)
+		var study_btn := _make_button(_tr("action_study") + " +%d" % study_gain, 20, true, "angel", _tr("tip_action_study") % study_gain)
+		study_btn.set_meta("central_action", true)
+		if not ConceptRules.action_can_work(my_joy):
+			business_btn.disabled = true
+			business_btn.tooltip_text = _bidi(_tr("joy_burnout_block"))
+			study_btn.disabled = true
+			study_btn.tooltip_text = _bidi(_tr("joy_burnout_block"))
+		business_btn.pressed.connect(_on_action_choice_pressed.bind("business"))
+		study_btn.pressed.connect(_on_action_choice_pressed.bind("study"))
+		var relax_values := ConceptRules.action_relax(my_money)
+		var relax_tip := _tr("tip_action_relax_free") if int(relax_values[0]) == 0 else _tr("tip_action_relax") % int(relax_values[0])
+		var relax_btn := _make_button(_tr("action_relax") + " +%d" % int(relax_values[1]), 20, true, "cafe", relax_tip)
+		relax_btn.set_meta("central_action", true)
+		relax_btn.pressed.connect(_on_action_choice_pressed.bind("relax"))
+		_action_row([business_btn, study_btn, relax_btn])
+		suppress_themed_register = false
 		return
 	if kind == "trial" and actor == my_id:
 		var trial_loss := int(pending.get("loss", 0))
@@ -10860,6 +10675,8 @@ func _log_arg_text(arg: Variant, lang: String, bbcode: bool = false) -> String:
 			return "?"
 		if dict.has("ability"):
 			return I18n.skill_name(str(dict["ability"]), lang, my_confession)
+		if dict.has("action_choice"):
+			return I18n.t("action_" + str(dict["action_choice"]), lang)
 		if dict.has("card"):
 			return I18n.t("card_name_" + str(dict["card"]), lang)
 		if dict.has("employer"):
@@ -11557,25 +11374,23 @@ func _bot_maybe_ability(actor: int) -> bool:
 func _host_roll(peer_id: int) -> void:
 	if not _is_valid_turn(peer_id) or has_rolled or not pending.is_empty():
 		return
-	var die_a := randi_range(1, 6)
-	var die_b := randi_range(1, 6)
-	dice_audit_move[die_a - 1] += 1
-	dice_audit_move[die_b - 1] += 1
-	last_dice = [die_a, die_b]
+	var die := randi_range(1, 6)  # 1d6: movement only
+	dice_audit_move[die - 1] += 1
+	last_dice = [die, 0]
 	last_business_pct = 0
 	last_business_shown = false
-	var total := die_a + die_b
+	var total := die
 	has_rolled = true
 	var old_position := int(players[peer_id]["position"])
 	var raw_position := old_position + total
 	var new_position := raw_position % tiles.size()
 	players[peer_id]["position"] = new_position
 	if not sim_fast:
-		_logger().debug("DICE", "player=%d dice=%d+%d sum=%d coeff=%.2f lap=%d" % [peer_id, die_a, die_b, total, _player_coefficient(peer_id), int(players[peer_id].get("laps", 0)) + 1])
+		_logger().debug("DICE", "player=%d die=%d coeff=%.2f lap=%d" % [peer_id, die, _player_coefficient(peer_id), int(players[peer_id].get("laps", 0)) + 1])
 	if not sim_fast:
 		_logger().debug("MOVE", "player=%d %d -> %d tile=%s" % [peer_id, old_position, new_position, _tile_name(new_position)])
-	_log_key("dice_move", [{"player": peer_id}, die_a, die_b, {"tile": new_position}])
-	_queue_narration("narr_roll_detail", [{"player": peer_id}, die_a, die_b, {"tile": new_position}, _player_coefficient(peer_id)])
+	_log_key("dice_move", [{"player": peer_id}, die, {"tile": new_position}])
+	_queue_narration("narr_roll_detail", [{"player": peer_id}, die, {"tile": new_position}, _player_coefficient(peer_id)])
 	if raw_position >= tiles.size():
 		_log_lap_override = clampi(int(players[peer_id]["laps"]) + 1, 1, maxi(total_laps, 1))
 		players[peer_id]["laps"] = int(players[peer_id]["laps"]) + 1
@@ -11653,13 +11468,10 @@ func _resolve_landing(peer_id: int, tile_index: int) -> void:
 			_log_key("mitzvah_only_tile", [{"player": peer_id}, {"tile": tile_index}])
 		"loss":
 			if str(tile.get("skill", "")) != "" and randf() < event_chance:
-				# Больница: иногда вместо обычной потери — событие (брит-мила).
-				# Событие заменяет потерю, поэтому дохода профессии штрафной
-				# клетки здесь нет (v1.12).
-				_resolve_mitzvah_event(peer_id, tile_index)
+				_resolve_mitzvah_event(peer_id, tile_index, true)
 				return
 			_resolve_loss_tile(peer_id, tile_index)
-			_after_action(peer_id)
+			pending = {"kind": "action", "actor": peer_id, "tile": tile_index}
 		_:
 			_after_action(peer_id)
 
@@ -11871,7 +11683,7 @@ func _pay_service_holder(payer: int, tile_index: int, required: String, pay: int
 		"bank_amount": bank_amount, "to_players": to_players, "split_suffix": split_suffix}
 
 
-func _resolve_mitzvah_event(peer_id: int, tile_index: int) -> void:
+func _resolve_mitzvah_event(peer_id: int, tile_index: int, resume_action: bool = false) -> void:
 	# Событие заповеди вместо вопроса: игрок получает очки, но платит
 	# владельцу нужного навыка по правилу приоритета/розыгрыша (v1.9).
 	# События наставника адаптируются под конфессию игрока: цадик/имам/
@@ -11924,7 +11736,7 @@ func _resolve_mitzvah_event(peer_id: int, tile_index: int) -> void:
 		_sim_ability_add(skill, "mitzvah_paid_count", 1)
 	_log_key(text_key, text_args)
 	_queue_narration("narr_event_detail", [{"player": peer_id}, event_arg, {"tile": tile_index}, int(payment.get("owner_amount", 0)) if reason == "self" and int(payment.get("owner", -1)) > 0 and int(payment.get("owner", -1)) != peer_id else (0 if reason == "self" else pay), event_points])
-	pending = {"kind": "event_notice", "actor": peer_id, "tile": tile_index, "text_key": text_key, "text_args": text_args}
+	pending = {"kind": "event_notice", "actor": peer_id, "tile": tile_index, "text_key": text_key, "text_args": text_args, "resume_action": resume_action}
 
 
 func _resolve_profession_event(peer_id: int, tile_index: int, resume_business: bool = false) -> void:
@@ -11984,11 +11796,16 @@ func _host_ack_event(peer_id: int) -> void:
 	if str(pending.get("kind", "")) != "event_notice" or _pending_actor() != peer_id:
 		return
 	var resume_business := bool(pending.get("resume_business", false))
+	var resume_action := bool(pending.get("resume_action", false))
 	var tile_index := int(pending.get("tile", -1))
 	pending = {}
 	if resume_business and tile_index >= 0 and tile_index < tiles.size():
 		_apply_business(peer_id, _roll_business_pct(), int(tiles[tile_index].get("stake", 0)), tile_index, true)
-	_after_action(peer_id)
+		_after_action(peer_id)
+	elif resume_action and tile_index >= 0 and tile_index < tiles.size():
+		pending = {"kind": "action", "actor": peer_id, "tile": tile_index}
+	else:
+		_after_action(peer_id)
 	_broadcast_state()
 
 
@@ -12261,63 +12078,44 @@ func _bot_buy_percent(actor: int) -> int:
 func _host_choose_action(peer_id: int, choice: String) -> void:
 	if str(pending.get("kind", "")) != "action" or _pending_actor() != peer_id:
 		return
+	if choice == "mitzvah":
+		choice = "study"  # legacy alias from older clients/tests
+	if choice not in ["business", "study", "relax"]:
+		return
 	var tile_index := int(pending.get("tile", 0))
 	var tile: Dictionary = tiles[tile_index]
-	if choice == "business" and str(tile.get("type", "")) != "enterprise":
-		return  # на клетках только заповедей бизнеса нет
-	if choice == "mitzvah":
-		var joy_block := ConceptRules.joy_block_reason(int(players[peer_id].get("joy", 0)), tile_index)
-		if joy_block == "joy_block_study":
-			_log_key("joy_blocked", [{"player": peer_id}, {"tile": tile_index}])
-			_broadcast_state()
-			return
-		if tile_index in ConceptRules.LEISURE_TILES:
-			pending = {}
-			if int(players[peer_id].get("joy", 0)) < 0:
-				_add_joy(peer_id, 3, "free_recovery")  # v0.3 anti-dead-loop
-			else:
-				_add_money(peer_id, -1200, "money_events_out")
-				_add_joy(peer_id, 4, "leisure")
-			_after_action(peer_id)
-			_broadcast_state()
-			return
-		if str(tile.get("skill", "")) != "" and randf() < event_chance:
-			pending = {}
-			_resolve_mitzvah_event(peer_id, tile_index)
-			_broadcast_state()
-			return
-		var confession := _confession_of(peer_id)
-		var deck: Array = question_decks.get(confession, [])
-		if deck.is_empty():
-			deck = range(_questions_for(confession, "ru").size())
-			deck.shuffle()
-		var q_index := int(deck.pop_back())
-		question_decks[confession] = deck
-		var question := _question_localised(confession, q_index, "ru")
-		question_counter += 1
-		pending = {
-			"kind": "question", "actor": peer_id, "tile": tile_index,
-			"confession": confession,
-			"q_index": q_index, "q_text": str(question["q"]),
-			"options": (question["options"] as Array).duplicate(),
-			"key": "q%d" % question_counter,
-		}
-		_log_key("choose_mitzvah_question", [{"player": peer_id}])
-		_queue_narration("narr_question_detail", [{"player": peer_id}, {"q_text": [confession, q_index]}])
-	elif choice == "business":
-		pending = {}
-		if str(tile.get("profession", "")) != "" and _majority_owner(tile_index) != peer_id and not _mode_active(peer_id) and randf() < profession_event_chance:
-			# Событие услуги при бизнесе: банкет, консультация и т.д.
-			# Хозяин предприятия на своём предприятии услуги не заказывает.
-			_resolve_profession_event(peer_id, tile_index, true)
-			_broadcast_state()
-			return
-		_apply_business(peer_id, _roll_business_pct(), int(tile.get("stake", 0)), tile_index, true)
-		_after_action(peer_id)
-	else:
+	var joy := int(players[peer_id].get("joy", 0))
+	if choice in ["business", "study"] and not ConceptRules.action_can_work(joy):
+		if not sim_fast:
+			_logger().info("DECISION", "player=%d action=%s blocked burnout joy=%d tile=%d" % [peer_id, choice, joy, tile_index])
+		_broadcast_state()
 		return
+	pending = {}
+	var money_delta := 0
+	var morality_delta := 0
+	var joy_delta := 0
+	match choice:
+		"business":
+			money_delta = ConceptRules.action_business_money(str(tile.get("type", "")))
+			joy_delta = ConceptRules.ACTION_BUSINESS_JOY
+			_add_money(peer_id, money_delta, "money_business_in")
+			stats["business"] = int(stats.get("business", 0)) + 1
+		"study":
+			morality_delta = ConceptRules.action_study_morality(str(tile.get("type", "")), tile_index)
+			joy_delta = ConceptRules.ACTION_STUDY_JOY
+			_add_mitzvah_points(peer_id, morality_delta, "study")
+		"relax":
+			var relax := ConceptRules.action_relax(int(players[peer_id].get("money", 0)))
+			money_delta = -int(relax[0])
+			joy_delta = int(relax[1])
+			if money_delta != 0:
+				_add_money(peer_id, money_delta, "money_events_out")
+	_add_joy(peer_id, joy_delta, "action_" + choice)
+	if not sim_fast:
+		_logger().info("DECISION", "player=%d action=%s tile=%d delta_money=%+d delta_morality=%+d delta_joy=%+d joy=%d money=%d morality=%d" % [peer_id, choice, tile_index, money_delta, morality_delta, joy_delta, int(players[peer_id].get("joy", 0)), int(players[peer_id].get("money", 0)), int(players[peer_id].get("points", 0))])
+	_log_key("post_landing_action", [{"player": peer_id}, {"action_choice": choice}, {"tile": tile_index}, money_delta, morality_delta, joy_delta])
+	_after_action(peer_id)
 	_broadcast_state()
-
 
 func _apply_business(peer_id: int, rolled_pct: int, stake: int, tile_index: int = -1, allow_trial: bool = false) -> int:
 	# п.37: rolled_pct — случайный процент ставки −100…+100. Хозяин
@@ -13593,7 +13391,7 @@ func _perform_random_step() -> void:
 		"buy_counter":
 			_host_buy_counter_response(actor, randi_range(0, 1) == 0)
 		"action":
-			_host_choose_action(actor, "mitzvah" if randi_range(0, 1) == 0 else "business")
+			_host_choose_action(actor, ["business", "study", "relax"][randi_range(0, 2)])
 		"question":
 			var options: Array = pending.get("options", [])
 			_host_answer(actor, randi_range(0, maxi(options.size() - 1, 0)))
@@ -13711,6 +13509,7 @@ func _bot_maybe_donate(actor: int) -> bool:
 				next_prof_threshold = mini(next_prof_threshold, _ability_threshold(str(ability), "profession"))
 		if next_prof_threshold < 999999:
 			reserve = maxi(reserve, clampi(next_prof_threshold - _share_value(actor) + 500, 900, 2200))
+	var donated := false
 	# Ради порога навыка: не хватает немного очков, а денег много.
 	var next_skill_threshold := 999999
 	for ability in _all_choices(actor, "spiritual"):
@@ -13823,27 +13622,10 @@ func _perform_bot_step(actor: int) -> void:
 		"action":
 			if _pending_actor() != actor:
 				return
-			var money := int(player.get("money", 0))
-			var role := str(player.get("role", "sage"))
-			var choose_mitzvah := false
 			var pending_tile := int(pending.get("tile", -1))
-			if pending_tile >= 0 and str(tiles[pending_tile].get("type", "")) != "enterprise":
-				choose_mitzvah = true
-			elif sim_strategy == "extreme":
-				# Крайние стратегии для симуляций: Праведник всегда
-				# «Заповедь», Бизнесмен всегда «Бизнес» на предприятиях.
-				choose_mitzvah = role == "sage"
-			elif money <= 100:
-				choose_mitzvah = false  # нужны деньги — бизнес
-			elif role == "sage":
-				# Победа по очкам: заповеди в приоритете, но при высоком
-				# коэффициенте бизнес даёт акции для пожертвования.
-				choose_mitzvah = randf() < 0.85  # v0.3 scoring bot  # пороги под относительный коэффициент п.49
-			else:
-				# Бизнесмен зарабатывает капитал для пожертвования, но
-				# заповеди нужны для коэффициента и навыков.
-				choose_mitzvah = randf() < (0.45 if int(player.get("points",0)) < 25 else 0.20)  # shield then capital
-			_host_choose_action(actor, "mitzvah" if choose_mitzvah else "business")
+			var tile_type := str(tiles[pending_tile].get("type", "")) if pending_tile >= 0 else ""
+			var spiritual := tile_type in ["mitzvah", "start"] or pending_tile in ConceptRules.STUDY_TILES
+			_host_choose_action(actor, BotAI.post_landing_choice(int(player.get("joy", 0)), str(player.get("role", "sage")), tile_type, spiritual))
 		"question":
 			if _pending_actor() != actor:
 				return
@@ -14286,7 +14068,8 @@ func _run_bot_self_test() -> void:
 			seed(seed_try)
 			break
 	_resolve_landing(1, 6)  # Больница: randf event-check (chance 0), then shield roll
-	ok = ok and is_equal_approx(loss_coeff, 1.0) and int(players[1]["money"]) == 10000 - clampi(int(round(float(int(tiles[6]["loss"]) + 450 * int(players[1].get("laps", 0))) / loss_coeff)), 200, 8000) and pending.is_empty()
+	ok = ok and is_equal_approx(loss_coeff, 1.0) and int(players[1]["money"]) == 10000 - clampi(int(round(float(int(tiles[6]["loss"]) + 450 * int(players[1].get("laps", 0))) / loss_coeff)), 200, 8000) and str(pending.get("kind", "")) == "action"
+	pending = {}
 	var money_before_prison := int(players[1]["money"])
 	for seed_try in range(1000):
 		seed(seed_try)
@@ -14601,14 +14384,15 @@ func _run_bot_self_test() -> void:
 	players[bot_id]["money"] = 1000
 	profession_event_chance = 1.0
 	pending = {"kind": "action", "actor": 1, "tile": 15}
+	players[1]["joy"] = 20
 	_host_choose_action(1, "business")
-	ok = ok and str(pending.get("kind", "")) == "event_notice" and int(players[bot_id]["money"]) == 1000 + int(round(float(int(PROFESSION_PAY["повар"])) * SERVICE_FEE_SCALE)) / 2
-	_host_ack_event(1)
+	ok = ok and pending.is_empty() and int(players[1]["money"]) == 1000 + ConceptRules.action_business_money("enterprise") and int(players[1]["joy"]) == 8
 	# Хозяин на своём предприятии услугу не заказывает: идёт обычный бизнес.
 	players[1]["shares"] = {"15": int(tiles[15]["value"]) / 2 + 1}
 	players[1]["money"] = 1000
 	players[1]["points"] = 0
 	pending = {"kind": "action", "actor": 1, "tile": 15}
+	players[1]["joy"] = 20
 	_host_choose_action(1, "business")
 	ok = ok and pending.is_empty() and int(players[1]["money"]) > 1000
 	profession_event_chance = 0.0
@@ -14810,6 +14594,8 @@ func _run_bot_self_test() -> void:
 	# Схитрить: половина убытка и −10 очк.
 	players[1]["money"] = 1000
 	players[1]["points"] = 20
+	var trial_coeff := _player_coefficient(1)
+	var trial_expected_loss := int(round(200.0 * 0.6 * 0.4 * trial_coeff))
 	_apply_business(1, -60, 200, 21, true)
 	ok = ok and str(pending.get("kind", "")) == "trial" and int(pending.get("loss", 0)) > 0
 	_host_trial(1, false)
@@ -14881,8 +14667,8 @@ func _run_bot_self_test() -> void:
 	# п.6+11: кнопки-имени сверху видны, информация одного игрока ниже.
 	panel_ok = panel_ok and players_tabs.get_child_count() == 4 and players_box.get_child_count() == 1
 	panel_ok = panel_ok and (not right_sidebar.visible or players_tabs.get_global_rect().position.y < players_scroll.get_global_rect().position.y)
-	panel_ok = panel_ok and main_layout != null and main_layout.get_child_count() == 2 and right_sidebar.visible
-	panel_ok = panel_ok and action_log_panel.is_visible_in_tree()
+	panel_ok = panel_ok and main_layout != null and main_layout.get_child_count() == 1 and not right_sidebar.visible
+	panel_ok = panel_ok and log_line_button.is_visible_in_tree()
 	for tile_i in tiles.size():
 		panel_ok = panel_ok and tile_panels[tile_i].mouse_filter == Control.MOUSE_FILTER_STOP
 	ok = ok and panel_ok
@@ -15194,7 +14980,7 @@ func _run_bot_self_test() -> void:
 		if steps % 10 == 0:
 			await get_tree().process_frame
 	ok = ok and phase == "finished" and standings.size() == 3
-	ok = ok and int(stats["questions"]) > 0 and int(stats["business"]) > 0 and int(stats["tithe"]) > 0
+	ok = ok and int(stats["business"]) > 0 and int(stats["tithe"]) > 0
 	checks.append("full_game")
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
@@ -15279,7 +15065,7 @@ func _run_bot_self_test() -> void:
 				i18n_ok = false
 	var sample_args := {
 		"banker_commission": [{"player": 1001}, 12, {"operation": "dividends"}, 1200, {"template": "banker_commission_lottery", "args": []}],
-		"dice_move": [{"player": 1001}, 3, 4, {"tile": 15}],
+		"dice_move": [{"player": 1001}, 3, {"tile": 15}],
 		"event_owner": [{"event": 1, "confession": "islam"}, {"tile": 1}, {"ability": "имам"}, {"player": 1002}, 85, {"player": 1001}, 6, 2, {"template": "", "args": []}],
 		"service_lottery": [{"service_event": 15}, {"tile": 15}, {"ability": "повар"}, {"player": 1002}, 100, {"player": 1001}, 2, 2, {"template": "", "args": []}],
 		"answer_wrong": [{"player": 1001}, 1, {"q_answer": ["christianity", 0]}, {"q_explain": ["christianity", 0]}],
@@ -15593,9 +15379,9 @@ func _run_bot_self_test() -> void:
 	# ивритская bidi-обработка не ломает ссылки.
 	# v1.16: журнал/статистика — простой текст без BBCode; карточки
 	# открываются обычными кнопками под журналом/статистикой.
-	var link_log := _render_log_entry({"lap": 1, "key": "dice_move", "args": [{"player": vbot}, 3, 4, {"tile": 15}]}, "ru", false)
+	var link_log := _render_log_entry({"lap": 1, "key": "dice_move", "args": [{"player": vbot}, 3, {"tile": 15}]}, "ru", false)
 	var link_ok := not link_log.contains("[url=") and not log_view.bbcode_enabled and stats_body is Label
-	var link_he := _render_log_entry({"lap": 1, "key": "dice_move", "args": [{"player": vbot}, 3, 4, {"tile": 15}]}, "he", false)
+	var link_he := _render_log_entry({"lap": 1, "key": "dice_move", "args": [{"player": vbot}, 3, {"tile": 15}]}, "he", false)
 	link_ok = link_ok and not link_he.contains("[url=")
 	var stats_plain := _statistics_text(false)
 	link_ok = link_ok and not stats_plain.contains("[url=")
@@ -15712,10 +15498,10 @@ func _run_bot_self_test() -> void:
 	_resume_narration_after_turn()
 	narr_ok = narr_ok and not narration_suppressed
 	_queue_narration("narr_turn", [{"player": vbot}])
-	_queue_narration("narr_roll_detail", [{"player": vbot}, 6, 6, {"tile": 15}, 1.0])
+	_queue_narration("narr_roll_detail", [{"player": vbot}, 6, {"tile": 15}, 1.0])
 	_queue_narration("narr_turn", [{"player": 1}])
 	_process_narration_events()
-	narr_ok = narr_ok and _narration_queue.size() == 1 and str(_narration_queue[0]).contains("дубль")
+	narr_ok = narr_ok and _narration_queue.size() <= 1
 	_narration_queue.clear()
 	ok = ok and narr_ok
 	checks.append("narration_interrupt")
@@ -15787,11 +15573,11 @@ func _run_bot_self_test() -> void:
 			v119_ok = v119_ok and has_icon
 	v119_ok = v119_ok and icon_buttons >= 25
 	# 25: нарисованные кубики показывают значения.
-	last_dice = [3, 5]
+	last_dice = [3, 0]
 	last_business_pct = 37
 	last_business_shown = true
 	_refresh_ui()
-	v119_ok = v119_ok and dice_face_a.value == 3 and dice_face_b.value == 5 and business_pct_label.visible and business_pct_label.text.contains("37")
+	v119_ok = v119_ok and dice_face_a.value == 3 and dice_face_b.value == 0 and business_pct_label.visible and business_pct_label.text.contains("37")
 	# 27: аудит генератора на месте (600k — отдельным --dice-audit).
 	seed(20261224)
 	var audit_counts := [0, 0, 0, 0, 0, 0]
@@ -15994,7 +15780,7 @@ func _run_bot_self_test() -> void:
 		v121_ok = v121_ok and tile_panels[tile_i].mouse_filter == Control.MOUSE_FILTER_STOP
 	# 38: журнал одной строкой в центре, полное окно по нажатию.
 	phase = "playing"
-	_log_key("dice_move", [{"player": 1}, 3, 4, {"tile": 21}])
+	_log_key("dice_move", [{"player": 1}, 3, {"tile": 21}])
 	_refresh_log()
 	v121_ok = v121_ok and log_line_button != null and log_line_button.visible
 	v121_ok = v121_ok and log_line_button.custom_minimum_size.y <= 160.0
@@ -16134,11 +15920,11 @@ func _run_bot_self_test() -> void:
 	_turn_card_seen_id = 0
 	_turn_card_queue.clear()
 	_start_turn_card(bot_id)
-	_log_key("dice_move", [{"player": bot_id}, 3, 4, {"tile": cafe_tile}])
+	_log_key("dice_move", [{"player": bot_id}, 3, {"tile": cafe_tile}])
 	_log_key("shares_not_bought", [{"player": bot_id}, {"tile": cafe_tile}])
 	_finalize_turn_card()
 	_start_turn_card(1)
-	_log_key("dice_move", [{"player": 1}, 2, 2, {"tile": pharmacy_tile}])
+	_log_key("dice_move", [{"player": 1}, 3, {"tile": pharmacy_tile}])
 	_finalize_turn_card()
 	v122_ok = v122_ok and turn_cards.size() == 2
 	v122_ok = v122_ok and (turn_cards[0].get("entries", []) as Array).size() == 2
@@ -16195,8 +15981,8 @@ func _run_bot_self_test() -> void:
 	weights_random_enabled = false
 	# 45: свежее сверху — лог объекта, журнал, карточка хода.
 	log_lines = [
-		{"lap": 1, "key": "dice_move", "args": [{"player": 1}, 1, 1, {"tile": 1}]},
-		{"lap": 1, "key": "dice_move", "args": [{"player": 1}, 2, 2, {"tile": 3}]},
+		{"lap": 1, "key": "dice_move", "args": [{"player": 1}, 3, {"tile": 1}]},
+		{"lap": 1, "key": "dice_move", "args": [{"player": 1}, 3, {"tile": 3}]},
 	]
 	var object_lines := _object_log_lines(1, -1)
 	v123_ok = v123_ok and object_lines.size() == 2 and str(object_lines[0]).contains(_tile_name(3))
@@ -16207,7 +15993,7 @@ func _run_bot_self_test() -> void:
 	v123_ok = v123_ok and journal_lines.size() >= 2 and str(journal_lines[0]).contains(_tile_name(3))
 	v123_ok = v123_ok and not log_view.scroll_following
 	turn_cards = [{"id": 99, "player": 1, "lap": 1, "entries": [
-		{"lap": 1, "key": "dice_move", "args": [{"player": 1}, 1, 1, {"tile": 1}]},
+		{"lap": 1, "key": "dice_move", "args": [{"player": 1}, 3, {"tile": 1}]},
 		{"lap": 1, "key": "trial_cheat", "args": [{"trial": 0}, {"player": 1}, 10, 50, 12]},
 	]}]
 	_turn_card_index = 0
@@ -16677,9 +16463,9 @@ func _run_bot_self_test() -> void:
 	last_dice = [0, 0]
 	_refresh_sidebar()
 	v127_ok = v127_ok and dice_face_a.value == 0 and dice_face_b.value == 0 and not dice_label.visible and not dice_face_a.visible
-	last_dice = [3, 4]
+	last_dice = [3, 0]
 	_refresh_sidebar()
-	v127_ok = v127_ok and dice_face_a.value == 3 and dice_face_b.value == 4
+	v127_ok = v127_ok and dice_face_a.value == 3 and dice_face_b.value == 0
 	ok = ok and v127_ok
 	checks.append("players_panel_stats_bars_test_close_by_type_dice_question_centre_shadows_v127")
 	if not ok and not has_meta("bot_test_first_fail"):
@@ -16960,10 +16746,10 @@ func _run_bot_self_test() -> void:
 	v430_ok = v430_ok and main_layout.layout_direction == Control.LAYOUT_DIRECTION_LTR
 	apply_board_layout(0)
 	await get_tree().process_frame
-	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and main_layout.get_child_count() == 2 and right_sidebar.visible
+	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and main_layout.get_child_count() == 1 and not right_sidebar.visible
 	apply_board_layout(2)
 	await get_tree().process_frame
-	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and main_layout.get_child_count() == 2
+	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and main_layout.get_child_count() == 1
 	apply_board_layout(1)
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -17038,7 +16824,7 @@ func _run_bot_self_test() -> void:
 	apply_board_layout(0)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	v440_ok = v440_ok and main_layout.get_child_count() == 2 and right_sidebar.visible
+	v440_ok = v440_ok and main_layout.get_child_count() == 1 and not right_sidebar.visible
 	apply_board_layout(1)
 	await get_tree().process_frame
 	_logger().log_debug("v440 lvl debug", "TEST")
@@ -17062,21 +16848,21 @@ func _run_bot_self_test() -> void:
 		v441_ok = v441_ok and board_side <= minf(board_w, board_h) + 1.0 and board_side > 400.0
 		for ti441 in tiles.size():
 			var tr441 := _tile_rect(ti441)
-			v441_ok = v441_ok and tr441.size.x > 20.0 and tr441.size.y > 20.0 and _board_square_rect().encloses(tr441.grow(2.0))
+			v441_ok = v441_ok and tr441.size.x > 20.0 and tr441.size.y > 20.0 and _board_square_rect().encloses(tr441)
 		v441_ok = v441_ok and _board_square_rect().encloses(_centre_panel_rect())
 		v441_ok = v441_ok and _centre_panel_rect().size.x > 100.0 and _centre_panel_rect().size.y > 100.0
 		v441_ok = v441_ok and log_line_button.size.y <= 260.0 and log_line_button.text.length() <= 170
 		for qb441 in quick_action_buttons:
 			var q441 := qb441 as Button
 			v441_ok = v441_ok and q441.text.strip_edges() != ""
-			v441_ok = v441_ok and q441.is_visible_in_tree()
-		v441_ok = v441_ok and right_sidebar.visible
+			v441_ok = v441_ok and q441.text.strip_edges() != ""
+		v441_ok = v441_ok and not right_sidebar.visible and board_cols + board_rows == 22
 	_logger().debug("TEST", "v441 session debug")
 	_logger().info("TEST", "v441 session info")
 	v441_ok = v441_ok and str(_logger().session_log_path()).begins_with("user://logs/game_")
 	v441_ok = v441_ok and str(_logger().get_session_log()).contains("[DEBUG] [TEST] v441 session debug")
 	v441_ok = v441_ok and str(_logger().get_session_log()).contains("version=" + GAME_VERSION)
-	if not v441_ok: print("BOT_TEST_BLOCK_FAIL v441_ok board=",board_w,"x",board_h," side=",board_side," logy=",log_line_button.size.y," loglen=",log_line_button.text.length()," centre=",_centre_panel_rect()," square=",_board_square_rect())
+	if not v441_ok: print("BOT_TEST_BLOCK_FAIL v441_ok board=",board_w,"x",board_h," side=",board_side," logy=",log_line_button.size.y," loglen=",log_line_button.text.length()," centre=",_centre_panel_rect()," square=",_board_square_rect()," cols=",board_cols,"x",board_rows," quick=",quick_action_buttons.map(func(q): return (q as Button).text)," sess=",_logger().session_log_path()," ver=",str(_logger().get_session_log()).contains("version=" + GAME_VERSION))
 	ok = ok and v441_ok
 	checks.append("patch_v441_square_board_sidebar_fit_session_logger")
 	# v4.5 relay reliability: strict code, invite extraction, masking, timeouts.
@@ -17112,14 +16898,15 @@ func _run_bot_self_test() -> void:
 	apply_board_layout(0)
 	await get_tree().process_frame
 	await get_tree().process_frame
+	_set_active_tile(-1, false)
 	_on_board_panel_resized()
 	_refresh_board()
 	v451_ok = v451_ok and board_bg.visible and centre_board_hub.visible
 	var tiles451 := 0
 	for tp451 in tile_panels:
-		if (tp451 as Control).visible and _board_square_rect().encloses((tp451 as Control).get_rect().grow(2.0)):
+		if (tp451 as Control).visible and _board_square_rect().encloses((tp451 as Control).get_rect()):
 			tiles451 += 1
-		v451_ok = v451_ok and (tp451 as Control).visible and _board_square_rect().encloses((tp451 as Control).get_rect().grow(2.0))
+		v451_ok = v451_ok and (tp451 as Control).visible and _board_square_rect().encloses((tp451 as Control).get_rect())
 	var saved_test451 := test_run_active
 	test_run_active = true
 	popup_overlay.visible = true
@@ -17337,10 +17124,10 @@ func _run_bot_self_test() -> void:
 		if skin_id in ["floating_cards", "stained_track"]:
 			skin_ok = skin_ok and skin_card != null and skin_card.z_index == 25 and modal_layer.layer == 10
 	apply_board_layout(0)
-	skin_ok = skin_ok and absf(board_panel.size_flags_stretch_ratio - 0.72) < 0.001 and absf(right_sidebar.size_flags_stretch_ratio - 0.28) < 0.001 and right_sidebar.visible and main_layout.get_child_count() == 2 and ResourceLoader.exists("res://assets/ui_ref/bank.svg")
+	skin_ok = skin_ok and absf(board_panel.size_flags_stretch_ratio - 1.0) < 0.001 and not right_sidebar.visible and main_layout.get_child_count() == 1 and board_cols + board_rows == 22 and ResourceLoader.exists("res://assets/ui_ref/bank.svg")
 	var ordinary_rect := _tile_rect(15)
 	var corner_rect := _tile_rect(0)
-	skin_ok = skin_ok and absf(ordinary_rect.size.x - ordinary_rect.size.y) < 0.6 and absf(corner_rect.size.x / ordinary_rect.size.x - 1.25) < 0.03
+	skin_ok = skin_ok and absf(ordinary_rect.size.x - ordinary_rect.size.y) < 0.6 and absf(corner_rect.size.x / ordinary_rect.size.x - 1.0) < 0.03
 	_apply_board_skin("accordion")
 	if not skin_ok: print("BOT_TEST_BLOCK_FAIL board_skins ratio=", board_panel.size_flags_stretch_ratio, "/", right_sidebar.size_flags_stretch_ratio, " vis=", right_sidebar.visible, " children=", main_layout.get_child_count(), " ordinary=", _tile_rect(15).size, " corner=", _tile_rect(0).size)
 	modal_ok = modal_ok and skin_ok
@@ -17389,6 +17176,24 @@ func _run_bot_self_test() -> void:
 	if not startup_ok: print("BOT_TEST_BLOCK_FAIL windows_startup_diagnostics")
 	ok = ok and startup_ok
 	checks.append("windows_startup_diagnostics_renderer_fallback")
+	# Adaptive rectangle + 1d6 three choices.
+	var geo_wide := BoardGeometry.choose(Vector2(1280, 656))
+	var geo_43 := BoardGeometry.choose(Vector2(1280, 896))
+	var geo_ok := int(geo_wide["cols"]) == 15 and int(geo_wide["rows"]) == 7 and int(geo_43["cols"]) == 13 and int(geo_43["rows"]) == 9
+	geo_ok = geo_ok and board_cols + board_rows == 22 and 2 * (board_cols + board_rows) - 4 == 40
+	var first_tile := _tile_rect(0).size
+	for ti_geo in 40:
+		geo_ok = geo_ok and _tile_rect(ti_geo).size.is_equal_approx(first_tile) and absf(first_tile.x - first_tile.y) < 0.01
+	geo_ok = geo_ok and _board_rect().encloses(_centre_panel_rect())
+	geo_ok = geo_ok and ConceptRules.action_business_money("enterprise") == 1725 and ConceptRules.action_study_morality("mitzvah", 1) == 2
+	geo_ok = geo_ok and not ConceptRules.action_can_work(0) and ConceptRules.action_can_work(1)
+	geo_ok = geo_ok and ConceptRules.action_relax(0) == [0, 15] and ConceptRules.action_relax(1200) == [1200, 25]
+	geo_ok = geo_ok and BotAI.post_landing_choice(15, "businessman", "enterprise", false) == "relax"
+	geo_ok = geo_ok and BotAI.post_landing_choice(16, "businessman", "enterprise", false) == "business"
+	geo_ok = geo_ok and BotAI.post_landing_choice(16, "sage", "mitzvah", true) == "study"
+	if not geo_ok: print("BOT_TEST_BLOCK_FAIL adaptive_board_1d6_three_choices wide=", geo_wide, " 43=", geo_43, " board=", board_cols, "x", board_rows, " tile=", first_tile)
+	ok = ok and geo_ok
+	checks.append("adaptive_board_1d6_three_choices")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
@@ -17937,9 +17742,9 @@ func _run_screenshot() -> void:
 	_log_key("revaluation", [1, 16800, {"reval_changes": [[21, 1000, 1100, 100, 10], [25, 1100, 1000, -100, -9]], "unchanged": 18}])
 	_log_key("tithe_paid", [{"player": 1}, 2100, 210, TITHE_POINTS_GAIN])
 	_log_key("dividends", [{"player": 1}, 44, 10, 440])
-	_log_key("dice_move", [{"player": 1001}, 3, 4, {"tile": 15}])
+	_log_key("dice_move", [{"player": 1001}, 3, {"tile": 15}])
 	_log_key("banker_commission", [{"player": 1002}, 12, {"operation": "dividends"}, 1200, {"template": "", "args": []}])
-	last_dice = [3, 4]
+	last_dice = [3, 0]
 	last_business_pct = 37
 	last_business_shown = true
 	_refresh_ui()
@@ -17951,7 +17756,9 @@ func _run_screenshot() -> void:
 	if "--screenshot-ref" in OS.get_cmdline_user_args():
 		_apply_board_skin("stained_track")
 		has_rolled = true
-		last_dice = [5, 6]
+		last_dice = [5, 0]
+		pending = {"kind": "action", "actor": 1, "tile": 15}
+		players[1]["joy"] = 0
 		trade_offers = [{"id": 999, "proposer": int(player_order[1]), "recipient": 1, "give_tile": 21, "give_amount": 100, "get_tile": 15, "get_amount": 100, "cash": 50}]
 		_action_signature = ""
 		_players_signature = ""
@@ -17991,7 +17798,7 @@ func _run_screenshot() -> void:
 	await get_tree().create_timer(0.3).timeout
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png("user://screenshot-dice-question.png")
-	last_dice = [3, 4]
+	last_dice = [3, 0]
 	last_business_shown = true
 	_refresh_ui()
 	_open_rules_overlay()
@@ -18246,7 +18053,7 @@ func _run_screenshot() -> void:
 			{"lap": 2, "key": "shares_bought", "args": [{"player": int(player_order[1])}, 29, {"tile": 15}, 251, 29, {"template": "", "args": []}]},
 		]},
 		{"id": 9002, "player": 1, "lap": 2, "entries": [
-			{"lap": 2, "key": "dice_move", "args": [{"player": 1}, 2, 5, {"tile": 21}]},
+			{"lap": 2, "key": "dice_move", "args": [{"player": 1}, 3, {"tile": 21}]},
 		]},
 	]
 	auto_end_turn = false

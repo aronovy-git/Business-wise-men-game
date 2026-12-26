@@ -60,3 +60,27 @@ static func format_money(amount: int, symbol: String = "₪") -> String:
 		out = " " + digits.right(3) + out
 		digits = digits.left(digits.length() - 3)
 	return sign + digits + out + " " + symbol
+
+## 1d6 + three post-landing choices (2026-12-26).
+const ACTION_BUSINESS_MONEY := 1150
+const ACTION_BUSINESS_TILE_BONUS := 575
+const ACTION_BUSINESS_JOY := -12
+const ACTION_STUDY_MORALITY := 1
+const ACTION_STUDY_TILE_BONUS := 1
+const ACTION_STUDY_JOY := -10
+const ACTION_RELAX_COST := 1200
+const ACTION_RELAX_JOY := 25
+const ACTION_RELAX_FREE_JOY := 15
+
+static func action_can_work(joy: int) -> bool:
+	return joy > 0
+
+static func action_business_money(tile_type: String) -> int:
+	return ACTION_BUSINESS_MONEY + (ACTION_BUSINESS_TILE_BONUS if tile_type == "enterprise" else 0)
+
+static func action_study_morality(tile_type: String, tile_index: int) -> int:
+	return ACTION_STUDY_MORALITY + (ACTION_STUDY_TILE_BONUS if tile_type in ["mitzvah", "start"] or tile_index in STUDY_TILES else 0)
+
+static func action_relax(money: int) -> Array:
+	# [cost, joy_gain]; free basic rest prevents a soft-lock.
+	return [ACTION_RELAX_COST, ACTION_RELAX_JOY] if money >= ACTION_RELAX_COST else [0, ACTION_RELAX_FREE_JOY]

@@ -61,3 +61,14 @@ static func accepts_contract_end(is_worker: bool, worker_money: int, contract_la
 	if is_worker:
 		return worker_money > 200
 	return worker_money >= 500 or contract_laps_left <= 1 or randf() < 0.25
+
+
+static func post_landing_choice(joy: int, role: String, tile_type: String, spiritual_tile: bool) -> String:
+	# Burnout prevention first; then matching tile bonus, else role.
+	if joy <= 15:
+		return "relax"
+	if tile_type == "enterprise":
+		return "business"
+	if spiritual_tile:
+		return "study"
+	return "business" if role == "businessman" else "study"
