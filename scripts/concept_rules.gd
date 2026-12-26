@@ -9,8 +9,8 @@ const STUDY_TILES := [1, 5, 9, 25] # Synagogue/study/library/prayer house
 
 static func start_values(role: String) -> Array:
 	if role == "sage":
-		return [20, 5000, 10]
-	return [2, 80000, 0]
+		return [18, 14000, 6]
+	return [4, 42000, 6]
 
 static func clamp_joy(value: int) -> int:
 	return clampi(value, JOY_MIN, JOY_MAX)
@@ -25,7 +25,16 @@ static func joy_block_reason(joy: int, tile_index: int) -> String:
 	return ""
 
 static func joy_business_coeff(joy: int) -> float:
-	return clampf(1.0 + float(joy) * 0.002, 0.90, 1.20)
+	# v0.3-balanced-nis: negative joy cuts income by 35%, high joy +15%.
+	if joy < 0:
+		return 0.65
+	if joy >= 15:
+		return 1.15
+	return 1.0
+
+
+static func final_score(capital: int, morality: int, joy: int) -> float:
+	return float(capital) / 1000.0 + float(morality) * 2.2 + float(joy) * 1.2
 
 static func shield_threshold(morality: int) -> int:
 	if morality >= 50:
