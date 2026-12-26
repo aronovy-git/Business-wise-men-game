@@ -182,17 +182,20 @@ func _draw() -> void:
 	if size.x <= 0.0 or size.y <= 0.0:
 		return
 	# Эталонный набор: кастомные SVG с двойным контуром и золотым градиентом.
-	if not _svg_cache.has(icon_kind):
+	if icon_kind in ["close", "prev", "next"]:
+		_svg_cache[icon_kind] = null
+	elif not _svg_cache.has(icon_kind):
 		var path := "res://assets/ui_ref/%s.svg" % icon_kind
 		_svg_cache[icon_kind] = load(path) if ResourceLoader.exists(path) else null
 	var svg_texture: Texture2D = _svg_cache.get(icon_kind)
 	if svg_texture != null:
-		var side := minf(size.x, size.y)
+		var side := minf(size.x, size.y) * 0.78  # единый гравированный вес и отступы
 		var rect := Rect2((size - Vector2(side, side)) * 0.5, Vector2(side, side))
 		# Свечение темы под монохромной иконкой; основной цвет — self_modulate.
 		var glow := palette_glow
 		glow.a = 0.34
 		draw_texture_rect(svg_texture, rect.grow(side * 0.045), false, glow)
+		draw_texture_rect(svg_texture, Rect2(rect.position + Vector2(1.5, 2.0), rect.size), false, Color(0.16, 0.10, 0.04, 0.45))  # тиснение
 		self_modulate = _resolved_colour()
 		draw_texture_rect(svg_texture, rect, false, Color.WHITE)
 		return

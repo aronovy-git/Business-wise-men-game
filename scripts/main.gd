@@ -21,8 +21,15 @@ const AdaptiveTabRow := preload("res://scripts/adaptive_tab_row.gd")
 const VoiceCommandControllerScript := preload("res://scripts/voice_command_controller.gd")
 const LobbyHubScript := preload("res://scripts/lobby_hub.gd")
 const StartupDiagnosticsScript := preload("res://scripts/startup_diagnostics.gd")
-const GAME_VERSION := "4.7.3"
-const GAME_VERSION_CODE := 48
+const JsonConfig := preload("res://scripts/json_config.gd")
+const VersionUtils := preload("res://scripts/version_utils.gd")
+const ColorUtils := preload("res://scripts/color_utils.gd")
+const LogHighlight := preload("res://scripts/log_highlight.gd")
+const GameMath := preload("res://scripts/game_math.gd")
+const HostCode := preload("res://scripts/host_code.gd")
+const SaveRefs := preload("res://scripts/save_refs.gd")
+const GAME_VERSION := "4.7.4"
+const GAME_VERSION_CODE := 49
 # п.47: адрес маленького файла последней версии (JSON или текст вида
 # "1.24 https://.../wifi-board-game-debug.apk"). Пусто = проверка
 # выключена и игра работает полностью офлайн; родитель при каждой
@@ -666,63 +673,19 @@ func _read_json_dict(path: String) -> Dictionary:
 
 
 func _read_json_dict_checked(path: String) -> Dictionary:
-	# Broken syntax must never crash: {ok, data, error}.
-	if not FileAccess.file_exists(path):
-		return {"ok": false, "data": {}, "error": "missing"}
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		return {"ok": false, "data": {}, "error": "unreadable"}
-	var text := f.get_as_text()
-	f.close()
-	var json := JSON.new()
-	if json.parse(text) != OK:
-		return {"ok": false, "data": {}, "error": "line %d: %s" % [json.get_error_line(), json.get_error_message()]}
-	if not (json.data is Dictionary):
-		return {"ok": false, "data": {}, "error": "root is not an object"}
-	return {"ok": true, "data": json.data, "error": ""}
+	return JsonConfig.read_dict_checked(path)
 
 
 func _flatten_game_model(model: Dictionary) -> Dictionary:
-	# v4.0: вложенная модель game_model.json -> плоские веса движка.
-	var out := {}
-	if model.is_empty():
-		return out
-	var start: Dictionary = model.get("morality", {}).get("equal_start", {})
-	out["start_budget"] = int(start.get("total_budget", START_BUDGET))
-	out["coins_per_morality"] = int(start.get("coins_per_morality", COINS_PER_MORALITY))
-	var types: Dictionary = model.get("tile_types", {})
-	var mitz: Dictionary = types.get("mitzvah", {})
-	var biz: Dictionary = types.get("business", {})
-	var pen: Dictionary = types.get("penalty", {})
-	out["event_chance"] = float(mitz.get("event_chance", EVENT_CHANCE))
-	out["event_points"] = int(mitz.get("event", {}).get("actor_morality", {}).get("base", EVENT_POINTS))
-	out["mitzvah_only_points"] = int(mitz.get("question", {}).get("correct_morality", {}).get("base", MITZVAH_ONLY_POINTS))
-	out["mitzvah_points"] = int(biz.get("question", {}).get("correct_morality", {}).get("base", MITZVAH_POINTS))
-	out["mitzvah_consolation"] = int(mitz.get("question", {}).get("wrong_morality", {}).get("base", MITZVAH_CONSOLATION))
-	var svc: Dictionary = biz.get("service_event", {})
-	out["profession_event_chance"] = float(svc.get("chance", PROFESSION_EVENT_CHANCE))
-	out["profession_event_points"] = int(svc.get("payer_morality", {}).get("base", PROFESSION_EVENT_POINTS))
-	out["service_fee_scale"] = float(svc.get("fee_scale_of_base", SERVICE_FEE_SCALE))
-	var clamp_arr: Array = pen.get("penalty_clamp", [10, 25])
-	out["penalty_tile_min"] = int(clamp_arr[0]) if clamp_arr.size() > 0 else 10
-	out["penalty_tile_max"] = int(clamp_arr[1]) if clamp_arr.size() > 1 else 25
-	out["skill_insurance_refund"] = float(pen.get("skill_insurance_refund", 0.5))
-	var b: Dictionary = biz.get("business", {})
-	out["business_loss_cap_share_of_33pct"] = float(b.get("loss_cap_share_of_33pct_value", 0.2))
-	out["business_cash_share"] = float(b.get("non_owner_profit_cash_share", BUSINESS_CASH_SHARE))
-	var div: Dictionary = model.get("shares", {}).get("dividends", {})
-	var div_range: Array = div.get("rate_range", [0.10, 0.15])
-	out["dividend_rate_min"] = float(div_range[0]); out["dividend_rate_max"] = float(div_range[1])
-	out["dividend_majority_bonus"] = float(div.get("majority_bonus_rate", 0.02))
-	var tithe: Dictionary = model.get("tithe", {})
-	out["tithe_points_gain"] = int(tithe.get("pay_morality", {}).get("base", TITHE_POINTS_GAIN))
-	out["tithe_points_loss"] = absi(int(tithe.get("skip_morality", {}).get("base", -TITHE_POINTS_LOSS)))
-	out["tithe_next_lap_bonus"] = float(tithe.get("pay_next_lap_profit_bonus", 0.05))
-	var contract: Dictionary = model.get("contract", {})
-	out["contract_penalty_min"] = int(contract.get("early_exit_penalty", {}).get("min", 60))
-	out["contract_penalty_max"] = int(contract.get("early_exit_penalty", {}).get("max", 100))
-	out["_game_model"] = model
-	return out
+	return JsonConfig.flatten_game_model(model, {
+		"start_budget": START_BUDGET, "coins_per_morality": COINS_PER_MORALITY,
+		"event_chance": EVENT_CHANCE, "event_points": EVENT_POINTS,
+		"mitzvah_only_points": MITZVAH_ONLY_POINTS, "mitzvah_points": MITZVAH_POINTS,
+		"mitzvah_consolation": MITZVAH_CONSOLATION,
+		"profession_event_chance": PROFESSION_EVENT_CHANCE,
+		"profession_event_points": PROFESSION_EVENT_POINTS,
+		"service_fee_scale": SERVICE_FEE_SCALE, "business_cash_share": BUSINESS_CASH_SHARE,
+		"tithe_points_gain": TITHE_POINTS_GAIN, "tithe_points_loss": TITHE_POINTS_LOSS})
 
 
 func _load_balance_config() -> void:
@@ -776,8 +739,6 @@ func _cfg_int(key: String, fallback: int) -> int:
 
 func _apply_balance_config_to_tiles() -> void:
 	var scale := _cfg_float("penalty_tile_scale", 1.0)
-	var lo := _cfg_int("penalty_tile_min", 10)
-	var hi := _cfg_int("penalty_tile_max", 25)
 	var model: Dictionary = balance_config.get("_game_model", {})
 	var model_tiles: Array = model.get("tiles", [])
 	for i in mini(tiles.size(), model_tiles.size()):
@@ -1055,30 +1016,11 @@ func _process(delta: float) -> void:
 # офлайн-игра не страдает. Родитель обновляет файл при каждой сборке.
 
 func _parse_version_info(body: String) -> Dictionary:
-	var text := body.strip_edges()
-	if text == "":
-		return {}
-	var parsed = JSON.parse_string(text)
-	if parsed is Dictionary:
-		return {"version": str(parsed.get("version", "")), "version_code": int(parsed.get("version_code", 0)), "url": str(parsed.get("url", ""))}
-	var parts := text.split(" ", false)
-	if parts.size() >= 2:
-		return {"version": str(parts[0]), "version_code": 0, "url": str(parts[1])}
-	return {}
+	return VersionUtils.parse_version_info(body)
 
 
 func _version_is_newer(info: Dictionary) -> bool:
-	var code := int(info.get("version_code", 0))
-	if code > 0:
-		return code > GAME_VERSION_CODE
-	var remote := str(info.get("version", "")).split(".")
-	var local := GAME_VERSION.split(".")
-	for i in maxi(remote.size(), local.size()):
-		var r := int(remote[i]) if i < remote.size() else 0
-		var l := int(local[i]) if i < local.size() else 0
-		if r != l:
-			return r > l
-	return false
+	return VersionUtils.version_is_newer(info, GAME_VERSION, GAME_VERSION_CODE)
 
 
 func _check_for_update(manual: bool) -> void:
@@ -1260,7 +1202,7 @@ func _roll_business_pct() -> int:
 	return randi_range(_cfg_int("business_pct_min", -35), _cfg_int("business_pct_max", 110))
 
 func _business_pct_text(pct: int) -> String:
-	return "%s%d%%" % ["+" if pct > 0 else ("−" if pct < 0 else ""), absi(pct)]
+	return GameMath.business_pct_text(pct)
 
 func _record_business_pct(pct: int) -> void:
 	last_business_pct = pct
@@ -1283,12 +1225,10 @@ func _record_business_pct(pct: int) -> void:
 # рейтинг +100 → обман −9…−18, стойкость +1…+2.
 
 func _trial_cheat_boundary(rating: int) -> int:
-	var t := clampf(float(rating + 100) / 200.0, 0.0, 1.0)
-	return int(round(lerpf(2.0, 16.0, t)))
+	return GameMath.trial_cheat_boundary(rating)
 
 func _trial_withstand_boundary(rating: int) -> int:
-	var t := clampf(float(rating + 100) / 200.0, 0.0, 1.0)
-	return int(round(lerpf(6.0, 2.0, t)))
+	return GameMath.trial_withstand_boundary(rating)
 
 func _roll_trial_cheat_points(peer_id: int) -> int:
 	if not weights_random_enabled:
@@ -1783,10 +1723,10 @@ func _logger() -> Node:
 
 
 func is_developer_mode() -> bool:
-	# v4.3 п.7: служебные функции только для имени YURA (регистр не важен).
-	var current := name_edit.text if name_edit != null else (saved_name if saved_name != "" else my_name)
+	# Служебные кнопки только для латинского имени YURA (регистр не важен).
+	# Юра/Юрий/Yuri/יורי специально не подходят.
+	var current := name_edit.text if name_edit != null and name_edit.text.strip_edges() != "" else (saved_name if saved_name != "" else my_name)
 	return current.strip_edges().to_upper() == "YURA"
-
 
 func _refresh_developer_tools() -> void:
 	var dev := is_developer_mode()
@@ -1794,6 +1734,11 @@ func _refresh_developer_tools() -> void:
 		developer_tools_container.visible = dev
 	if test_row_ref != null:
 		test_row_ref.visible = dev
+		for button in [test_button, test10_button]:
+			if button != null:
+				button.visible = dev
+				button.mouse_filter = Control.MOUSE_FILTER_STOP
+	_refresh_test_controls()
 
 
 func _on_send_log_whatsapp_pressed() -> void:
@@ -1934,10 +1879,7 @@ func _on_language_selected(index: int) -> void:
 
 
 func _adjust(colour: Color) -> Color:
-	var r := clampf((colour.r * brightness - 0.5) * contrast + 0.5, 0.0, 1.0)
-	var g := clampf((colour.g * brightness - 0.5) * contrast + 0.5, 0.0, 1.0)
-	var b := clampf((colour.b * brightness - 0.5) * contrast + 0.5, 0.0, 1.0)
-	return Color(r, g, b, colour.a)
+	return ColorUtils.adjust(colour, brightness, contrast)
 
 
 func _all_themes() -> Dictionary:
@@ -2080,50 +2022,23 @@ func _heading_font() -> Font:
 # Относительная яркость по WCAG (Color.get_luminance() считает иначе,
 # поэтому для проверки контраста текста нужна именно эта формула).
 func _relative_luminance(colour: Color) -> float:
-	var channels := [colour.r, colour.g, colour.b]
-	var linear: Array[float] = []
-	for channel in channels:
-		linear.append(channel / 12.92 if channel <= 0.03928 else pow((channel + 0.055) / 1.055, 2.4))
-	return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+	return ColorUtils.relative_luminance(colour)
 
 
 func _readable_on(bg: Color) -> Color:
-	# п.25: текст всегда с максимальным контрастом к фону (чёрный или
-	# белый — что читается лучше по WCAG), светлое на светлом невозможно.
-	return Color.BLACK if _contrast_ratio(Color.BLACK, bg) >= _contrast_ratio(Color.WHITE, bg) else Color.WHITE
+	return ColorUtils.readable_on(bg)
 
 
 func _contrast_ratio(a: Color, b: Color) -> float:
-	var la := _relative_luminance(a)
-	var lb := _relative_luminance(b)
-	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+	return ColorUtils.contrast_ratio(a, b)
 
 
 func _contrast_safe(colour: Color, bg: Color, minimum: float = 4.5) -> Color:
-	# п.6: цвет текста доводится до читаемого контраста к фону:
-	# на тёмном фоне осветляется, на светлом затемняется, оттенок сохраняется.
-	var result := colour
-	var step := 0.08
-	while _contrast_ratio(result, bg) < minimum and step <= 1.0:
-		result = colour.lightened(step) if _relative_luminance(bg) < 0.18 else colour.darkened(step)
-		step += 0.08
-	if _contrast_ratio(result, bg) < minimum:
-		result = _readable_on(bg)
-	return result
+	return ColorUtils.contrast_safe(colour, bg, minimum)
 
 
 func _player_colour(colour_index: int) -> Color:
-	var palette: Array
-	if theme_name == "colorblind":
-		# Палитра Окабе–Ито, различимая при дальтонизме.
-		palette = [Color("#0072b2"), Color("#e69f00"), Color("#009e73"), Color("#cc79a7"), Color("#d55e00"), Color("#56b4e9"), Color("#f0e442"), Color("#000000")]
-	elif theme_name == "blue":
-		# На тёмно-синем поле синяя фишка потерялась бы: коралл, мята,
-		# янтарь и лаванда — все различимы и между собой, и на клетках.
-		palette = [Color("#ff6b6b"), Color("#38e1c6"), Color("#ffd166"), Color("#c792ea"), Color("#7ee787"), Color("#ffa657"), Color("#79c0ff"), Color("#f2f2f2")]
-	else:
-		palette = [Color("#e45757"), Color("#4a90d9"), Color("#43a047"), Color("#fb8c00"), Color("#8e44ad"), Color("#00838f"), Color("#c2185b"), Color("#5d4037")]
-	return _adjust(palette[clampi(colour_index, 0, palette.size() - 1)])
+	return ColorUtils.player_colour(colour_index, theme_name, brightness, contrast)
 
 
 func _panel_style(bg: Color, border: Color, border_width: int = 1, radius: int = 8, margin_left: float = 14.0, margin_right: float = 14.0, margin_top: float = 7.0, margin_bottom: float = 7.0) -> StyleBoxFlat:
@@ -2582,13 +2497,20 @@ func _compute_safe_insets() -> Vector4:
 	var win: Vector2i = DisplayServer.window_get_size()
 	if win.x <= 0 or win.y <= 0 or safe.size.x <= 0 or safe.size.y <= 0:
 		return Vector4.ZERO
-	var sx := VIEW_W / float(win.x)
-	var sy := VIEW_H / float(win.y)
+	# Stretch aspect=keep: viewport 1280x720 центрируется внутри окна.
+	# Safe area приходит в физических пикселях; сначала вычитаем letterbox-
+	# смещение контента, иначе фантомный левый inset сдвигает поле вправо.
+	var scale := minf(float(win.x) / VIEW_W, float(win.y) / VIEW_H)
+	if scale <= 0.0:
+		return Vector4.ZERO
+	var content_size := Vector2(VIEW_W, VIEW_H) * scale
+	var content_origin := (Vector2(win) - content_size) * 0.5
+	var safe_end := Vector2(safe.position + safe.size)
 	var insets := Vector4(
-		clampf(float(safe.position.x) * sx, 0.0, 160.0),
-		clampf(float(safe.position.y) * sy, 0.0, 120.0),
-		clampf(float(win.x - safe.position.x - safe.size.x) * sx, 0.0, 160.0),
-		clampf(float(win.y - safe.position.y - safe.size.y) * sy, 0.0, 120.0))
+		clampf((float(safe.position.x) - content_origin.x) / scale, 0.0, 160.0),
+		clampf((float(safe.position.y) - content_origin.y) / scale, 0.0, 120.0),
+		clampf((content_origin.x + content_size.x - safe_end.x) / scale, 0.0, 160.0),
+		clampf((content_origin.y + content_size.y - safe_end.y) / scale, 0.0, 120.0))
 	# Полноэкранный safe area (десктоп/эмулятор) — отступов нет.
 	if insets.length() < 1.0:
 		return Vector4.ZERO
@@ -2619,6 +2541,12 @@ func _apply_safe_area() -> void:
 			var panel := overlay.get_child(1) as Panel
 			if panel != null and panel.has_meta("relative_stats"):
 				_layout_stats_overlay()
+			elif panel != null and panel.has_meta("panel_fraction"):
+				var fraction: Vector2 = panel.get_meta("panel_fraction")
+				var relative_size := Vector2(rect.size.x * fraction.x, rect.size.y * fraction.y)
+				panel.size = relative_size
+				panel.custom_minimum_size = Vector2.ZERO
+				panel.position = rect.position + (rect.size - relative_size) * 0.5
 			elif panel != null and panel.has_meta("panel_size"):
 				var wanted: Vector2 = panel.get_meta("panel_size")
 				var clamped := Vector2(minf(wanted.x, rect.size.x - 24.0), minf(wanted.y, rect.size.y - 24.0))
@@ -3204,7 +3132,8 @@ func _build_ui() -> void:
 	# Информационная карточка (п.18, макет Юрия): компактная по центру
 	# (~50% ширины), цветная шапка с ×, разделы тёмными плашками с
 	# золотыми заголовками, внизу [<] [Закрыть] [>], поле видно вокруг.
-	popup_overlay = _build_overlay(Vector2(640, 580), true)
+	popup_overlay = _build_overlay(Vector2(VIEW_W * 0.78, VIEW_H * 0.68), true)
+	(popup_overlay.get_child(1) as Panel).set_meta("panel_fraction", Vector2(0.78, 0.68))
 	var popup_vbox := _overlay_vbox(popup_overlay)
 	popup_header_panel = PanelContainer.new()
 	popup_vbox.add_child(popup_header_panel)
@@ -3212,6 +3141,8 @@ func _build_ui() -> void:
 	popup_header.add_theme_constant_override("separation", 10)
 	popup_header_panel.add_child(popup_header)
 	popup_header_icon = _make_icon("angel", 40.0, _tr("tip_profile"))
+	popup_header_icon.visible = false
+	popup_header_icon.custom_minimum_size = Vector2.ZERO
 	popup_header.add_child(popup_header_icon)
 	popup_title = _make_label("", 30)
 	popup_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -3253,7 +3184,7 @@ func _build_ui() -> void:
 	popup_body_bottom.visible = false
 	popup_scroll_box.add_child(popup_body_bottom)
 	# п.28: менее важное — таблица кубика за отдельной кнопкой.
-	popup_dice_button = _make_button(_tr("short_table"), 19, false, "table", _tr("tip_dice_table"))
+	popup_dice_button = _make_button(_tr("short_table"), 19, false, "", _tr("tip_dice_table"))
 	popup_dice_button.visible = false
 	popup_dice_button.pressed.connect(func():
 		popup_dice_label.visible = not popup_dice_label.visible)
@@ -3269,7 +3200,7 @@ func _build_ui() -> void:
 	popup_prev_button.visible = false
 	popup_prev_button.pressed.connect(func(): _popup_page(-1))
 	popup_nav.add_child(popup_prev_button)
-	var popup_close := _make_button(_tr("short_close"), 22, true, "close", _tr("tip_close"))
+	var popup_close := _make_button(_tr("short_close"), 22, true, "", _tr("tip_close"))
 	popup_close.set_meta("primary_yellow", true)
 	_style_button(popup_close)
 	popup_close.custom_minimum_size = Vector2(0, 56)
@@ -3278,7 +3209,7 @@ func _build_ui() -> void:
 	popup_nav.add_child(popup_close)
 	# п.9: push-кнопка «По типу» рядом с «Закрыть»: прижата — листание
 	# только по клеткам аналогичного типа.
-	popup_by_type_button = _make_button(_tr("short_by_type"), 19, false, "table", _tr("tip_by_type"))
+	popup_by_type_button = _make_button(_tr("short_by_type"), 19, false, "", _tr("tip_by_type"))
 	popup_by_type_button.toggle_mode = true
 	popup_by_type_button.custom_minimum_size = Vector2(0, 56)
 	popup_by_type_button.visible = false
@@ -3752,7 +3683,12 @@ func _build_lobby() -> void:
 
 func _build_game() -> void:
 	game_box = Control.new()
+	game_box.name = "GameRoot"
 	game_box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	game_box.offset_left = 0.0
+	game_box.offset_top = 0.0
+	game_box.offset_right = 0.0
+	game_box.offset_bottom = 0.0
 	board_layer.add_child(game_box)
 
 	# v4.3 п.4: MarginContainer -> MainLayout (HBox, всегда LTR) ->
@@ -3762,6 +3698,10 @@ func _build_game() -> void:
 	game_margin = MarginContainer.new()
 	game_margin.name = "GameMargin"
 	game_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	game_margin.offset_left = 0.0
+	game_margin.offset_top = 0.0
+	game_margin.offset_right = 0.0
+	game_margin.offset_bottom = 0.0
 	game_box.add_child(game_margin)
 	var root_vbox := VBoxContainer.new()
 	root_vbox.name = "GameRootVBox"
@@ -3778,6 +3718,7 @@ func _build_game() -> void:
 	main_layout.name = "MainLayout"
 	main_layout.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	main_layout.add_theme_constant_override("separation", 0)
+	main_layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	main_layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	main_layout.size_flags_stretch_ratio = 0.92
 	root_vbox.add_child(main_layout)
@@ -3790,12 +3731,20 @@ func _build_game() -> void:
 	board_panel = PanelContainer.new()
 	board_panel.name = "BoardPanel"
 	board_panel.clip_contents = true
+	board_panel.custom_minimum_size = Vector2.ZERO
+	board_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	board_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	action_log_panel = PanelContainer.new()
 	action_log_panel.name = "ActionAndLogPanel"
 	action_log_panel.clip_contents = true
 	centre_panel = action_log_panel  # совместимость тем/тестов
 	board_container = Control.new()
+	board_container.name = "BoardContainer"
 	board_container.set_anchors_preset(Control.PRESET_FULL_RECT)
+	board_container.offset_left = 0.0
+	board_container.offset_top = 0.0
+	board_container.offset_right = 0.0
+	board_container.offset_bottom = 0.0
 	board_panel.add_child(board_container)
 	_build_board()
 	board_panel.resized.connect(_on_board_panel_resized)
@@ -3828,21 +3777,25 @@ func _build_game() -> void:
 	top_row.name = "TopHUDRow"
 	top_row.add_theme_constant_override("separation", 6)
 	top_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_row.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	top_row.mouse_filter = Control.MOUSE_FILTER_PASS  # контейнер не перехватывает клики по именам игроков
 	top_hud.add_child(top_row)
 	players_tabs_row = _make_adaptive_tab_row(48)
-	players_tabs_row.custom_minimum_size = Vector2(360, 44)  # v4.5.1: табы не сжимаются в ноль
+	players_tabs_row.custom_minimum_size = Vector2(460, 44)  # v4.5.1: табы не сжимаются в ноль
+	players_tabs_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	players_tabs_row.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	players_tabs_row.mouse_filter = Control.MOUSE_FILTER_PASS
 	players_tabs = players_tabs_row.box
 	players_tabs.name = "PlayerTabs"
 	players_tabs.mouse_filter = Control.MOUSE_FILTER_PASS
 	players_tabs.add_theme_constant_override("separation", 4)
 	top_row.add_child(players_tabs_row)
-	hud_resources_label = _make_label("", 14)
+	hud_resources_label = _make_label("", 13)
+	hud_resources_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	hud_resources_label.name = "HUDResources"
 	hud_resources_label.mouse_filter = Control.MOUSE_FILTER_IGNORE  # подпись ресурсов не блокирует соседние кнопки
 	hud_resources_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hud_resources_label.custom_minimum_size = Vector2(300, 44)
+	hud_resources_label.custom_minimum_size = Vector2(180, 44)
 	hud_resources_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_row.add_child(hud_resources_label)
 	var dice_row := HBoxContainer.new()
@@ -3860,8 +3813,9 @@ func _build_game() -> void:
 	turn_scroll.add_child(turn_scroll_row)
 	turn_scroll_row.add_child(_manuscript_ornament())
 	turn_label = _make_label("", 21)
-	turn_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	turn_label.clip_text = true  # п.38: длинное имя не расширяет компактный центр
+	turn_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	turn_label.clip_text = false
+	turn_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	turn_label.custom_minimum_size = Vector2(150, 32)
 	turn_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	turn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -3987,15 +3941,16 @@ func _build_game() -> void:
 	var centre_card_row := HBoxContainer.new()
 	centre_card_row.add_theme_constant_override("separation", 10)
 	centre_card_header.add_child(centre_card_row)
-	centre_card_row.add_child(_manuscript_ornament())
 	centre_card_icon = _make_icon("mitzvah", 36.0, _tr("tip_long_press"))
 	centre_card_row.add_child(centre_card_icon)
 	centre_card_label = _make_label("", 20)
 	centre_card_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	centre_card_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	centre_card_label.clip_text = false
+	centre_card_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	centre_card_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_manuscript_label(centre_card_label)
 	centre_card_row.add_child(centre_card_label)
-	centre_card_row.add_child(_manuscript_ornament())
 	centre_box.move_child(centre_card_header, 0)
 
 	var middle := HBoxContainer.new()
@@ -4057,8 +4012,8 @@ func _build_game() -> void:
 	log_line_button.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	log_line_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	log_line_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	log_line_button.clip_text = true
-	log_line_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	log_line_button.clip_text = false
+	log_line_button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	log_line_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	log_line_button.pressed.connect(_open_journal_overlay)
 	log_line_button.visible = true
@@ -4113,16 +4068,20 @@ func _build_game() -> void:
 	quick_row2.add_child(quick_cards)
 	quick_action_buttons = [quick_trade, quick_donate, quick_cards]
 	test_button = _make_button(_tr("short_test") + " 1", 18, false, "refresh", _tr("tip_test"))
-	test_button.custom_minimum_size = Vector2(0, 44)
+	test_button.custom_minimum_size = Vector2(96, 44)
 	test_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	test_button.clip_text = true
+	test_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	test_button.focus_mode = Control.FOCUS_ALL
 	test_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	test_button.pressed.connect(_on_test_run_pressed.bind(1))
 	test_row.add_child(test_button)
 	test10_button = _make_button(_tr("short_test") + " 10", 18, false, "refresh", _tr("tip_test"))
-	test10_button.custom_minimum_size = Vector2(0, 44)
+	test10_button.custom_minimum_size = Vector2(96, 44)
 	test10_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	test10_button.clip_text = true
+	test10_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	test10_button.focus_mode = Control.FOCUS_ALL
 	test10_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	test10_button.pressed.connect(_on_test_run_pressed.bind(10))
 	test_row.add_child(test10_button)
@@ -4146,7 +4105,9 @@ func _build_game() -> void:
 	action_plate.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	(action_plate.get_parent() as Control).size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	action_title = _make_label("", 16)
-	action_title.clip_text = true
+	action_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	action_title.clip_text = false
+	action_title.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	action_title.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	action_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	action_plate.add_child(action_title)
@@ -4404,8 +4365,9 @@ func _overlay_header(overlay: Control, parent: VBoxContainer, title_text: String
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 10)
 	header_panel.add_child(header)
-	header.add_child(_manuscript_ornament())
 	var icon := _make_icon(icon_kind, 38.0)
+	icon.visible = false
+	icon.custom_minimum_size = Vector2.ZERO
 	icon.set_icon(icon_kind, _board_palette("text"))
 	header.add_child(icon)
 	var title := _make_label(title_text, font_size)
@@ -4414,12 +4376,11 @@ func _overlay_header(overlay: Control, parent: VBoxContainer, title_text: String
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_manuscript_label(title)
 	header.add_child(title)
-	header.add_child(_manuscript_ornament())
 	var close_x := _make_button("", 24, false, "close", _tr("tip_close"))
 	close_x.custom_minimum_size = Vector2(60, 50)
 	close_x.pressed.connect(func(): _close_overlay(overlay))  # п.6
 	header.add_child(close_x)
-	var divider := _make_label("─ ❦ ─", 16)
+	var divider := _make_label("─", 16)
 	divider.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	divider.add_theme_color_override("font_color", _board_palette("trim_gold_color"))
 	parent.add_child(divider)
@@ -5916,11 +5877,11 @@ func _open_stats_overlay() -> void:
 
 
 func _bbcode_escape(text: String) -> String:
-	return text.replace("[", "[lb]").replace("]", "[rb]")
+	return LogHighlight.bbcode_escape(text)
 
 
 func _bbcode_bold_colour(text: String, colour: String) -> String:
-	return "[b][color=%s]%s[/color][/b]" % [colour, _bbcode_escape(text)]
+	return LogHighlight.bbcode_bold_colour(text, colour)
 
 
 func _player_link(peer_id: int, text: String) -> String:
@@ -5940,40 +5901,7 @@ func _tile_link(tile_index: int, text: String) -> String:
 
 
 func _highlight_log_numbers(text: String) -> String:
-	# Colour numbers outside existing BBCode highlights. Explicit gains are
-	# green, explicit losses red, unsigned/neutral values yellow. Tracking
-	# colour depth avoids recolouring bot numbers inside player names and
-	# numbers in nested donation/revaluation fragments. Placeholders have
-	# already been substituted, so %s/%d cannot be damaged here.
-	var regex := RegEx.new()
-	if regex.compile("\\[[^\\]]+\\]|\u2066?[+\\-−]?\\d+(?:[ .,]\\d+)?%?\u2069?") != OK:
-		return text
-	var result := ""
-	var cursor := 0
-	var colour_depth := 0
-	for found in regex.search_all(text):
-		var token := found.get_string()
-		result += text.substr(cursor, found.get_start() - cursor)
-		if token.begins_with("[color="):
-			colour_depth += 1
-			result += token
-		elif token == "[/color]":
-			colour_depth = maxi(0, colour_depth - 1)
-			result += token
-		elif token.begins_with("["):
-			result += token
-		elif colour_depth > 0:
-			result += token
-		else:
-			var colour := "#ffd166"
-			if token.contains("+"):
-				colour = "#43d17c"
-			elif token.contains("-") or token.contains("−"):
-				colour = "#ff6b6b"
-			result += "[b][color=%s]%s[/color][/b]" % [colour, token]
-		cursor = found.get_end()
-	result += text.substr(cursor)
-	return result
+	return LogHighlight.highlight_log_numbers(text)
 
 
 func _on_link_meta(meta: Variant) -> void:
@@ -6226,23 +6154,7 @@ func _read_save_slot(slot: int) -> Dictionary:
 
 
 func _remap_refs_in_value(value: Variant, id_map: Dictionary) -> Variant:
-	# Переписывает ссылки на игроков {player/employer: id} в журнале,
-	# карточках ходов и озвучке после замены id при загрузке.
-	if value is Dictionary:
-		var out := {}
-		for key in value.keys():
-			var v: Variant = value[key]
-			if str(key) in ["player", "employer"] and (v is int or v is float) and id_map.has(int(v)):
-				out[key] = int(id_map[int(v)])
-			else:
-				out[key] = _remap_refs_in_value(v, id_map)
-		return out
-	if value is Array:
-		var out_arr: Array = []
-		for item in value:
-			out_arr.append(_remap_refs_in_value(item, id_map))
-		return out_arr
-	return value
+	return SaveRefs.remap_refs_in_value(value, id_map)
 
 
 func _load_game_from_slot(slot: int) -> bool:
@@ -7540,7 +7452,6 @@ func _ability_fee(base_pay: int, recipient: int, ability: String) -> int:
 
 
 func _performer_points(recipient: int, ability: String) -> int:
-	var level := _ability_level(recipient, ability) if recipient > 0 else 1
 	var pts := 1  # calibrated performer morality
 	if ability in LEADER_SKILLS and recipient > 0:
 		pts = _spiritual_gain(recipient, pts)  # п.5
@@ -7704,7 +7615,7 @@ func _relative_z(peer_id: int) -> float:
 
 
 func _coefficient_from_z(z: float) -> float:
-	return clampf(1.0 + 0.10 * z, 0.7, 1.3)  # calibrated: 0.25/2.0 gave sage capital snowball  # наклон калиброван симуляциями п.49: 0.4 давал петлю лидерства
+	return GameMath.coefficient_from_z(z)
 
 
 func _player_coefficient(peer_id: int) -> float:
@@ -8719,7 +8630,7 @@ func _refresh_sidebar() -> void:
 
 	if hud_resources_label != null and players.has(current_id):
 		var hp: Dictionary = players[current_id]
-		hud_resources_label.text = _bidi("%s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d · %s" % [ConceptRules.format_money(int(hp.get("money", 0))), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps, _skills_text(current_id)])
+		hud_resources_label.text = _bidi("%s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d" % [ConceptRules.format_money(int(hp.get("money", 0))), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps])
 		if false:
 			hud_resources_label.text = _bidi("%d %s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d · %s" % [int(hp.get("money", 0)), _tr("coins"), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps, _skills_text(current_id)])
 	_refresh_centre_card(current_id)
@@ -8786,7 +8697,7 @@ func _rebuild_player_buttons(my_id: int, current_id: int) -> void:
 		var is_current := peer_id == current_id and phase == "playing"
 		var is_selected := peer_id == _centre_selected_id
 		var you := _tr("you_suffix") if peer_id == my_id else ""
-		var tab := _make_button(("▶ " if is_current else "") + _display_name(peer_id) + you, 17, is_current, "person", _tr("tip_centre_current") if is_current else _tr("tip_centre_shadow"))
+		var tab := _make_button(("▶ " if is_current else "") + _display_name(peer_id), 16, is_current, "", _tr("tip_centre_current") if is_current else _tr("tip_centre_shadow"))
 		tab.name = "PlayerTab_%d" % peer_id
 		tab.set_meta("peer_id", peer_id)
 		tab.toggle_mode = true
@@ -9785,10 +9696,9 @@ func _rebuild_popup_tabs(tabs: Array) -> void:
 		child.free()
 	if popup_tabs_row != null:
 		popup_tabs_row.visible = not tabs.is_empty()
-	var icons := {"resources": "money", "skills": "mitzvah", "shares": "shares", "log": "table", "overview": "person"}
 	for tab in tabs:
 		var tab_key := str(tab)
-		var button := _make_button(_tr("tab_" + tab_key), 17, tab_key == popup_tab, str(icons.get(tab_key, "person")), _tr("tab_" + tab_key))
+		var button := _make_button(_tr("tab_" + tab_key), 17, tab_key == popup_tab, "", _tr("tab_" + tab_key))
 		button.toggle_mode = true
 		button.button_pressed = tab_key == popup_tab
 		button.custom_minimum_size = Vector2(140, 48)  # читаемый минимум, дальше прокрутка
@@ -10206,47 +10116,19 @@ func _on_lobby_bot_count_selected(index: int) -> void:
 
 
 func _version_parts(version: String) -> Array:
-	var parts: Array = []
-	for piece in version.strip_edges().split("."):
-		parts.append(int(piece))
-	while parts.size() < 3:
-		parts.append(0)
-	return parts
+	return VersionUtils.version_parts(version)
 
 
 func _version_compatible(client_version: String, host_version: String = GAME_VERSION) -> bool:
-	# п.1 v2.0: MAJOR и MINOR должны совпадать; PATCH может отличаться.
-	if client_version.strip_edges() == "":
-		return false
-	var client := _version_parts(client_version)
-	var host := _version_parts(host_version)
-	return int(client[0]) == int(host[0]) and int(client[1]) == int(host[1])
+	return VersionUtils.version_compatible(client_version, host_version)
 
 
 func _parse_host_code(text: String) -> Array:
-	# Код хоста: "адрес", "адрес:порт", "ddns.example:7777" или URL-подобный ввод.
-	var value := text.strip_edges()
-	if value.begins_with("udp://"):
-		value = value.substr(6)
-	elif value.begins_with("http://"):
-		value = value.substr(7)
-	elif value.begins_with("https://"):
-		value = value.substr(8)
-	value = value.split("/")[0].strip_edges()
-	var port := PORT
-	var colon := value.rfind(":")
-	if colon > 0:
-		var port_text := value.substr(colon + 1)
-		if port_text.is_valid_int():
-			var parsed_port := int(port_text)
-			if parsed_port > 0 and parsed_port <= 65535:
-				port = parsed_port
-				value = value.substr(0, colon)
-	return [value.strip_edges(), port]
+	return HostCode.parse_host_code(text, PORT)
 
 
 func _host_code_text(address: String) -> String:
-	return "%s:%d" % [address, PORT]
+	return HostCode.host_code_text(address, PORT)
 
 
 func _try_upnp_port_forward() -> void:
@@ -10332,41 +10214,15 @@ func _mask_codes_in_text(text: String) -> String:
 
 
 func _make_relay_room_code() -> String:
-	var alphabet := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-	var code := ""
-	for i in 8:
-		code += alphabet[randi_range(0, alphabet.length() - 1)]
-	return code
+	return HostCode.make_relay_room_code()
 
 
 func _normalize_relay_code(text: String) -> String:
-	# v4.5: strict code = exactly 8 chars from the generator alphabet
-	# (no I/L/O/0/1). Pasted invite text: extract the standalone code token.
-	var upper := text.strip_edges().to_upper()
-	var compact := ""
-	for ch in upper:
-		if RelayPeer.ROOM_CODE_ALPHABET.contains(ch):
-			compact += ch
-		elif ch in [" ", "-", "\n", "\r", "\t"]:
-			continue
-		else:
-			compact = ""
-			break
-	if RelayPeer.is_valid_room_code(compact):
-		return compact
-	var regex := RegEx.new()
-	if regex.compile("(?<![A-Z0-9])[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}(?![A-Z0-9])") == OK:
-		for m in regex.search_all(upper):
-			var candidate := m.get_string()
-			if RelayPeer.is_valid_room_code(candidate):
-				return candidate
-	return ""
+	return HostCode.normalize_relay_code(text)
 
 
 func _is_relay_code(text: String) -> bool:
-	if text.strip_edges().contains(".") and _normalize_relay_code(text) == "":
-		return false
-	return RelayPeer.is_valid_room_code(_normalize_relay_code(text))
+	return HostCode.is_relay_code(text)
 
 
 func _handle_relay_room_collision() -> bool:
@@ -11182,9 +11038,7 @@ func _refresh_log() -> void:
 		for i in range(log_lines.size() - 1, maxi(log_lines.size() - 4, -1), -1):
 			recent.append(_render_log_entry(log_lines[i], language, false).replace("\n", " "))
 		var line_text := _tr("tab_log") + ": " + (" · ".join(recent) if not recent.is_empty() else _tr("log_empty"))
-		# v4.4.1: длинный журнал не раздувает сайдбар; полный текст по нажатию.
-		if line_text.length() > 150:
-			line_text = line_text.substr(0, 147) + "…"
+		# Полный текст переносится по словам внутри центральной кнопки.
 		if log_line_button.text != line_text:
 			log_line_button.text = _bidi(line_text)
 	var max_lap := _log_max_lap()
@@ -11310,10 +11164,13 @@ func _refresh_test_controls() -> void:
 	if test_row_ref != null:
 		test_row_ref.visible = is_developer_mode()
 	var can_control := (is_bot_game or is_host) and is_developer_mode()
+	test_button.visible = is_developer_mode()
 	test_button.disabled = phase != "playing" or test_run_active or not can_control
 	test_button.text = _bidi(_tr("short_test") + " 1")
 	if test10_button != null:
+		test10_button.visible = is_developer_mode()
 		test10_button.disabled = phase != "playing" or test_run_active or not can_control
+		test10_button.text = _bidi(_tr("short_test") + " 10")
 	test_stop_button.visible = test_run_active and can_control
 	if test_run_active:
 		test_status_label.text = _bidi(_tr("test_status") % test_run_target_laps)
@@ -13974,7 +13831,6 @@ func _bot_maybe_donate(actor: int) -> bool:
 				next_prof_threshold = mini(next_prof_threshold, _ability_threshold(str(ability), "profession"))
 		if next_prof_threshold < 999999:
 			reserve = maxi(reserve, clampi(next_prof_threshold - _share_value(actor) + 500, 900, 2200))
-	var donated := false
 	# Ради порога навыка: не хватает немного очков, а денег много.
 	var next_skill_threshold := 999999
 	for ability in _all_choices(actor, "spiritual"):
@@ -14305,6 +14161,17 @@ func _run_bot_self_test() -> void:
 	ok = ok and _short_name(int(player_order[1])) == "Б1" and _short_name(int(player_order[2])) == "Б2"
 	ok = ok and host_cancel_ok
 	checks.append("host_cancel")
+	var refactor_ok := _version_compatible("4.7.9", "4.7.0") and not _version_compatible("4.8.0", "4.7.0")
+	refactor_ok = refactor_ok and _parse_host_code("example.org:1234") == ["example.org", 1234]
+	refactor_ok = refactor_ok and _trial_cheat_boundary(-100) == 2 and _trial_cheat_boundary(100) == 16
+	refactor_ok = refactor_ok and _trial_withstand_boundary(-100) == 6 and _trial_withstand_boundary(100) == 2
+	refactor_ok = refactor_ok and _business_pct_text(-35) == "−35%" and _business_pct_text(0) == "0%"
+	refactor_ok = refactor_ok and _contrast_ratio(Color.BLACK, Color.WHITE) > 20.0
+	refactor_ok = refactor_ok and _bbcode_escape("[x]") == "[lb[rb]x[rb]"
+	refactor_ok = refactor_ok and _remap_refs_in_value({"player": 7}, {7: 9}) == {"player": 9}
+	refactor_ok = refactor_ok and int(_dice_stats([10, 10, 10, 10, 10, 10]).get("total", 0)) == 60
+	ok = ok and refactor_ok
+	checks.append("refactor_modules")
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
@@ -15067,8 +14934,6 @@ func _run_bot_self_test() -> void:
 	# Схитрить: половина убытка и −10 очк.
 	players[1]["money"] = 1000
 	players[1]["points"] = 20
-	var trial_coeff := _player_coefficient(1)
-	var trial_expected_loss := int(round(200.0 * 0.6 * 0.4 * trial_coeff))
 	_apply_business(1, -60, 200, 21, true)
 	ok = ok and str(pending.get("kind", "")) == "trial" and int(pending.get("loss", 0)) > 0
 	_host_trial(1, false)
@@ -15949,7 +15814,7 @@ func _run_bot_self_test() -> void:
 	ux_ok = ux_ok and join_overlay != null and join_ip_edit != null and manual_ip_button != null
 	_show_tile_popup(15)
 	var popup_panel := popup_overlay.get_child(1) as Panel
-	ux_ok = ux_ok and popup_overlay.visible and popup_panel.size.x <= VIEW_W * 0.52
+	ux_ok = ux_ok and popup_overlay.visible and popup_panel.size.x <= VIEW_W * 0.80 and popup_panel.size.y <= VIEW_H * 0.70 and popup_panel.position.y > 0.0
 	ux_ok = ux_ok and popup_sections_box.get_child_count() >= 2
 	ux_ok = ux_ok and popup_prev_button.visible and popup_next_button.visible
 	popup_overlay.visible = false
@@ -16978,7 +16843,7 @@ func _run_bot_self_test() -> void:
 	# v2.0 MAJOR: версия, контрпредложение, интернет-код, озвучка,
 	# золотые иконки, групповая статистика, конфессии везде.
 	var v200_ok := true
-	v200_ok = v200_ok and GAME_VERSION == "4.7.3" and GAME_VERSION_CODE == 48
+	v200_ok = v200_ok and GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
 	v200_ok = v200_ok and _version_compatible("4.7") and _version_compatible("4.7.9") and not _version_compatible("4.6")
 	v200_ok = v200_ok and not _version_compatible("3.0") and not _version_compatible("2.1") and not _version_compatible("4.2") and not _version_compatible("")
 	v200_ok = v200_ok and _parse_host_code("example.ddns.net:7777") == ["example.ddns.net", 7777]
@@ -17062,7 +16927,7 @@ func _run_bot_self_test() -> void:
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
-	var v300_ok := GAME_VERSION == "4.7.3" and GAME_VERSION_CODE == 48
+	var v300_ok := GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
 	v300_ok = v300_ok and _is_relay_code("ABCD2345") and _is_relay_code("abcd-2345") and not _is_relay_code("ABC234") and not _is_relay_code("192.168.1.20") and not _is_relay_code("host.example:7777")
 	v300_ok = v300_ok and relay_host_button != null and _cfg_int("penalty_tile_max", 0) == 4025 and absf(_cfg_float("business_loss_cap_share_of_33pct", 0.0) - 0.2) < 0.001
 	for tile300 in tiles:
@@ -17146,7 +17011,7 @@ func _run_bot_self_test() -> void:
 	# v4.1 п.3-10: панель, пресеты, пай профессий, журнал, вкладки,
 	# приглашение, ответ вопроса, статистика саб-табами.
 	var v410_ok := true
-	v410_ok = v410_ok and GAME_VERSION == "4.7.3" and GAME_VERSION_CODE == 48
+	v410_ok = v410_ok and GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
 	for preset_id in ["optimistic", "random", "apocalypse"]:
 		v410_ok = v410_ok and not _read_json_dict("res://presets/%s.json" % preset_id).is_empty()
 	_on_preset_selected(1)
@@ -17232,7 +17097,7 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# v4.3 п.3-7: Мудрец/пути/tr_path, layout, ключ комнаты, журнал, YURA.
-	var v430_ok := GAME_VERSION == "4.7.3" and GAME_VERSION_CODE == 48
+	var v430_ok := GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
 	v430_ok = v430_ok and I18n.tr_path("path_place", "judaism", "ru") == "синагога"
 	v430_ok = v430_ok and I18n.tr_path("path_place", "science", "ru").contains("университет")
 	v430_ok = v430_ok and (I18n.tr_path("path_action_button", "science", "en") % 5).contains("Research")
@@ -17260,9 +17125,10 @@ func _run_bot_self_test() -> void:
 	name_edit.text = "Guest"
 	_refresh_developer_tools()
 	v430_ok = v430_ok and not is_developer_mode() and not developer_tools_container.visible and not test_row_ref.visible
-	name_edit.text = "yURA"
-	_refresh_developer_tools()
-	v430_ok = v430_ok and is_developer_mode() and developer_tools_container.visible and test_row_ref.visible
+	for dev_name in ["YURA", "yura", "yURA"]:
+		name_edit.text = dev_name
+		_refresh_developer_tools()
+		v430_ok = v430_ok and is_developer_mode() and developer_tools_container.visible and test_row_ref.visible and test_button.visible and test10_button.visible and test_button.mouse_filter == Control.MOUSE_FILTER_STOP
 	name_edit.text = "Shunya"
 	v430_ok = v430_ok and not is_developer_mode()
 	name_edit.text = saved_name430
@@ -17317,7 +17183,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v430_ok
 	checks.append("minor_v430_sage_layout_roomkey_logger_dev_yura")
 	# v4.4 Focus in center: TopHUD + CenterBoardHub + RightSidebar.
-	var v440_ok := GAME_VERSION == "4.7.3" and GAME_VERSION_CODE == 48
+	var v440_ok := GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
 	v440_ok = v440_ok and top_hud != null and absf(top_hud.size_flags_stretch_ratio - 0.08) < 0.001
 	v440_ok = v440_ok and centre_board_hub != null and board_panel.is_ancestor_of(centre_board_hub)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(centre_card_header)
@@ -17353,7 +17219,7 @@ func _run_bot_self_test() -> void:
 			v441_ok = v441_ok and tr441.size.x > 20.0 and tr441.size.y > 20.0 and _board_square_rect().encloses(tr441)
 		v441_ok = v441_ok and _board_square_rect().encloses(_centre_panel_rect())
 		v441_ok = v441_ok and _centre_panel_rect().size.x > 100.0 and _centre_panel_rect().size.y > 100.0
-		v441_ok = v441_ok and log_line_button.size.y <= 260.0 and log_line_button.text.length() <= 170
+		v441_ok = v441_ok and log_line_button.size.y <= 260.0 and not log_line_button.text.ends_with("…")
 		for qb441 in quick_action_buttons:
 			var q441 := qb441 as Button
 			v441_ok = v441_ok and q441.text.strip_edges() != ""
@@ -17368,7 +17234,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v441_ok
 	checks.append("patch_v441_square_board_sidebar_fit_session_logger")
 	# v4.5 relay reliability: strict code, invite extraction, masking, timeouts.
-	var v450_ok := GAME_VERSION == "4.7.3" and GAME_VERSION_CODE == 48
+	var v450_ok := GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
 	v450_ok = v450_ok and RelayPeer.is_valid_room_code("ABCD2345") and not RelayPeer.is_valid_room_code("ABCD1234") and not RelayPeer.is_valid_room_code("ABCD234") and not RelayPeer.is_valid_room_code("ABCD23456")
 	v450_ok = v450_ok and _normalize_relay_code("Код комнаты: ABCD2345. Android: https://example.invalid/a.apk") == "ABCD2345"
 	v450_ok = v450_ok and RelayPeer.mask_room_code("ABCD2345") == "AB***45"
@@ -17382,7 +17248,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v450_ok
 	checks.append("minor_v450_relay_reliability")
 	# v4.5.1: одна транзакция события, passive/good_deeds, TTS, UI скриншотов.
-	var v451_ok := GAME_VERSION == "4.7.3" and GAME_VERSION_CODE == 48
+	var v451_ok := GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
 	var src451 := FileAccess.get_file_as_string("res://scripts/main.gd")
 	v451_ok = v451_ok and src451.count("_add_money(payer, -") == 2
 	v451_ok = v451_ok and src451.count("mitzvah" + "_events") == 0
@@ -17733,6 +17599,9 @@ func _run_bot_self_test() -> void:
 		var name_tab := players_tabs.get_child(0) as Button
 		hud_ok = hud_ok and name_tab != null and not name_tab.disabled and name_tab.mouse_filter == Control.MOUSE_FILTER_STOP
 		hud_ok = hud_ok and hud_resources_label.mouse_filter == Control.MOUSE_FILTER_IGNORE
+		hud_ok = hud_ok and players_tabs_row.size_flags_horizontal == Control.SIZE_SHRINK_BEGIN and players_tabs_row.custom_minimum_size.x >= 460.0
+		hud_ok = hud_ok and game_box.anchor_right == 1.0 and game_margin.anchor_right == 1.0 and board_container.anchor_right == 1.0
+		hud_ok = hud_ok and log_line_button.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART and not log_line_button.clip_text
 		popup_overlay.visible = false
 		name_tab.pressed.emit()
 		await get_tree().process_frame
@@ -17746,18 +17615,7 @@ func _run_bot_self_test() -> void:
 
 
 func _dice_stats(counts: Array) -> Dictionary:
-	var total := 0
-	for c in counts:
-		total += int(c)
-	var expected := float(total) / 6.0
-	var chi := 0.0
-	var pcts: Array = []
-	for c in counts:
-		if expected > 0.0:
-			chi += pow(float(c) - expected, 2.0) / expected
-		pcts.append(snappedf(100.0 * float(c) / float(maxi(total, 1)), 0.001))
-	# df=5: хи-квадрат < 11.07 — p>0.05, < 15.09 — p>0.01.
-	return {"counts": counts.duplicate(), "total": total, "pct": pcts, "chi_square": snappedf(chi, 0.001)}
+	return GameMath.dice_stats(counts)
 
 
 func _run_dice_audit() -> void:

@@ -1,31 +1,52 @@
-# Правила автономной работы агента (Muse) в проекте «Мудрец и Бизнесмен»
-## Самостоятельно
-Git ветки fix/chore/perf/refactor, коммиты, push, PR и merge PR в main в aronovy-git/Business-wise-men-game без специального разрешения; делать максимум автономно, откат позже при необходимости; автотесты check-only/bot-test/dice-audit/simulate и мелкие фиксы; PATCH + version code при багфиксах по задаче; Android debug APK, BACKLOG Сделано.
-## Спрашивать Юрия
-MAJOR/MINOR релиз; POSTPONED голос/EOS; глобальный рефакторинг/удаление/формат протокола; баланс game_model/balance_config без прямого указания; Windows/macOS/ZIP.
-## Отчёт
-Ветка/PR, статус проверок и время, APK и что проверить на телефоне.
+# Правила работы агента (Muse) в проекте «Мудрец и Бизнесмен»
 
-Merge PR в main: автономно без особого разрешения Юрия (2026-12-25), максимум делать, при необходимости откат.
+## 0. Высший приоритет: запросы статуса
+- Запрос статуса от Юрия имеет **наивысший приоритет** над любыми другими задачами.
+- При поступлении запроса статуса: заверши текущий атомарный шаг (без запуска длительных операций) и немедленно пришли сводку по последним PR, статусам проверок CI/линтера, текущей версии и прогрессу по этапам. Не откладывай ответ ради второстепенных правок.
 
-Visual PR Check: UI/visual PR screenshots all affected states/aspects, check layers/text/tabs, attach previews to PR/final report with explanations.
+## 1. Управление задачами и защита от дубликатов (Story Management)
+- **Проверка дубликатов перед созданием PR:** перед открытием нового PR всегда ищи существующие открытые и закрытые (не смерженные) PR и ветки по ключевым словам, файлам и сути задачи.
+  - Если найден похожий незавершённый или закрытый PR — **переоткрой его и продолжи работу в той же ветке** с комментарием, не создавай дубликат.
+  - Новый PR создавай только если совпадений нет или похожий PR был смержен давно. В отчёте всегда указывай, переоткрыт ли старый PR или создан новый.
+- **Учёт задач и категории:** для каждой новой задачи сразу создавай **Draft PR** (чтобы задача не потерялась) и назначай один GitHub label категории:
+  - `ui` — интерфейс, вёрстка, визуал;
+  - `engine` — движок, платформа, экспорт, производительность;
+  - `logic` — правила игры, механики, сеть, состояние;
+  - `wording` — тексты, i18n, формулировки.
+  - Не смешивай разные категории в одном PR без необходимости.
 
-## Visual PR Check
-Для UI-изменений: скриншоты всех затронутых состояний в 16:9, 20:9 и 4:3 (для статистики — модальное окно поверх активной клетки), сохранить в docs/pr_previews/ или артефакты, перечислить/приложить превью в PR и финальном отчёте с пояснениями, проверить слои, текст и табы.
+## 2. Жизненный цикл PR (PR State Machine)
+- **`DRAFT` (label `wip`):** итеративная разработка и подготовка превью. **Без поднятия версии и без сборки APK.**
+- **`NEEDS_REVIEW` (labels `needs-visual-review` / `needs-review`):** ставится после прохождения headless-проверок (`check-only`, `bot-test`, `GDScript lint`) и отправки превью Юрию. Если Юрий просит правки — возврат в `Draft` в той же ветке.
+- **`VERIFIED` (label `ready-to-merge`):** ставится только после одобрения Юрия и зелёных headless-проверок. Только на этом этапе (когда Юрий подтвердил завершение работы над PR) разрешено поднять `PATCH` + `version code` и собрать Android APK.
+- **`TERMINAL`:**
+  - `merged` — закрыт окончательно, никогда не переоткрывать (для продолжения создавать новый PR со ссылкой на предыдущий).
+  - `closed` (не смержен / отложен) — при возврате к задаче переоткрывать и продолжать.
 
-Visual previews: send to Yuri in WhatsApp/chat only, do not publish screenshots in public repo/PR. Do not bump version/build until Yuri says PR work finished.
+## 3. Визуальная проверка (Visual PR Check)
+- Для всех `ui`-изменений проверяй слои, тексты и вкладки во всех затронутых состояниях (включая соотношения сторон 16:9, 20:9 и 4:3; для статистики — модальное окно поверх активной клетки).
+- **Строгая приватность превью:** скриншоты и превью отправляй **только Юрию в чат / WhatsApp** с пояснениями. **Запрещено коммитить и публиковать скриншоты в публичный репозиторий или PR** (не использовать `docs/pr_previews/`).
 
-Все задания: сначала PR для учёта, чтобы проблема не потерялась; решение/merge/build по обсуждению.
+## 4. Автономность и GitHub Actions (`agent-ops`)
+- **Самостоятельно (в рамках workflow и ветки задачи):**
+  - Ветки `fix/*`, `chore/*`, `perf/*`, `refactor/*`, коммиты, push, автотесты (`check-only`, `bot-test`, `dice-audit`, `simulate`), исправление ошибок `GDScript lint`, обновление `BACKLOG.md` (раздел «Сделано»).
+  - Использование GitHub Actions (`workflow_dispatch` / push в `agent/**`, `staging/**`) как единого пакета операций (`create_pr`, `update_branch`, `merge_prs`, `run_tests_and_build`).
+  - Автономный merge в `main` разрешён для технических фиксов, прошедших все проверки; для финального релиза или задач со статусом `needs-review` требуется подтверждение Юрия.
+- **Обязательно спрашивать Юрия:**
+  - Релизы `MAJOR` / `MINOR` (не поднимать мажорную/минорную версию самостоятельно).
+  - Отложенный функционал `POSTPONED`: EOS (голосовой модуль `SpeechRecognizer` выведен из `POSTPONED` и находится в активной разработке).
+  - Глобальный рефакторинг, удаление модулей или изменение сетевого протокола.
+  - Изменение баланса (`game_model` / `balance_config`) без прямого указания.
+  - Сборки под Windows / macOS и создание `.zip` архивов (по умолчанию работаем только с Android).
 
-All tasks: first create PR for accounting so work is not forgotten; screenshots to Yuri in chat only, no public screenshots/APK/version bump unless Yuri confirms.
+## 5. Формат отчёта
+- Номер и ветка PR (новый или переоткрытый), категория (`label`) и текущий статус по State Machine.
+- Статус проверок CI (`GDScript lint`, автотесты) и время выполнения.
+- Версия / статус APK (после подтверждения PR) и краткий чек-лист, что проверить на телефоне.
 
-## Story management
-Каждая задача/PR относится к одной категории и получает GitHub label: `ui` (интерфейс/вёрстка/визуал), `engine` (движок/платформа/экспорт/производительность), `logic` (правила игры/механики/сеть/состояние), `wording` (тексты/i18n/формулировки). UI, engine, logic и wording вести отдельными историями/PR, не смешивать в одном PR без необходимости; будущие PR маркировать label категории при создании.
-
-PR duplicate prevention: before new PR search open and closed unmerged PRs/branches by keywords/files/task; if similar unfinished/closed exists reopen and continue its branch with comment, do not create new; new only if none or similar merged long ago. Report reopened # or new after duplicate check.
-
-PR duplicates: before new PR search open/closed unmerged similar; reopen and continue branch with comment instead of new; new only if none or old merged; report reopened # or new after check.
-
-PR State Machine: DRAFT wip iterative/preview no APK, reopen closed unmerged similar to Draft; NEEDS_REVIEW needs-visual-review/needs-review after preview/headless, user changes back Draft same branch; VERIFIED ready-to-merge only user approval+headless, merge user confirmation/autonomy; TERMINAL merged never reopen new PR link previous, closed unmerged postponed reopen on resume.
-PR state machine labels: wip = Draft, no APK; needs-visual-review / needs-review = awaiting Yuri review; ready-to-merge = Yuri approval + headless checks pass; merged = never reopen; closed/postponed = reopen and continue when task returns.
-GitHub Actions agent-ops: use workflow_dispatch/push agent/** staging/** as one approval package for create_pr/update_branch/merge_prs/run_tests_and_build; separate approval only final release/merge to main.
+## 6. Quality Gate: gdlint
+- Запрещено делать commit, push, создавать PR или собирать APK, пока код не пройдёт полную проверку линтером.
+- После любых правок в `.gd` файлах обязательно выполнить: `gdlint scripts addons`.
+- Нулевая терпимость: любой код возврата, отличный от 0 (включая `unused-variable`, `comparison-with-itself`, нарушения форматирования и любые другие ошибки/предупреждения), означает, что задача не выполнена.
+- При ошибках сначала исправить их все, повторно запустить `gdlint scripts addons`, убедиться в чистом выводе (0 problems found), и только после этого переходить к сборке Android APK и отправке изменений.
+- В финальном отчёте по каждой задаче обязательно приводить строку результата проверки `gdlint scripts addons` (подтверждение, что найдено 0 проблем).

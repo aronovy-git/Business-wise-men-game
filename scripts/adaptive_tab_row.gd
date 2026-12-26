@@ -18,7 +18,7 @@ func _init() -> void:
 	layout_direction = Control.LAYOUT_DIRECTION_LTR
 	add_theme_constant_override("separation", 4)
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left_button = _make_arrow("◀")
+	left_button = _make_arrow(-1)
 	add_child(left_button)
 	scroll = ScrollContainer.new()
 	scroll.name = "TabScroll"
@@ -34,7 +34,7 @@ func _init() -> void:
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.add_child(box)
-	right_button = _make_arrow("▶")
+	right_button = _make_arrow(1)
 	add_child(right_button)
 	left_button.pressed.connect(func() -> void: scroll_by(-1))
 	right_button.pressed.connect(func() -> void: scroll_by(1))
@@ -43,9 +43,15 @@ func _init() -> void:
 	scroll.resized.connect(_refresh)
 
 
-func _make_arrow(text: String) -> Button:
+func _make_arrow(direction: int) -> Button:
 	var b := Button.new()
-	b.text = text
+	b.text = ""
+	b.set_meta("arrow_direction", direction)
+	var polygon := Polygon2D.new()
+	polygon.name = "ArrowPolygon"
+	polygon.color = Color.html("#D9B86C")
+	polygon.polygon = PackedVector2Array([Vector2(26, 10), Vector2(14, 22), Vector2(26, 34)]) if direction < 0 else PackedVector2Array([Vector2(14, 10), Vector2(26, 22), Vector2(14, 34)])
+	b.add_child(polygon)
 	b.custom_minimum_size = Vector2(arrow_width, 44)
 	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	b.focus_mode = Control.FOCUS_NONE
@@ -145,3 +151,11 @@ func ensure_visible(tab: Control) -> void:
 		scroll_to(int(right - scroll.size.x))
 	else:
 		_update_arrows()
+
+func set_rtl(rtl: bool) -> void:
+	# Hebrew RTL: visual arrow direction flips, scroll semantics stay LTR.
+	for button in [left_button, right_button]:
+		var polygon := button.get_node_or_null("ArrowPolygon") as Polygon2D
+		if polygon != null:
+			polygon.scale.x = -1.0 if rtl else 1.0
+			polygon.position.x = 40.0 if rtl else 0.0
