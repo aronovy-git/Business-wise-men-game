@@ -14,6 +14,7 @@ extends Control
 ##   ручной ввод IP всегда работает как запасной вариант.
 
 const BotAI := preload("res://scripts/bot_ai.gd")
+const ConceptRules := preload("res://scripts/concept_rules.gd")
 const AdaptiveTabRow := preload("res://scripts/adaptive_tab_row.gd")
 const VoiceCommandControllerScript := preload("res://scripts/voice_command_controller.gd")
 const LobbyHubScript := preload("res://scripts/lobby_hub.gd")
@@ -8448,7 +8449,7 @@ func _refresh_sidebar() -> void:
 
 	if hud_resources_label != null and players.has(current_id):
 		var hp: Dictionary = players[current_id]
-		hud_resources_label.text = _bidi("%d %s · %s %d · %s %d\n%d %s (×%.1f) · %s %d/%d · %s" % [int(hp.get("money", 0)), _tr("coins"), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("lap_word"), int(hp.get("laps", 0)), total_laps, _skills_text(current_id)])
+		hud_resources_label.text = _bidi("%d %s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d · %s" % [int(hp.get("money", 0)), _tr("coins"), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps, _skills_text(current_id)])
 	_refresh_centre_card(current_id)
 	dice_label.visible = false
 	dice_label.text = ""
@@ -10378,12 +10379,7 @@ func _remap_player_id(old_id: int, new_id: int, token: String = "") -> bool:
 
 
 func _starting_morality_money(role: String) -> Array:
-	var morality := 26 if role == "sage" else 4
-	if weights_random_enabled:
-		morality = randi_range(_cfg_int("start_morality_righteous_min", 18), _cfg_int("start_morality_righteous_max", 30)) if role == "sage" else randi_range(_cfg_int("start_morality_businessman_min", 0), _cfg_int("start_morality_businessman_max", 8))
-	var budget := _cfg_int("start_budget", START_BUDGET)
-	var money := budget - _cfg_int("coins_per_morality", COINS_PER_MORALITY) * morality
-	return [morality, money]
+	return ConceptRules.start_values(role)
 
 
 func _add_player(peer_id: int, player_name: String, is_bot: bool, role: String, confession: String = "judaism") -> void:
@@ -10401,6 +10397,7 @@ func _add_player(peer_id: int, player_name: String, is_bot: bool, role: String, 
 		"confession": confession,
 		"money": int(start_values[1]),
 		"points": int(start_values[0]),
+		"joy": int(start_values[2]),
 		"position": 0,
 		"laps": 0,
 		"colour_index": player_order.size(),
@@ -10954,6 +10951,16 @@ func _begin_game() -> void:
 
 func _is_valid_turn(peer_id: int) -> bool:
 	return phase == "playing" and peer_id == _current_player_id() and players.has(peer_id) and not bool(players[peer_id].get("left", false))
+
+
+func _add_joy(peer_id: int, delta: int, source: String = "") -> void:
+	if not players.has(peer_id):
+		return
+	var before := int(players[peer_id].get("joy", 0))
+	players[peer_id]["joy"] = ConceptRules.clamp_joy(before + delta)
+	if int(players[peer_id]["joy"]) != before and not sim_fast:
+		_logger().debug("ECONOMY", "player=%d joy: %d -> %d (delta %+d, reason %s)" % [peer_id, before, int(players[peer_id]["joy"]), int(players[peer_id]["joy"]) - before, source])
+		_log_key("joy_change", [{"player": peer_id}, int(players[peer_id]["joy"]) - before, int(players[peer_id]["joy"])])
 
 
 func _add_points(peer_id: int, delta: int, source: String = "") -> void:
