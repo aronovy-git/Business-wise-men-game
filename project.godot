@@ -22,6 +22,7 @@ boot_splash/bg_color=Color(0.91, 0.95, 0.91, 1)
 
 [autoload]
 
+StartupDiagnostics="*res://scripts/startup_diagnostics.gd"
 GameLogger="*res://scripts/game_logger.gd"
 
 [physics]
