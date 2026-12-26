@@ -275,6 +275,8 @@ const STRINGS := {
 	"coins": ["монет", "מטבעות", "coins"],
 	"shares_word": ["акции", "מניות", "shares"],
 	"points_short": ["мудрость", "חוכמה", "wisdom"],
+	"joy_short": ["кайф", "סיפוק", "joy"],
+	"joy_change": ["%s: кайф %+s (теперь %s).", "%s: סיפוק %+s (כעת %s).", "%s: joy %+s (now %s)."],
 	"lap_word": ["круг", "סיבוב", "lap"],
 	"skills_word": ["навыки", "מיומנויות", "skills"],
 	"professions_word": ["профессии", "מקצועות", "professions"],
