@@ -2906,12 +2906,12 @@ func _layout_board_tiles() -> void:
 		var rect := _tile_rect(i)
 		var amount := clampf(float(_tile_expand_amounts.get(i, 1.0 if i == active_tile_index else 0.0)), 0.0, 1.0)
 		if amount > 0.01:
-			# v4.6: активная клетка 1.3x, выступает к центру, тень/золото-бирюза.
-			var grow := rect.size * 0.15 * amount
+			# Активная клетка 1.15x: слегка выступает внутрь, но не перекрывает хаб/предложение.
+			var grow := rect.size * 0.075 * amount
 			var to_centre := (Vector2(board_w, board_h) * 0.5 - rect.get_center()).normalized()
-			rect = Rect2(rect.position - grow + to_centre * grow.length() * 0.7, rect.size + grow * 2.0)
-			rect.position.x = clampf(rect.position.x, 0.0, maxf(board_w - rect.size.x, 0.0))
-			rect.position.y = clampf(rect.position.y, 0.0, maxf(board_h - rect.size.y, 0.0))
+			rect = Rect2(rect.position - grow + to_centre * grow.length() * 0.35, rect.size + grow * 2.0)
+			rect.position.x = clampf(rect.position.x, 2.0, maxf(board_w - rect.size.x - 2.0, 2.0))
+			rect.position.y = clampf(rect.position.y, 2.0, maxf(board_h - rect.size.y - 2.0, 2.0))
 		var panel: Panel = tile_panels[i]
 		panel.position = rect.position
 		panel.size = rect.size
@@ -3644,6 +3644,7 @@ func _build_game() -> void:
 	centre_board_hub = PanelContainer.new()
 	centre_board_hub.name = "CenterBoardHub"
 	centre_board_hub.clip_contents = true
+	centre_board_hub.z_index = 35  # хаб/журнал/предложение выше клеток периметра (z<=25)
 	board_container.add_child(centre_board_hub)  # Control parent: PanelContainer would stretch hub full-board
 	var centre_box := VBoxContainer.new()
 	centre_box.name = "CenterBoardHubBox"
@@ -3709,14 +3710,14 @@ func _build_game() -> void:
 	dice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	dice_label.clip_text = true
 	dice_label.custom_minimum_size = Vector2(58, 40)
-	dice_row.add_child(dice_label)
+	dice_label.visible = false  # результат броска только в центральной кнопке кубиков
 	# п.25: результат — нарисованные кубики с точками значений.
 	for face_ref in ["a", "b"]:
 		var face := DiceFace.new()
 		face.custom_minimum_size = Vector2(32, 32)
 		face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		face.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		dice_row.add_child(face)
+		face.visible = false  # грани результата рисует центральная кнопка
 		if face_ref == "a":
 			dice_face_a = face
 		else:
@@ -3891,7 +3892,7 @@ func _build_game() -> void:
 	var test_row := HBoxContainer.new()
 	test_row_ref = test_row
 	test_row.add_theme_constant_override("separation", 6)
-	test_row.visible = is_developer_mode()  # v4.3 п.7: только YURA
+	test_row.visible = false  # Тест 1/10 скрыты по умолчанию: живут в настройках разработчика
 	sidebar_quick_label = _make_label(_tr("short_actions") if _tr("short_actions") != "short_actions" else "Actions", 17)
 	sidebar_quick_label.visible = false
 	sidebar_quick_label.custom_minimum_size = Vector2.ZERO
@@ -3984,6 +3985,8 @@ func _build_game() -> void:
 	# обычных действий; получатель отвечает, предлагающий может отозвать.
 	trade_banner = PanelContainer.new()
 	trade_banner.visible = false
+	trade_banner.z_as_relative = false
+	trade_banner.z_index = 60  # предложение обмена строго выше клеток поля
 	centre_box.add_child(trade_banner)
 	var trade_banner_box := VBoxContainer.new()
 	trade_banner_box.add_theme_constant_override("separation", 6)
@@ -4579,6 +4582,10 @@ func _build_settings_overlay() -> void:
 	developer_tools_container.visible = is_developer_mode()
 	vbox.add_child(developer_tools_container)
 	developer_tools_container.add_child(_icon_caption("gear", _tr("developer_tools"), _tr("developer_tools"), 30.0, 20))
+	if test_row_ref != null and test_row_ref.get_parent() != developer_tools_container:
+		if test_row_ref.get_parent() != null:
+			test_row_ref.get_parent().remove_child(test_row_ref)
+		developer_tools_container.add_child(test_row_ref)
 	developer_tools_container.add_child(_make_label(_tr("log_level_title"), 19))
 	log_level_option = _make_option([["DEBUG", 0], ["INFO", 1], ["WARNING", 2], ["ERROR", 3]], 20, "table")
 	log_level_option.select(int(_logger().min_level))
@@ -6266,6 +6273,30 @@ func _build_buy_overlay() -> void:
 	buttons.add_child(skip_button)
 
 
+func _card_category(card_id: String, def: Dictionary) -> String:
+	# Схематичные карточки: негатив красный, духовное зелёное, бизнес золото/сталь.
+	if card_id in ["grey_scheme", "raider", "all_fixed"]:
+		return "negative"
+	if str(def.get("role", "")) == "sage":
+		return "spiritual"
+	if card_id in ["bank_friend", "accountant", "credit_line", "monopolist"]:
+		return "business_steel"
+	return "business_gold"
+
+
+func _card_palette(category: String) -> Dictionary:
+	# Три оттенка одного базового цвета: пастельный фон, насыщенная рамка, тёмная иконка/заголовок.
+	match category:
+		"negative":
+			return {"bg": Color.html("#F6D9D4"), "frame": Color.html("#B23A2E"), "ink": Color.html("#5E1710")}
+		"spiritual":
+			return {"bg": Color.html("#DCEEDD"), "frame": Color.html("#2E7D55"), "ink": Color.html("#123B27")}
+		"business_steel":
+			return {"bg": Color.html("#D9E4EE"), "frame": Color.html("#3D648C"), "ink": Color.html("#17324D")}
+		_:
+			return {"bg": Color.html("#F0E2C4"), "frame": Color.html("#B07D2B"), "ink": Color.html("#4D3410")}
+
+
 func _build_cards_overlay() -> void:
 	# п.50/51: магазин одноразовых карточек на круг.
 	cards_overlay = _build_overlay(Vector2(880, 660), true)
@@ -6305,11 +6336,17 @@ func _refresh_cards_overlay() -> void:
 		var price := _card_price(my_id, card_id)
 		var bought := _card_bought_this_lap(my_id, card_id)
 		var active := _card_active(my_id, card_id)
+		var palette := _card_palette(_card_category(card_id, def))
 		var plate_box := _plate(cards_box)
+		var plate := plate_box.get_parent() as PanelContainer
+		plate.remove_from_group("themed_plates")
+		plate.add_theme_stylebox_override("panel", _panel_style(palette["bg"], palette["frame"], 3, 12))
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 10)
 		plate_box.add_child(row)
-		row.add_child(_make_icon(str(def.get("icon", "briefcase")), 42.0, _tr("card_tip_" + card_id)))
+		var card_icon := _make_icon(str(def.get("icon", "briefcase")), 42.0, _tr("card_tip_" + card_id))
+		card_icon.set_icon(str(def.get("icon", "briefcase")), palette["ink"])
+		row.add_child(card_icon)
 		var state_text := ""
 		if active:
 			state_text = " · " + _tr("card_active")
@@ -6318,8 +6355,11 @@ func _refresh_cards_overlay() -> void:
 		var label := _make_label("%s%s\n%s" % [_tr("card_name_" + card_id), state_text, _tr("card_tip_" + card_id)], 17)
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		label.add_theme_color_override("font_color", palette["ink"])
 		row.add_child(label)
 		var buy_button := _make_button(_tr("ability_buy") % price, 18, not bought, "coin", _tr("card_tip_" + card_id))
+		buy_button.set_meta("accent_colour", "#" + (palette["frame"] as Color).to_html(false))
+		_style_button(buy_button)
 		buy_button.disabled = bought or money <= price
 		buy_button.pressed.connect(_on_card_pressed.bind(card_id))
 		row.add_child(buy_button)
@@ -7793,11 +7833,11 @@ func _apply_skin_chrome() -> void:
 func _stained_glow(tile: Dictionary) -> Color:
 	match str(tile.get("type", "")):
 		"enterprise":
-			return _skin_colour("#C8962E")  # янтарь
+			return _skin_colour("#B07D2B")  # золото-коричневый бизнес
 		"loss":
-			return _skin_colour("#A83838")  # рубин
+			return _skin_colour("#B23A2E")  # красный негатив
 		"start":
-			return _skin_colour("#2E689E")  # сапфир
+			return _skin_colour("#3D648C")  # синяя сталь
 		_:
 			return _skin_colour("#2E7D55")  # изумруд
 
@@ -7813,7 +7853,7 @@ func _update_stained_overlay() -> void:
 		return
 	var rect := _tile_rect(active_tile_index)
 	var glow := _stained_glow(tiles[active_tile_index])
-	var d := minf(rect.size.x, rect.size.y) * 1.35
+	var d := minf(rect.size.x, rect.size.y) * 1.15
 	var centre := rect.get_center()
 	stained_medallion.position = centre - Vector2(d, d) * 0.5
 	stained_medallion.size = Vector2(d, d)
@@ -8010,6 +8050,24 @@ func _sync_tokens() -> void:
 			initial.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			initial.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			token.add_child(initial)
+			for ring_i in range(2):
+				var ring := Panel.new()
+				ring.name = "ActiveRing%d" % ring_i
+				var inset := -4.0 - float(ring_i) * 4.0
+				ring.position = Vector2(inset, inset)
+				ring.size = Vector2(26.0 - inset * 2.0, 26.0 - inset * 2.0)
+				ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				ring.visible = false
+				var ring_style := StyleBoxFlat.new()
+				ring_style.bg_color = Color(0, 0, 0, 0)
+				ring_style.border_color = Color.html("#FFD873") if ring_i == 0 else Color(0.45, 0.95, 0.85, 0.85)
+				ring_style.set_border_width_all(2)
+				ring_style.set_corner_radius_all(int(ring.size.x * 0.5))
+				ring_style.corner_detail = 24
+				ring_style.shadow_color = Color(1.0, 0.85, 0.45, 0.75)
+				ring_style.shadow_size = 6
+				ring.add_theme_stylebox_override("panel", ring_style)
+				token.add_child(ring)
 			token_layer.add_child(token)
 			token_nodes[peer_id] = token
 			displayed_pos[peer_id] = int(player.get("position", 0))
@@ -8037,6 +8095,10 @@ func _sync_tokens() -> void:
 			style.corner_detail = 16
 			style.anti_aliasing = true
 			token.add_theme_stylebox_override("panel", style)
+		for ring_i in range(2):
+			var ring_node := token.get_node_or_null("ActiveRing%d" % ring_i) as Panel
+			if ring_node != null:
+				ring_node.visible = is_active_token
 		var initial_label := token.get_child(0) as Label
 		initial_label.text = _bidi(_display_short_name(peer_id))
 		initial_label.add_theme_font_size_override("font_size", 11 if initial_label.text.length() > 1 else 14)
@@ -8209,17 +8271,11 @@ func _refresh_sidebar() -> void:
 		var hp: Dictionary = players[current_id]
 		hud_resources_label.text = _bidi("%d %s · %s %d · %s %d\n%d %s (×%.1f) · %s %d/%d · %s" % [int(hp.get("money", 0)), _tr("coins"), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("lap_word"), int(hp.get("laps", 0)), total_laps, _skills_text(current_id)])
 	_refresh_centre_card(current_id)
-	var rolled := int(last_dice[0]) > 0
-	dice_label.visible = rolled
+	dice_label.visible = false
+	dice_label.text = ""
 	if dice_face_a != null:
-		dice_face_a.visible = rolled
-		dice_face_b.visible = rolled
-		dice_face_a.custom_minimum_size = Vector2(44, 44)
-		dice_face_b.custom_minimum_size = Vector2(44, 44)
-	if rolled:
-		dice_label.text = _bidi("= %d" % (int(last_dice[0]) + int(last_dice[1])))
-	else:
-		dice_label.text = ""  # v4.6: без блока «? + ?»
+		dice_face_a.visible = false
+		dice_face_b.visible = false
 	var face_bg := _theme_colour("panel")
 	var face_pip := _readable_on(face_bg)
 	if dice_face_a != null:
@@ -8336,32 +8392,98 @@ func _employer_display_name(employer_id: int) -> String:
 	return _display_name(employer_id)
 
 
+func _make_central_dice_result() -> Button:
+	# После броска центральная квадратная кнопка сама показывает две грани и сумму.
+	var result := _make_button("", 15, true, "", _tr("tip_roll"))
+	result.set_meta("square_dice", true)
+	result.set_meta("dice_result", true)
+	result.set_meta("accent_colour", "#2D5A43")
+	result.custom_minimum_size = Vector2(72, 72)
+	result.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	result.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	result.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_style_button(result)
+	var face_bg := _board_palette("bg_parchment")
+	var face_pip := _readable_on(face_bg)
+	for i in range(2):
+		var face := DiceFace.new()
+		face.position = Vector2(5.0 + float(i) * 34.0, 5.0)
+		face.size = Vector2(30, 30)
+		face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		face.set_value(int(last_dice[i]), face_bg, face_pip)
+		result.add_child(face)
+	var sum_label := _make_label("= %d" % (int(last_dice[0]) + int(last_dice[1])), 17)
+	sum_label.position = Vector2(0, 38)
+	sum_label.size = Vector2(72, 30)
+	sum_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sum_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	sum_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sum_label.add_theme_color_override("font_color", Color.html("#F5EFE0"))
+	result.add_child(sum_label)
+	return result
+
+
 func _action_row(buttons: Array) -> void:
+	# После броска результат остаётся в центральной кнопке до конца хода.
+	if has_rolled and int(last_dice[0]) > 0 and phase == "playing" and not test_run_active and (buttons.is_empty() or not bool(buttons[0].get_meta("square_dice", false))) and not bool(action_box.get_meta("dice_result_shown", false)):
+		action_box.set_meta("dice_result_shown", true)
+		buttons = [_make_central_dice_result()] + buttons
 	# Квадратные кубики по центру, остальные действия симметрично по бокам.
-	if buttons.size() >= 3 and bool(buttons[0].get_meta("square_dice", false)):
+	if buttons.size() >= 2 and bool(buttons[0].get_meta("square_dice", false)):
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 16)
 		row.alignment = BoxContainer.ALIGNMENT_CENTER
 		row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var left := VBoxContainer.new()
 		left.add_theme_constant_override("separation", 12)
-		left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		left.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		left.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var right := VBoxContainer.new()
-		right.add_theme_constant_override("separation", 8)
-		right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		right.add_theme_constant_override("separation", 12)
+		right.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		right.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(left)
 		row.add_child(buttons[0])
 		row.add_child(right)
-		for i in range(1, buttons.size()):
+		var side_count := mini(buttons.size() - 1, 4)
+		if side_count <= 2:
+			var spacer := Control.new()
+			spacer.custom_minimum_size = Vector2(97, 60)
+			left.add_child(spacer)
+		for i in range(1, side_count + 1):
 			var side_button: Button = buttons[i]
-			side_button.custom_minimum_size = Vector2(97, 60)  # золотое сечение 1:1.618
-			side_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			side_button.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			side_button.custom_minimum_size = Vector2(97, 60)  # все равны, золотое сечение 1:1.618
+			side_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			side_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			side_button.clip_text = false
-			side_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			(left if i % 2 == 1 else right).add_child(side_button)
+			side_button.autowrap_mode = TextServer.AUTOWRAP_WORD
+			side_button.add_theme_font_size_override("font_size", 14)
+			for state_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+				var sb := side_button.get_theme_stylebox(state_name).duplicate() as StyleBoxFlat
+				if sb != null:
+					sb.content_margin_left = 32.0
+					sb.content_margin_right = 4.0
+					side_button.add_theme_stylebox_override(state_name, sb)
+			for btn_child in side_button.get_children():
+				if btn_child is TileIcon:
+					(btn_child as TileIcon).size = Vector2(22, 22)
+					(btn_child as TileIcon).position = Vector2(5, -11)
+			if side_count <= 2:
+				right.add_child(side_button)
+			else:
+				(left if i % 2 == 1 else right).add_child(side_button)
 		_style_button(buttons[0])
 		action_box.add_child(row)
+		# Лишние действия (контракт/конец хода) — отдельной компактной строкой ниже.
+		for i in range(side_count + 1, buttons.size()):
+			var extra_row := HBoxContainer.new()
+			extra_row.alignment = BoxContainer.ALIGNMENT_CENTER
+			var extra: Button = buttons[i]
+			extra.custom_minimum_size = Vector2(160, 60)
+			extra.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			extra.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			extra_row.add_child(extra)
+			action_box.add_child(extra_row)
 		return
 	# v4.4: main action full width, secondary actions two per row.
 	var rows: Array = []
@@ -8443,11 +8565,12 @@ func _refresh_trade_banner(my_id: int) -> void:
 func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 	var my_money := int(players[my_id].get("money", 0)) if players.has(my_id) else 0
 	var my_employer := int(players[my_id].get("employer", 0)) if players.has(my_id) else 0
-	var action_sig := "%s|%d|%d|%s|%s|%d|%d|%s|%.2f|%.2f|%s|%s|%s|%s" % [phase, my_id, current_id, str(has_rolled), str(pending), my_money, my_employer, theme_name, contrast, brightness, str(test_run_active), board_theme, str(_ability_action_available(my_id)), _skills_text(my_id) + str(trade_offers) + str(satirical_mode) + str(_cards_of(my_id)) + str(int(players[my_id].get("points", 0)) if players.has(my_id) else 0)]
+	var action_sig := "%s|%d|%d|%s|%s|%d|%d|%s|%.2f|%.2f|%s|%s|%s|%s" % [phase, my_id, current_id, str(has_rolled) + str(last_dice), str(pending), my_money, my_employer, theme_name, contrast, brightness, str(test_run_active), board_theme, str(_ability_action_available(my_id)), _skills_text(my_id) + str(trade_offers) + str(satirical_mode) + str(_cards_of(my_id)) + str(int(players[my_id].get("points", 0)) if players.has(my_id) else 0)]
 	if action_sig == _action_signature:
 		return
 	_action_signature = action_sig
 	suppress_themed_register = true
+	action_box.set_meta("dice_result_shown", false)
 	for child in action_box.get_children():
 		child.queue_free()
 	if phase != "playing":
@@ -16365,7 +16488,10 @@ func _run_bot_self_test() -> void:
 	_on_board_panel_resized()
 	_refresh_board()
 	v451_ok = v451_ok and board_bg.visible and centre_board_hub.visible
+	var tiles451 := 0
 	for tp451 in tile_panels:
+		if (tp451 as Control).visible and _board_square_rect().encloses((tp451 as Control).get_rect().grow(2.0)):
+			tiles451 += 1
 		v451_ok = v451_ok and (tp451 as Control).visible and _board_square_rect().encloses((tp451 as Control).get_rect().grow(2.0))
 	var saved_test451 := test_run_active
 	test_run_active = true
@@ -16603,6 +16729,26 @@ func _run_bot_self_test() -> void:
 	if not board_theme_ok: print("BOT_TEST_BLOCK_FAIL board_theme_square_dice_manuscript")
 	ok = ok and board_theme_ok
 	checks.append("board_theme_square_dice_manuscript")
+	# Android UI fix: кубики в центре, предложение поверх клеток, компактные кнопки.
+	var android_ui_ok := not dice_label.visible and not dice_face_a.visible and not dice_face_b.visible
+	android_ui_ok = android_ui_ok and trade_banner.z_as_relative == false and trade_banner.z_index > 25
+	android_ui_ok = android_ui_ok and centre_board_hub.z_index > 25
+	android_ui_ok = android_ui_ok and test_row_ref.get_parent() == developer_tools_container
+	var result_button := _make_central_dice_result()
+	var result_ok := bool(result_button.get_meta("dice_result", false)) and result_button.custom_minimum_size == Vector2(72, 72) and result_button.get_child_count() >= 3
+	android_ui_ok = android_ui_ok and result_ok
+	result_button.queue_free()
+	_set_active_tile(15, false)
+	await get_tree().process_frame
+	var base_rect := _tile_rect(15)
+	android_ui_ok = android_ui_ok and tile_panels[15].size.x <= base_rect.size.x * 1.16 and tile_panels[15].size.y <= base_rect.size.y * 1.16
+	if token_nodes.has(1):
+		var ring0 := token_nodes[1].get_node_or_null("ActiveRing0") as Panel
+		var ring1 := token_nodes[1].get_node_or_null("ActiveRing1") as Panel
+		android_ui_ok = android_ui_ok and ring0 != null and ring1 != null
+	if not android_ui_ok: print("BOT_TEST_BLOCK_FAIL android_ui_dice_trade_buttons dicevis=", dice_label.visible, "/", dice_face_a.visible, " tradez=", trade_banner.z_index, "/", trade_banner.z_as_relative, " hubz=", centre_board_hub.z_index, " testparent=", test_row_ref.get_parent().name if test_row_ref.get_parent() != null else "null", " tile=", tile_panels[15].size, " base=", base_rect.size, " token1=", token_nodes.has(1), " result_ok=", result_ok)
+	ok = ok and android_ui_ok
+	checks.append("android_ui_dice_trade_buttons")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
@@ -17156,6 +17302,12 @@ func _run_screenshot() -> void:
 	game_img.save_png("user://screenshot-game.png")
 	if "--screenshot-ref" in OS.get_cmdline_user_args():
 		_apply_board_skin("stained_track")
+		has_rolled = true
+		last_dice = [5, 6]
+		trade_offers = [{"id": 999, "proposer": int(player_order[1]), "recipient": 1, "give_tile": 21, "give_amount": 100, "get_tile": 15, "get_amount": 100, "cash": 50}]
+		_action_signature = ""
+		_players_signature = ""
+		_refresh_ui()
 		_set_active_tile(15, false)
 		_refresh_board()
 		_on_board_panel_resized()
@@ -17163,6 +17315,18 @@ func _run_screenshot() -> void:
 		await RenderingServer.frame_post_draw
 		game_img = get_viewport().get_texture().get_image()
 		game_img.save_png("user://screenshot-ref-%s.png" % ("portrait" if "--ref-portrait" in OS.get_cmdline_user_args() else "landscape"))
+		_open_cards_overlay()
+		await get_tree().create_timer(0.3).timeout
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("user://screenshot-cards.png")
+		cards_overlay.visible = false
+		players[1]["role"] = "businessman"
+		_open_cards_overlay()
+		await get_tree().create_timer(0.3).timeout
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("user://screenshot-cards-business.png")
+		cards_overlay.visible = false
+		players[1]["role"] = "sage"
 		print("REF_CHILDREN ", centre_board_hub.get_child(0).get_children().map(func(c): return [c.name,c.size,c.visible,c.get_combined_minimum_size()]))
 		print("REF_SCREENSHOT ", game_img.get_size(), " board=", board_w, "x", board_h, " sidebar_visible=", right_sidebar.visible, " hub=", centre_board_hub.size, " hubmin=", centre_board_hub.get_combined_minimum_size(), " boxmin=", centre_board_hub.get_child(0).get_combined_minimum_size(), " centre_rect=", _centre_panel_rect())
 		get_tree().quit()
