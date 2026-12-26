@@ -1,0 +1,65 @@
+{
+  "version": "v0.3-balanced-nis",
+  "economy_currency": "NIS",
+  "laps_total": 10,
+  "morality_max": 60,
+  "starting_stats": {
+    "tzaddik": {
+      "money": 14000,
+      "morality": 18,
+      "joy": 6
+    },
+    "businessman": {
+      "money": 42000,
+      "morality": 4,
+      "joy": 6
+    }
+  },
+  "joy_modifiers": {
+    "negative_joy_income_multiplier": 0.65,
+    "high_joy_threshold": 15,
+    "high_joy_income_multiplier": 1.15,
+    "lap_decay": 2,
+    "free_recovery_when_negative": 3
+  },
+  "tiles": {
+    "business": {
+      "asset_cost": 18000,
+      "asset_yield": 2600,
+      "base_income": 2200,
+      "businessman_bonus_mult": 1.18,
+      "morality_cost": 1,
+      "joy_cost": 1
+    },
+    "moral": {
+      "donation_cost": 2000,
+      "morality_gain_base": 3,
+      "tzaddik_bonus_morality": 1,
+      "joy_gain": 3
+    },
+    "leisure": {
+      "cost": 1200,
+      "joy_gain": 4
+    },
+    "negative": {
+      "base_penalty": 3500,
+      "penalty_per_lap": 450,
+      "joy_loss": 3,
+      "morality_cancel_step": 10
+    }
+  },
+  "end_of_lap": {
+    "salary": 13500,
+    "tithe_rate": 0.1,
+    "tithe_morality_gain": 3,
+    "tithe_joy_gain": 2
+  },
+  "scoring_weights": {
+    "money_per_1000": 1.0,
+    "morality_point": 2.2,
+    "joy_point": 1.2
+  },
+  "lap_events": {
+    "trigger_probability": 0.7
+  }
+}

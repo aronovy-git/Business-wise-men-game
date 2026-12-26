@@ -1,0 +1,414 @@
+{
+  "trigger_probability": 0.7,
+  "events": [
+    {
+      "id": "lap_money_01",
+      "category": "money",
+      "polarity": "positive",
+      "weight": 1,
+      "effects": {
+        "money": 6000
+      },
+      "text_key": "lap_event:lap_money_01:text"
+    },
+    {
+      "id": "lap_money_02",
+      "category": "money",
+      "polarity": "positive",
+      "weight": 1,
+      "effects": {
+        "money": 4000,
+        "joy": 2
+      },
+      "text_key": "lap_event:lap_money_02:text"
+    },
+    {
+      "id": "lap_money_03",
+      "category": "money",
+      "polarity": "negative",
+      "weight": 1,
+      "effects": {
+        "money": -4500
+      },
+      "text_key": "lap_event:lap_money_03:text"
+    },
+    {
+      "id": "lap_money_04",
+      "category": "money",
+      "polarity": "negative",
+      "weight": 1,
+      "effects": {
+        "money": -3000,
+        "joy": -2
+      },
+      "text_key": "lap_event:lap_money_04:text"
+    },
+    {
+      "id": "lap_money_05",
+      "category": "money",
+      "polarity": "positive",
+      "weight": 1,
+      "effects": {
+        "money": 2500
+      },
+      "choice": {
+        "accept": {
+          "effects": {
+            "money": 7000,
+            "morality": -3
+          },
+          "accept_key": "lap_event:lap_money_05:accept"
+        },
+        "decline": {
+          "effects": {
+            "money": 2500,
+            "morality": 2
+          },
+          "decline_key": "lap_event:lap_money_05:decline"
+        }
+      },
+      "text_key": "lap_event:lap_money_05:text"
+    },
+    {
+      "id": "lap_money_06",
+      "category": "money",
+      "polarity": "negative",
+      "weight": 1,
+      "effects": {
+        "money": -6000
+      },
+      "choice": {
+        "accept": {
+          "effects": {
+            "money": -2000,
+            "joy": -3
+          },
+          "accept_key": "lap_event:lap_money_06:accept"
+        },
+        "decline": {
+          "effects": {
+            "money": -6000,
+            "joy": 1
+          },
+          "decline_key": "lap_event:lap_money_06:decline"
+        }
+      },
+      "text_key": "lap_event:lap_money_06:text"
+    },
+    {
+      "id": "lap_money_07",
+      "category": "money",
+      "polarity": "positive",
+      "weight": 1,
+      "effects": {
+        "money": 3500,
+        "morality": 1
+      },
+      "text_key": "lap_event:lap_money_07:text"
+    },
+    {
+      "id": "lap_money_08",
+      "category": "money",
+      "polarity": "negative",
+      "weight": 1,
+      "effects": {
+        "money": -2500
+      },
+      "text_key": "lap_event:lap_money_08:text"
+    },
+    {
+      "id": "lap_money_09",
+      "category": "money",
+      "polarity": "positive",
+      "weight": 1,
+      "effects": {
+        "money": 5000,
+        "joy": -2
+      },
+      "text_key": "lap_event:lap_money_09:text"
+    },
+    {
+      "id": "lap_money_10",
+      "category": "money",
+      "polarity": "negative",
+      "weight": 1,
+      "effects": {
+        "money": -3500,
+        "morality": 2
+      },
+      "text_key": "lap_event:lap_money_10:text"
+    },
+    {
+      "id": "lap_morality_11",
+      "category": "morality",
+      "polarity": "positive",
+      "weight": 1,
+      "effects": {
+        "morality": 4,
+        "joy": 2
+      },
+      "text_key": "lap_event:lap_morality_11:text"
+    },
+    {
+      "id": "lap_morality_12",
+      "category": "morality",
+      "polarity": "positive",
+      "weight": 1,
+      "effects": {
+        "morality": 3
+      },
+      "text_key": "lap_event:lap_morality_12:text"
+    },
+    {
+      "id": "lap_morality_13",
+      "category": "morality",
+      "polarity": "negative",
+      "weight": 1,
+      "effects": {
+        "morality": -3,
+        "joy": -2
+      },
+      "text_key": "lap_event:lap_morality_13:text"
+    },
+    {
+      "id": "lap_morality_14",
+      "category": "morality",
+      "polarity": "negative",
+      "weight": 1,
+      "effects": {
+        "morality": -2
+      },
+      "text_key": "lap_event:lap_morality_14:text"
+    },
+    {
+      "id": "lap_morality_15",
+      "category": "morality",
+      "polarity": "positive",
+      "weight": 1,
+      "effects": {
+        "morality": 2
+      },
+      "choice": {
+        "accept": {
+          "effects": {
+            "money": -3000,
+            "morality": 5,
+            "joy": 2
+          },
+          "accept_key": "lap_event:lap_morality_15:accept"
+        },
+        "decline": {
+          "effects": {
+            "morality": 1
+          },
+          "decline_key": "lap_event:lap_morality_15:decline"
+        }
+      },
+      "text_key": "lap_event:lap_morality_15:text"
+    },
+    {
+      "id": "lap_morality_16",
+      "category": "morality",
+      "polarity": "negative",
+      "weight": 1,
+      "effects": {
+        "morality": -2
+      },
+      "choice": {
+        "accept": {
+          "effects": {
+            "money": 5000,
+            "morality": -5
+          },
+          "accept_key": "lap_event:lap_morality_16:accept"
+        },
+        "decline": {
+          "effects": {
+            "morality": 2,
+            "joy": -1
+          },
+          "decline_key": "lap_event:lap_morality_16:decline"
+        }
+      },
+      "text_key": "lap_event:lap_morality_16:text"
+    },
+    {
+      "id": "lap_morality_17",
+      "category": "morality",
+      "polarity": "positive",
+      "weight": 1,
+      "effects": {
+        "morality": 3,
+        "joy": 3
+      },
+      "text_key": "lap_event:lap_morality_17:text"
+    },
+    {
+      "id": "lap_morality_18",
+      "category": "morality",
+      "polarity": "negative",
+      "weight": 1,
+      "effects": {
+        "morality": -4
+      },
+      "text_key": "lap_event:lap_morality_18:text"
+    },
+    {
+      "id": "lap_morality_19",
+      "category": "morality",
+      "polarity": "positive",
+      "weight": 1,
+      "effects": {
+        "morality": 2,
+        "money": -1000
+      },
+      "text_key": "lap_event:lap_morality_19:text"
+    },
+    {
+      "id": "lap_morality_20",
+      "category": "morality",
+      "polarity": "negative",
+      "weight": 1,
+      "effects": {
+        "morality": -2,
+        "joy": -3
+      },
+      "text_key": "lap_event:lap_morality_20:text"
+    },
+    {
+      "id": "lap_joy_21",
+      "category": "joy",
+      "polarity": "positive",
+      "weight": 1,
+      "effects": {
+        "joy": 6
+      },
+      "text_key": "lap_event:lap_joy_21:text"
+    },
+    {
+      "id": "lap_joy_22",
+      "category": "joy",
+      "polarity": "positive",
+      "weight": 1,
+      "effects": {
+        "joy": 5,
+        "money": -800
+      },
+      "text_key": "lap_event:lap_joy_22:text"
+    },
+    {
+      "id": "lap_joy_23",
+      "category": "joy",
+      "polarity": "negative",
+      "weight": 1,
+      "effects": {
+        "joy": -6
+      },
+      "text_key": "lap_event:lap_joy_23:text"
+    },
+    {
+      "id": "lap_joy_24",
+      "category": "joy",
+      "polarity": "negative",
+      "weight": 1,
+      "effects": {
+        "joy": -5,
+        "money": -1000
+      },
+      "text_key": "lap_event:lap_joy_24:text"
+    },
+    {
+      "id": "lap_joy_25",
+      "category": "joy",
+      "polarity": "positive",
+      "weight": 1,
+      "effects": {
+        "joy": 4
+      },
+      "choice": {
+        "accept": {
+          "effects": {
+            "money": -2500,
+            "joy": 9
+          },
+          "accept_key": "lap_event:lap_joy_25:accept"
+        },
+        "decline": {
+          "effects": {
+            "joy": 4
+          },
+          "decline_key": "lap_event:lap_joy_25:decline"
+        }
+      },
+      "text_key": "lap_event:lap_joy_25:text"
+    },
+    {
+      "id": "lap_joy_26",
+      "category": "joy",
+      "polarity": "negative",
+      "weight": 1,
+      "effects": {
+        "joy": -4
+      },
+      "choice": {
+        "accept": {
+          "effects": {
+            "money": 4000,
+            "joy": -8
+          },
+          "accept_key": "lap_event:lap_joy_26:accept"
+        },
+        "decline": {
+          "effects": {
+            "joy": -2,
+            "morality": 2
+          },
+          "decline_key": "lap_event:lap_joy_26:decline"
+        }
+      },
+      "text_key": "lap_event:lap_joy_26:text"
+    },
+    {
+      "id": "lap_joy_27",
+      "category": "joy",
+      "polarity": "positive",
+      "weight": 1,
+      "effects": {
+        "joy": 5,
+        "morality": 1
+      },
+      "text_key": "lap_event:lap_joy_27:text"
+    },
+    {
+      "id": "lap_joy_28",
+      "category": "joy",
+      "polarity": "negative",
+      "weight": 1,
+      "effects": {
+        "joy": -4
+      },
+      "text_key": "lap_event:lap_joy_28:text"
+    },
+    {
+      "id": "lap_joy_29",
+      "category": "joy",
+      "polarity": "positive",
+      "weight": 1,
+      "effects": {
+        "joy": 7,
+        "morality": 1
+      },
+      "text_key": "lap_event:lap_joy_29:text"
+    },
+    {
+      "id": "lap_joy_30",
+      "category": "joy",
+      "polarity": "negative",
+      "weight": 1,
+      "effects": {
+        "joy": -7
+      },
+      "text_key": "lap_event:lap_joy_30:text"
+    }
+  ]
+}
