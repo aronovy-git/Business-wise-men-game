@@ -8817,12 +8817,20 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 			action_title.text = _bidi(_tr("mitzvah_only_tile") % _tile_name(int(pending.get("tile", 0))))
 			var only := _make_button(_tr("short_mitzvah") + " +%d–%d" % [5 + role_bonus, 7 + role_bonus], 20, true, "angel", _tr("tip_mitzvah"))
 			only.set_meta("central_action", true)
+			var block_reason := ConceptRules.joy_block_reason(int(players[my_id].get("joy", 0)), int(pending.get("tile", 0)))
+			if block_reason != "":
+				only.disabled = true
+				only.tooltip_text = _bidi(_tr(block_reason))
 			only.pressed.connect(_on_action_choice_pressed.bind("mitzvah"))
 			_action_row([only])
 			return
 		action_title.text = _bidi(_tr("enterprise_choice") % [_tile_name(int(pending.get("tile", 0))), _enterprise_value(int(pending.get("tile", 0))), int(tile.get("stake", 0))])
 		var mitzvah := _make_button(_tr("short_mitzvah") + " +%d–%d" % [4 + role_bonus, 6 + role_bonus], 20, true, "angel", _tr("tip_mitzvah"))
 		mitzvah.set_meta("central_action", true)
+		var block_reason2 := ConceptRules.joy_block_reason(int(players[my_id].get("joy", 0)), int(pending.get("tile", 0)))
+		if block_reason2 != "":
+			mitzvah.disabled = true
+			mitzvah.tooltip_text = _bidi(_tr(block_reason2))
 		mitzvah.pressed.connect(_on_action_choice_pressed.bind("mitzvah"))
 		var business_text := _tr("business_shares")
 		if _majority_owner(int(pending.get("tile", 0))) == my_id:
@@ -11322,6 +11330,7 @@ func _host_roll(peer_id: int) -> void:
 		var start_bonus := _rand_int_range(_cfg_int("pass_start_bonus_min", 220), _cfg_int("pass_start_bonus_max", 300), _cfg_int("pass_start_bonus", PASS_START_BONUS))
 		_add_money(peer_id, start_bonus, "money_start_in")
 		_add_points(peer_id, _cfg_int("pass_start_morality", 2), "start")
+		_add_joy(peer_id, 5, "lap")
 		players[peer_id]["donation_lap_value"] = 0
 		var tithe_bonus := int(players[peer_id].get("pending_tithe_bonus", 0))
 		if tithe_bonus > 0:
@@ -11367,6 +11376,7 @@ func _pay_dividends(peer_id: int) -> int:
 		_add_money(peer_id, dividend, "money_dividends_in")
 		_banker_commission(peer_id, dividend, "dividends")
 		stats["dividends"] = int(stats["dividends"]) + dividend
+		_add_joy(peer_id, 3, "dividends")
 		_log_key("dividends", [{"player": peer_id}, dividend, "%.1f" % (rate * 100.0), _share_value(peer_id)])
 	_update_choice_queues()
 	return dividend
@@ -12000,6 +12010,19 @@ func _host_choose_action(peer_id: int, choice: String) -> void:
 	if choice == "business" and str(tile.get("type", "")) != "enterprise":
 		return  # на клетках только заповедей бизнеса нет
 	if choice == "mitzvah":
+		var joy_block := ConceptRules.joy_block_reason(int(players[peer_id].get("joy", 0)), tile_index)
+		if joy_block != "":
+			_log_key("joy_blocked", [{"player": peer_id}, {"tile": tile_index}])
+			_broadcast_state()
+			return
+		if tile_index in ConceptRules.LEISURE_TILES:
+			pending = {}
+			var leisure_cost := 400 if tile_index == 15 else 3500
+			_add_money(peer_id, -leisure_cost, "money_events_out")
+			_add_joy(peer_id, 10 if tile_index == 15 else 25, "leisure")
+			_after_action(peer_id)
+			_broadcast_state()
+			return
 		if str(tile.get("skill", "")) != "" and randf() < event_chance:
 			pending = {}
 			_resolve_mitzvah_event(peer_id, tile_index)
@@ -12061,7 +12084,7 @@ func _apply_business(peer_id: int, rolled_pct: int, stake: int, tile_index: int 
 		_add_points(peer_id, -grey_drop, "cards")
 		_log_key("card_grey_scheme", [{"player": peer_id}, grey_drop])
 	var coeff := _player_coefficient(peer_id)
-	var gross := int(round(float(stake) * float(pct_int) / 100.0 * coeff))
+	var gross := int(round(float(stake) * float(pct_int) / 100.0 * coeff * ConceptRules.joy_business_coeff(int(players[peer_id].get("joy", 0)))))
 	if gross > 0 and str(players[peer_id].get("role", "")) == "businessman":
 		gross = int(round(float(gross) * _cfg_float("businessman_profit_bonus", 1.5)))  # бонус Бизнесмена к прибыли +50% (п.49 калибровка)
 	if _is_ceo(peer_id):
@@ -12217,6 +12240,8 @@ func _host_answer(peer_id: int, answer_index: int) -> void:
 		if _card_active(peer_id, "all_fixed"):
 			gain = 0  # п.50: очки не растут
 		var split := _add_mitzvah_points(peer_id, gain)
+		if answered_tile in ConceptRules.STUDY_TILES:
+			_add_joy(peer_id, 5, "study")
 		_queue_narration("narr_answer_correct_detail", [{"player": peer_id}, {"q_chosen": [q_confession, q_index, answer_index]}, gain])
 		if employer_id != 0:
 			_log_key("answer_correct_contract", [{"player": peer_id}, gain, {"player": peer_id}, int(split[0]), {"employer": employer_id}, int(split[1]), {"q_explain": [q_confession, q_index]}])
@@ -12520,6 +12545,8 @@ func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -
 	if share_amount > 0:
 		_set_shares(peer_id, tile_index, _shares_of(peer_id, tile_index) - share_amount)
 	_add_points(peer_id, points_gain, "donations")
+	if cash >= 200:
+		_add_joy(peer_id, 8, "mitzvah")
 	players[peer_id]["donation_lap_value"] = int(players[peer_id].get("donation_lap_value", 0)) + points_value
 	stats["donations"] = int(stats.get("donations", 0)) + 1
 	stats["donation_value"] = int(stats.get("donation_value", 0)) + total_value
