@@ -8449,7 +8449,9 @@ func _refresh_sidebar() -> void:
 
 	if hud_resources_label != null and players.has(current_id):
 		var hp: Dictionary = players[current_id]
-		hud_resources_label.text = _bidi("%d %s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d · %s" % [int(hp.get("money", 0)), _tr("coins"), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps, _skills_text(current_id)])
+		hud_resources_label.text = _bidi("%s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d · %s" % [ConceptRules.format_money(int(hp.get("money", 0))), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps, _skills_text(current_id)])
+		if false:
+			hud_resources_label.text = _bidi("%d %s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d · %s" % [int(hp.get("money", 0)), _tr("coins"), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps, _skills_text(current_id)])
 	_refresh_centre_card(current_id)
 	dice_label.visible = false
 	dice_label.text = ""

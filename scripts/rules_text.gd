@@ -255,6 +255,12 @@ static func rules_for(lang: String, satirical: bool = false, path_id: String = "
 		"he": "\n\nהדרך שלך: %s. מקום הדרך: %s. המנחה: %s. פעולת הדרך: %s. הצדקה של הדרך: %s.",
 		"en": "\n\nYOUR PATH: %s. Path place: %s. Mentor: %s. Path action: %s. Path charity: %s.",
 	}
+	var concept_note := {
+		"ru": "\n\nКОНЦЕПТ: Праведник — Мораль 20, 5 000 ₪, Кайф +10; Бизнесмен — Мораль 2, 80 000 ₪, Кайф 0. Кайф −50…+100: ниже нуля отдых и учёба заблокированы, бизнес слабее; кафе −400 ₪/+10, гостиница −3 500 ₪/+25, учёба +5, доброе дело +8, круг +5, дивиденды +3. Духовный щит: 1d6, штраф отменяется при броске не выше порога Морали (50+ — полный иммунитет). Израиль ₪ по умолчанию: зарплата 12 000–15 000 ₪, предприятия 50 000–505 000 ₪.",
+		"he": "\n\nקונספט: צדיק — מוסר 20, 5 000 ₪, סיפוק +10; איש עסקים — מוסר 2, 80 000 ₪, סיפוק 0. סיפוק −50…+100: מתחת לאפס מנוחה ולימוד חסומים. מגן רוחני 1d6 לפי המוסר, מ-50 חסינות מלאה. ישראל ₪ כברירת מחדל.",
+		"en": "\n\nCONCEPT: Righteous Morality 20, 5 000 ₪, Joy +10; Businessman Morality 2, 80 000 ₪, Joy 0. Joy -50..+100 blocks leisure/study below zero. Spiritual shield 1d6 by Morality, full immunity at 50+. Israel ILS by default.",
+	}
+	text += str(concept_note.get(lang, concept_note["ru"]))
 	text += str(path_note.get(lang, path_note["ru"])) % [
 		I18n.tr_path("path_name", path_id, lang),
 		I18n.tr_path("path_place", path_id, lang),
