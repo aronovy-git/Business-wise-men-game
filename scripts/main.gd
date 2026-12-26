@@ -28,8 +28,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "4.7.4"
-const GAME_VERSION_CODE := 49
+const GAME_VERSION := "4.7.5"
+const GAME_VERSION_CODE := 50
 # п.47: адрес маленького файла последней версии (JSON или текст вида
 # "1.24 https://.../wifi-board-game-debug.apk"). Пусто = проверка
 # выключена и игра работает полностью офлайн; родитель при каждой
@@ -154,7 +154,7 @@ const THEMES := {
 	# v4.2: Нео-Монополия / премиальный финтех. Стеклянные панели
 	# реализуются полупрозрачной заливкой + тонкой рамкой + тенью:
 	# настоящее размытие фона в Compatibility renderer недоступно.
-	"neo": {"name": "Нео-Монополия", "bg": "#0D1117", "panel": "#161B22", "centre": "#0D1117", "tile": "#161B22", "text": "#E6EDF3", "accent": "#2EA043", "accent2": "#D4A72C", "accent_pressed": "#1B8A5A", "border": "#2A3441", "secondary": "#30363D", "tile_business": "#388BFD", "tile_mitzvah": "#1B8A5A", "tile_penalty": "#D9531E", "tile_start": "#2EA043", "radius": 8, "panel_alpha": 1.0},
+	"neo": {"name": "Нео-Монополия", "bg": "#121619", "panel": "#1B2226", "centre": "#121619", "tile": "#232B30", "text": "#E6EDF3", "accent": "#2EA043", "accent2": "#D4A72C", "accent_pressed": "#1B8A5A", "border": "#2A3441", "secondary": "#30363D", "tile_business": "#388BFD", "tile_mitzvah": "#1B8A5A", "tile_penalty": "#D9531E", "tile_start": "#2EA043", "radius": 8, "panel_alpha": 1.0},
 	# v4.2: Восточная миниатюра и пергамент.
 	"parchment": {"name": "Пергамент", "bg": "#2B2118", "panel": "#F5EEDB", "centre": "#EFE3C8", "tile": "#F8F1DE", "text": "#2C221E", "bg_text": "#F5EEDB", "accent": "#4A6B53", "accent2": "#B8860B", "accent_pressed": "#38523F", "border": "#B8860B", "secondary": "#E7DCC0", "tile_business": "#B8860B", "tile_mitzvah": "#4A6B53", "tile_penalty": "#A65A3E", "tile_start": "#4A6B53", "radius": 10, "panel_alpha": 1.0},
 }
@@ -244,6 +244,7 @@ var stats_tabs_box: HBoxContainer = null
 var stats_tabs_row = null  # AdaptiveTabRow: прокрутка+стрелки вкладок статистики
 var board_layer: CanvasLayer = null  # v4.5.4: поле/лобби, layer=1
 var modal_layer: CanvasLayer = null  # v4.5.4: все модальные окна, layer=10
+var developer_layer: CanvasLayer = null  # YURA test buttons, layer=20 above modals
 var stats_tab_buttons: Array[Button] = []
 var stats_outer: VBoxContainer = null
 var stats_header_box: VBoxContainer = null
@@ -308,7 +309,7 @@ var board_theme_option: OptionButton = null
 var board_themes: Dictionary = {}
 const BOARD_THEME_ORDER := ["classic_parchment", "emerald_manuscript", "night_sapphire", "ruby_velvet"]
 const BOARD_THEME_FALLBACK := {
-	"classic_parchment": {"bg_arena": "#1B201E", "bg_tile": "#262D2A", "bg_parchment": "#E8DEC3", "text": "#231A10", "icon_primary_color": "#7A5A24", "icon_accent_color": "#F3D98B", "trim_gold_color": "#B89F6D", "glow_color": "#D9B86C", "button_primary": "#2D5A43", "button_secondary": "#2B5B84", "button_danger": "#B8532A"},
+	"classic_parchment": {"bg_arena": "#121619", "bg_tile": "#232B30", "bg_parchment": "#F4EFE6", "text": "#231A10", "icon_primary_color": "#7A5A24", "icon_accent_color": "#F3D98B", "trim_gold_color": "#B89F6D", "glow_color": "#D9B86C", "button_primary": "#2D5A43", "button_secondary": "#2B5B84", "button_danger": "#B8532A"},
 	"emerald_manuscript": {"bg_arena": "#0D2118", "bg_tile": "#173528", "bg_parchment": "#DDE8C8", "text": "#10251A", "icon_primary_color": "#14532D", "icon_accent_color": "#B7E4C7", "trim_gold_color": "#8FAE5D", "glow_color": "#52B788", "button_primary": "#1B6B4A", "button_secondary": "#256D85", "button_danger": "#A44A2A"},
 	"night_sapphire": {"bg_arena": "#0B1628", "bg_tile": "#162A47", "bg_parchment": "#DCE8F5", "text": "#101E33", "icon_primary_color": "#1D4E89", "icon_accent_color": "#BDE0FE", "trim_gold_color": "#7FA8C9", "glow_color": "#4CC9F0", "button_primary": "#145DA0", "button_secondary": "#2A6F97", "button_danger": "#9D3B54"},
 	"ruby_velvet": {"bg_arena": "#260D16", "bg_tile": "#3D1624", "bg_parchment": "#F0DCC8", "text": "#2B1018", "icon_primary_color": "#7F1D3A", "icon_accent_color": "#FFC8A2", "trim_gold_color": "#C08A5A", "glow_color": "#E85D75", "button_primary": "#7F1D3A", "button_secondary": "#5B3A8E", "button_danger": "#B23A2E"},
@@ -329,6 +330,9 @@ var top_hud: PanelContainer = null  # v4.4 Top HUD Bar
 var right_sidebar: VBoxContainer = null  # v4.4 RightSidebar (journal/quick/professions)
 var centre_board_hub: PanelContainer = null  # v4.4 CenterBoardHub inside board
 var hud_resources_label: Label = null
+var hud_stat_labels: Array = []  # 4 HUD pills: wallet/shares/wisdom/joy
+var hud_counter_buttons: Array = []  # right counters: collection/upgrades
+var centre_card_plate: PanelContainer = null
 var sidebar_journal_label: Label = null
 var sidebar_quick_label: Label = null
 var sidebar_professions_label: Label = null
@@ -1730,6 +1734,9 @@ func is_developer_mode() -> bool:
 
 func _refresh_developer_tools() -> void:
 	var dev := is_developer_mode()
+	_ensure_canvas_layers()
+	if developer_layer != null:
+		developer_layer.visible = dev
 	if developer_tools_container != null:
 		developer_tools_container.visible = dev
 	if test_row_ref != null:
@@ -1848,6 +1855,7 @@ func _on_language_selected(index: int) -> void:
 	_top_tabs_ready = false  # только полная перестройка языка создаёт новый пул
 	board_layer = null
 	modal_layer = null
+	developer_layer = null
 	stats_tab_buttons.clear()
 	tile_labels.clear()
 	tile_detail_labels.clear()
@@ -2426,7 +2434,7 @@ func _apply_theme() -> void:
 	_token_style_keys.clear()
 	if bg_rect == null:
 		return
-	bg_rect.color = _theme_colour("bg")
+	bg_rect.color = Color.html("#121619")
 	themed_labels = themed_labels.filter(func(l): return is_instance_valid(l))
 	for label in themed_labels:
 		label.add_theme_color_override("font_color", _theme_colour("bg_text") if bool(label.get_meta("on_bg", false)) and _theme_dict().has("bg_text") else _theme_colour("text"))
@@ -3037,9 +3045,9 @@ func _layout_board_tiles() -> void:
 				label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 				label.add_theme_font_size_override("font_size", 15)
 			else:
-				# Пустая клетка без текста: единая иконка 60% по центру.
-				var icon_size2 := minf(rect.size.x, rect.size.y) * 0.60
-				icon.position = (rect.size - Vector2(icon_size2, icon_size2)) * 0.5
+				# Token slots occupy top third; icon+price live in lower 2/3.
+				var icon_size2 := minf(rect.size.x, rect.size.y) * 0.44
+				icon.position = Vector2((rect.size.x - icon_size2) * 0.5, rect.size.y * 0.36)
 				icon.size = Vector2(icon_size2, icon_size2)
 				icon.modulate.a = 1.0
 				label.visible = i in [0, 10, 20, 30] and not (board_skin == "stained_track" and i == active_tile_index)
@@ -3109,6 +3117,11 @@ func _ensure_canvas_layers() -> void:
 		modal_layer.name = "ModalLayer"
 		modal_layer.layer = 10
 		add_child(modal_layer)
+	if developer_layer == null or not is_instance_valid(developer_layer):
+		developer_layer = CanvasLayer.new()
+		developer_layer.name = "DeveloperLayer"
+		developer_layer.layer = 20
+		add_child(developer_layer)
 
 
 func _raise_overlay(overlay: Control) -> void:
@@ -3124,7 +3137,22 @@ func _build_ui() -> void:
 	_drag_log = false
 	bg_rect = ColorRect.new()
 	bg_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg_rect.color = _theme_colour("bg")
+	bg_rect.color = Color.html("#121619")  # calm graphite; gradient overlay below
+	var bg_gradient := TextureRect.new()
+	bg_gradient.name = "CalmBackgroundGradient"
+	bg_gradient.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg_gradient.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var grad := Gradient.new()
+	grad.set_color(0, Color.html("#121619"))
+	grad.set_color(1, Color.html("#1B2226"))
+	var grad_tex := GradientTexture2D.new()
+	grad_tex.gradient = grad
+	grad_tex.fill_from = Vector2(0, 0)
+	grad_tex.fill_to = Vector2(1, 1)
+	bg_gradient.texture = grad_tex
+	bg_gradient.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bg_gradient.stretch_mode = TextureRect.STRETCH_SCALE
+	bg_rect.add_child(bg_gradient)
 	board_layer.add_child(bg_rect)
 
 	_build_lobby()
@@ -3709,7 +3737,7 @@ func _build_game() -> void:
 	game_margin.add_child(root_vbox)
 	top_hud = PanelContainer.new()
 	top_hud.name = "TopHUDBar"
-	top_hud.custom_minimum_size = Vector2(0, 0)
+	top_hud.custom_minimum_size = Vector2(0, 52)
 	top_hud.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	top_hud.size_flags_stretch_ratio = 0.08
 	top_hud.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3781,7 +3809,7 @@ func _build_game() -> void:
 	top_row.mouse_filter = Control.MOUSE_FILTER_PASS  # контейнер не перехватывает клики по именам игроков
 	top_hud.add_child(top_row)
 	players_tabs_row = _make_adaptive_tab_row(48)
-	players_tabs_row.custom_minimum_size = Vector2(460, 44)  # v4.5.1: табы не сжимаются в ноль
+	players_tabs_row.custom_minimum_size = Vector2(340, 40)  # v4.5.1: табы не сжимаются в ноль
 	players_tabs_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	players_tabs_row.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	players_tabs_row.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -3797,7 +3825,28 @@ func _build_game() -> void:
 	hud_resources_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hud_resources_label.custom_minimum_size = Vector2(180, 44)
 	hud_resources_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hud_resources_label.visible = false  # replaced by 4 stat pills; kept for compat/tests
 	top_row.add_child(hud_resources_label)
+	var hud_pills := HBoxContainer.new()
+	hud_pills.name = "HUDStatPills"
+	hud_pills.add_theme_constant_override("separation", 6)
+	hud_pills.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hud_pills.alignment = BoxContainer.ALIGNMENT_CENTER
+	top_row.add_child(hud_pills)
+	hud_stat_labels.clear()
+	for pill_i in range(4):
+		var pill := PanelContainer.new()
+		pill.add_theme_stylebox_override("panel", _panel_style(Color.html("#232B30"), Color.html("#3A454C"), 1, 14, 10.0, 10.0, 4.0, 4.0))
+		var pill_label := _make_label("", 15)
+		pill_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		pill_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		pill_label.clip_text = true
+		pill_label.custom_minimum_size = Vector2(92, 28)
+		pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		pill_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pill.add_child(pill_label)
+		hud_pills.add_child(pill)
+		hud_stat_labels.append(pill_label)
 	var dice_row := HBoxContainer.new()
 	dice_row.name = "DiceRow"
 	dice_row.add_theme_constant_override("separation", 8)
@@ -3807,6 +3856,7 @@ func _build_game() -> void:
 	turn_scroll.name = "TurnManuscriptScroll"
 	turn_scroll.add_theme_stylebox_override("panel", _plaque_style())
 	turn_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	turn_scroll.visible = false  # redesign: no turn banner, HUD highlight + dice show it
 	dice_row.add_child(turn_scroll)
 	var turn_scroll_row := HBoxContainer.new()
 	turn_scroll_row.add_theme_constant_override("separation", 6)
@@ -3856,6 +3906,7 @@ func _build_game() -> void:
 	professions_button.custom_minimum_size = Vector2(44, 44)
 	_register_top_tab(professions_button)
 	professions_button.pressed.connect(_open_ability_overlay)
+	hud_counter_buttons = [journal_button, professions_button]
 	top_row.add_child(professions_button)
 	var rules_button := _make_button(_tr("short_rules"), 16, false, "bookshop", _tr("tip_rules"))
 	rules_button.custom_minimum_size = Vector2(44, 44)
@@ -4008,7 +4059,7 @@ func _build_game() -> void:
 	# п.38: журнал в центре — одна строка с содержанием последнего хода
 	# (последние 2–3 операции); нажатие открывает журнал отдельным окном.
 	log_line_button = _make_button("", 15, false, "table", _tr("tip_open_journal"))
-	log_line_button.custom_minimum_size = Vector2(0, 54)
+	log_line_button.custom_minimum_size = Vector2(0, 30)
 	log_line_button.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	log_line_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	log_line_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -4017,7 +4068,8 @@ func _build_game() -> void:
 	log_line_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	log_line_button.pressed.connect(_open_journal_overlay)
 	log_line_button.visible = true
-	log_line_button.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	log_line_button.size_flags_vertical = Control.SIZE_SHRINK_END
+	log_line_button.modulate = Color(1, 1, 1, 0.82)
 	centre_box.add_child(log_line_button)
 
 	var test_row := HBoxContainer.new()
@@ -4030,16 +4082,25 @@ func _build_game() -> void:
 	sidebar_quick_label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	sidebar_quick_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	centre_box.add_child(sidebar_quick_label)
-	centre_box.add_child(test_row)
+	# YURA test buttons live on their own top CanvasLayer (20, above the
+	# modal layer 10) anchored bottom-left, so action-panel rebuilds and
+	# tile cards can never hide or cover them.
+	_ensure_canvas_layers()
+	test_row.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	test_row.offset_left = 12
+	test_row.offset_top = -58
+	test_row.offset_right = 412
+	test_row.offset_bottom = -12
+	developer_layer.add_child(test_row)
 	var quick_row := HBoxContainer.new()
 	quick_row.name = "QuickActionsRow"
 	quick_row.add_theme_constant_override("separation", 6)
-	quick_row.visible = false
+	quick_row.visible = true
 	centre_box.add_child(quick_row)
 	var quick_trade := _make_button(_tr("short_trade"), 17, false, "trade", _tr("tip_trade"))
 	quick_trade.set_meta("accent_colour", "#2B5B84")
 	_style_button(quick_trade)
-	quick_trade.custom_minimum_size = Vector2(0, 48)
+	quick_trade.custom_minimum_size = Vector2(0, 44)
 	quick_trade.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	quick_trade.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	quick_trade.clip_text = true
@@ -4048,7 +4109,7 @@ func _build_game() -> void:
 	var quick_donate := _make_button(_tr("short_donate"), 17, false, "charity", _tr("tip_donate"))
 	quick_donate.set_meta("accent_colour", "#B8532A")
 	_style_button(quick_donate)
-	quick_donate.custom_minimum_size = Vector2(0, 48)
+	quick_donate.custom_minimum_size = Vector2(0, 44)
 	quick_donate.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	quick_donate.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	quick_donate.clip_text = true
@@ -4060,13 +4121,22 @@ func _build_game() -> void:
 	quick_row2.visible = false
 	centre_box.add_child(quick_row2)
 	var quick_cards := _make_button(_tr("short_cards"), 17, false, "briefcase", _tr("tip_cards"))
-	quick_cards.custom_minimum_size = Vector2(0, 48)
+	quick_cards.custom_minimum_size = Vector2(0, 44)
 	quick_cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	quick_cards.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	quick_cards.clip_text = true
 	quick_cards.pressed.connect(_open_cards_overlay)
-	quick_row2.add_child(quick_cards)
-	quick_action_buttons = [quick_trade, quick_donate, quick_cards]
+	quick_row.add_child(quick_cards)
+	var quick_profession := _make_button(_tr("professions_word"), 17, false, "professions", _tr("professions_word"))
+	quick_profession.set_meta("accent_colour", "#2D5A43")
+	_style_button(quick_profession)
+	quick_profession.custom_minimum_size = Vector2(0, 44)
+	quick_profession.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	quick_profession.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	quick_profession.clip_text = true
+	quick_profession.pressed.connect(_open_ability_overlay)
+	quick_row.add_child(quick_profession)
+	quick_action_buttons = [quick_trade, quick_cards, quick_donate, quick_profession]
 	test_button = _make_button(_tr("short_test") + " 1", 18, false, "refresh", _tr("tip_test"))
 	test_button.custom_minimum_size = Vector2(96, 44)
 	test_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4101,7 +4171,11 @@ func _build_game() -> void:
 	test_stop_button.pressed.connect(_on_test_stop_pressed)
 	test_row.add_child(test_stop_button)
 
-	var action_plate := _plate(centre_box)  # п.9: решения внутри карточки клетки
+	var action_plate := _plate(centre_box)  # single centre card (ivory)
+	centre_card_plate = action_plate.get_parent() as PanelContainer
+	if centre_card_plate != null:
+		centre_card_plate.remove_from_group("themed_plates")
+		centre_card_plate.add_theme_stylebox_override("panel", _skin_style(Color.html("#F4EFE6"), _skin_colour("#B89F6D"), 2, 14, Color(0, 0, 0, 0.45)))
 	action_plate.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	(action_plate.get_parent() as Control).size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	action_title = _make_label("", 16)
@@ -4198,8 +4272,11 @@ func _build_game() -> void:
 	skin_card.add_child(skin_card_detail)
 	# Adaptive board: journal lives in the centre hub; quick rows duplicate
 	# action buttons and stay hidden so the board keeps max screen area.
-	log_line_button.custom_minimum_size = Vector2(0, 54)
+	log_line_button.custom_minimum_size = Vector2(0, 30)
 	sidebar_quick_label.visible = false
+	# Centre order: card -> secondary row -> thin journal strip at bottom.
+	centre_box.move_child(quick_row, centre_box.get_child_count() - 1)
+	centre_box.move_child(log_line_button, centre_box.get_child_count() - 1)
 	var hub_spacer_top := Control.new()
 	hub_spacer_top.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	centre_box.add_child(hub_spacer_top)
@@ -4730,10 +4807,7 @@ func _build_settings_overlay() -> void:
 	developer_tools_container.visible = is_developer_mode()
 	vbox.add_child(developer_tools_container)
 	developer_tools_container.add_child(_icon_caption("gear", _tr("developer_tools"), _tr("developer_tools"), 30.0, 20))
-	if test_row_ref != null and test_row_ref.get_parent() != developer_tools_container:
-		if test_row_ref.get_parent() != null:
-			test_row_ref.get_parent().remove_child(test_row_ref)
-		developer_tools_container.add_child(test_row_ref)
+	# Test 1/10 stay on DeveloperLayer; settings only holds log tools.
 	developer_tools_container.add_child(_make_label(_tr("log_level_title"), 19))
 	log_level_option = _make_option([["DEBUG", 0], ["INFO", 1], ["WARNING", 2], ["ERROR", 3]], 20, "table")
 	log_level_option.select(int(_logger().min_level))
@@ -6365,10 +6439,10 @@ func _refresh_centre_card(current_id: int) -> void:
 	elif current_id > 0 and players.has(current_id):
 		tile_index = int(players[current_id].get("position", 0))
 	if tile_index < 0 or tile_index >= tiles.size():
-		centre_card_header.visible = phase == "playing"
+		centre_card_header.visible = false
 		centre_card_label.text = ""
 		return
-	centre_card_header.visible = true
+	centre_card_header.visible = false  # tile info lives on the single centre card
 	var tile: Dictionary = tiles[tile_index]
 	var header_colour := _tile_type_colour(tile)
 	centre_card_header.add_theme_stylebox_override("panel", _plaque_style())
@@ -6376,6 +6450,10 @@ func _refresh_centre_card(current_id: int) -> void:
 		centre_card_icon.set_icon(str(tile.get("icon", "mitzvah")), _readable_on(header_colour))
 	centre_card_label.text = _bidi(_tr("centre_card_tile") % _tile_name(tile_index))
 	centre_card_label.add_theme_color_override("font_color", _skin_colour("#231A10"))
+	if action_title != null and str(pending.get("kind", "")) not in ["action", "action_roll"]:
+		var detail_text := _tile_detail_text(tile_index)
+		action_title.text = _bidi(_tile_name(tile_index) + ("\n" + detail_text if detail_text != "" else ""))
+		action_title.add_theme_color_override("font_color", Color.html("#231A10"))
 
 
 func _build_journal_overlay() -> void:
@@ -8338,7 +8416,8 @@ func _refresh_board() -> void:
 				elif is_active or is_pending_tile or is_current_tile:
 					border = _skin_colour("#D9B86C")
 					width = 3
-				var style := _skin_style(_skin_colour("#E8DEC3"), border, width, 6, shadow)
+				var tile_bg := Color.html("#F4EFE6") if (is_active or is_current_tile or is_pending_tile) else Color.html("#232B30")
+				var style := _skin_style(tile_bg, border, width, 10, shadow)
 				# Этап 3D-объёма (базовый bevel): фаска, внутренняя/внешняя тень.
 				style.border_width_top = width + 1
 				style.border_width_left = width + 1
@@ -8349,11 +8428,11 @@ func _refresh_board() -> void:
 				if i in [0, 10, 20, 30]:
 					style.set_corner_radius_all(18)  # скруглённые угловые медальоны 1.25x
 				tile_panels[i].add_theme_stylebox_override("panel", style)
-				tile_labels[i].add_theme_color_override("font_color", _skin_colour("#231A10"))
+				tile_labels[i].add_theme_color_override("font_color", Color.html("#231A10") if (is_active or is_current_tile) else Color.html("#C9D4D8"))
 				if i < tile_detail_labels.size():
 					tile_detail_labels[i].add_theme_color_override("font_color", _skin_colour("#5C492E"))
 				if i < tile_icons.size():
-					tile_icons[i].set_icon(str(tile.get("icon", "")), colours[0])
+					tile_icons[i].set_icon(str(tile.get("icon", "")), colours[0] if (is_active or is_current_tile) else colours[1])
 	_layout_board_tiles()
 	_sync_tokens()
 
@@ -8368,19 +8447,14 @@ func _token_target_position(peer_id: int) -> Vector2:
 		if int(displayed_pos.get(pid, -1)) == tile_index:
 			occupants.append(pid)
 	var slot := maxi(occupants.find(peer_id), 0)
-	var d := 26.0
+	var d := minf(22.0, rect.size.y / 3.0 - 2.0)
 	var per_row := maxi(int((rect.size.x - 4.0) / (d + 2.0)), 1)
 	var col := slot % per_row
 	var row := slot / per_row
 	var used := minf(float(mini(occupants.size(), per_row)) * (d + 2.0) - 2.0, rect.size.x - 4.0)
 	var x := rect.position.x + (rect.size.x - used) * 0.5 + float(col) * (d + 2.0)
 	var y := rect.position.y + 2.0 + float(row) * (d + 2.0)
-	# Активный игрок витражного трека: аватар со стороны центра поля.
-	if board_skin == "stained_track" and tile_index == active_tile_index and peer_id == _current_player_id():
-		var inward := (Vector2(board_origin.x + board_w * 0.5, board_origin.y + board_h * 0.5) - rect.get_center()).normalized()
-		var c := rect.get_center() + inward * (minf(rect.size.x, rect.size.y) * 0.72)
-		return c - Vector2(d, d) * 0.5
-	return Vector2(x, y)
+	return Vector2(x, y)  # always top-third slot, never over icon/price
 
 
 func _sync_tokens() -> void:
@@ -8399,8 +8473,8 @@ func _sync_tokens() -> void:
 		var player: Dictionary = players[peer_id]
 		if not token_nodes.has(peer_id):
 			var token := Panel.new()
-			token.custom_minimum_size = Vector2(26, 26)
-			token.size = Vector2(26, 26)
+			token.custom_minimum_size = Vector2(22, 22)
+			token.size = Vector2(22, 22)
 			token.mouse_filter = Control.MOUSE_FILTER_STOP
 			token.gui_input.connect(_on_token_gui_input.bind(peer_id))
 			var initial := _make_label("", 24)
@@ -8433,12 +8507,12 @@ func _sync_tokens() -> void:
 			anim_queues[peer_id] = []
 			token.position = _token_target_position(peer_id)
 		var token: Panel = token_nodes[peer_id]
-		token.size = Vector2(26, 26)
+		token.size = Vector2(22, 22)
 		token.visible = phase != "lobby" and not bool(player.get("left", false))
 		var colour := _player_colour(int(player.get("colour_index", 0)))
 		var is_active_token := peer_id == _current_player_id() and phase == "playing"
 		token.scale = Vector2(1.18, 1.18) if is_active_token else Vector2.ONE
-		token.pivot_offset = Vector2(13, 13)
+		token.pivot_offset = Vector2(11, 11)
 		token.z_index = 32 if is_active_token else 30
 		var token_key := "%s|%.2f|%.2f|%d|%s" % [theme_name, contrast, brightness, int(player.get("colour_index", 0)), str(is_active_token)]
 		if str(_token_style_keys.get(peer_id, "")) != token_key:
@@ -8450,7 +8524,7 @@ func _sync_tokens() -> void:
 			style.shadow_color = Color(0.85, 0.72, 0.42, 0.85) if is_active_token else Color(0, 0, 0, 0.45)
 			style.shadow_size = 8 if is_active_token else 4
 			style.shadow_offset = Vector2(0, 2)
-			style.set_corner_radius_all(13)
+			style.set_corner_radius_all(11)
 			style.corner_detail = 16
 			style.anti_aliasing = true
 			token.add_theme_stylebox_override("panel", style)
@@ -8633,6 +8707,15 @@ func _refresh_sidebar() -> void:
 		hud_resources_label.text = _bidi("%s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d" % [ConceptRules.format_money(int(hp.get("money", 0))), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps])
 		if false:
 			hud_resources_label.text = _bidi("%d %s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d · %s" % [int(hp.get("money", 0)), _tr("coins"), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps, _skills_text(current_id)])
+	if players.has(current_id) and hud_stat_labels.size() == 4:
+		var hp2: Dictionary = players[current_id]
+		var pill_texts := ["👛 " + ConceptRules.format_money(int(hp2.get("money", 0))), "📈 %s %d" % [_tr("shares_word"), _share_value(current_id)], "📖 %s %d" % [_tr("points_short"), int(hp2.get("points", 0))], "😊 %s %+d" % [_tr("joy_short"), int(hp2.get("joy", 0))]]
+		for pill_i in range(4):
+			(hud_stat_labels[pill_i] as Label).text = _bidi(str(pill_texts[pill_i]))
+			(hud_stat_labels[pill_i] as Label).tooltip_text = _bidi("%s %d · %s %d/%d" % [_tr("capital_word"), _capital_of(current_id), _tr("lap_word"), int(hp2.get("laps", 0)), total_laps])
+	if hud_counter_buttons.size() == 2 and players.has(current_id):
+		(hud_counter_buttons[0] as Button).text = str(_cards_of(current_id).size())
+		(hud_counter_buttons[1] as Button).text = str(_skills_text(current_id).split(",").size() if _skills_text(current_id) != "" else 0)
 	_refresh_centre_card(current_id)
 	dice_label.visible = false
 	dice_label.text = ""
@@ -8954,7 +9037,7 @@ func _build_fixed_action_row(parent: VBoxContainer) -> void:
 	fixed_action_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fixed_action_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	fixed_action_row.mouse_filter = Control.MOUSE_FILTER_PASS
-	fixed_action_row.visible = true
+	fixed_action_row.visible = false
 	parent.add_child(fixed_action_row)
 	fixed_action_buttons.clear()
 	for spec in [["business", "briefcase"], ["study", "angel"], ["relax", "cafe"]]:
@@ -8975,7 +9058,7 @@ func _sync_fixed_action_buttons(states: Dictionary = {}) -> void:
 	# своём месте с базовой подписью текущего языка.
 	if fixed_action_row == null or not is_instance_valid(fixed_action_row):
 		return
-	fixed_action_row.visible = true
+	fixed_action_row.visible = not states.is_empty()  # contextual: only in choice phase, dice otherwise
 	for choice in ["business", "study", "relax"]:
 		var button := fixed_action_buttons.get(choice) as Button
 		if button == null or not is_instance_valid(button):
@@ -9346,6 +9429,7 @@ func _show_question() -> void:
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.pressed.connect(_on_answer_pressed.bind(i))
 		question_options_box.add_child(button)
+	_raise_overlay(question_overlay)
 	question_overlay.visible = true
 
 
@@ -12345,9 +12429,25 @@ func _host_choose_action(peer_id: int, choice: String) -> void:
 			_after_action(peer_id)
 		_broadcast_state()
 		return
-	# Business and Pleasure on an enterprise are resolved by the player's
-	# own manual 1d6 roll, not by a hidden background calculation.
-	if tile_type == "enterprise" and choice in ["business", "relax"]:
+	# Study opens the quiz modal (top CanvasLayer); bonuses are applied
+	# in _host_answer after the player answers, joy cost included there.
+	if choice == "study":
+		var confession := _confession_of(peer_id)
+		var deck: Array = question_decks.get(confession, [])
+		if deck.is_empty():
+			deck = range(_questions_for(confession, "ru").size())
+			deck.shuffle()
+		var q_index := int(deck.pop_back()) if not deck.is_empty() else 0
+		question_decks[confession] = deck
+		question_counter += 1
+		pending = {"kind": "question", "actor": peer_id, "tile": tile_index, "confession": confession, "q_index": q_index, "key": "study-%d-%d" % [peer_id, question_counter], "study_gain": ConceptRules.action_study_morality(tile_type, tile_index), "study_joy": ConceptRules.ACTION_STUDY_JOY}
+		if not sim_fast:
+			_logger().info("DECISION", "player=%d action=study quiz tile=%d q=%d" % [peer_id, tile_index, q_index])
+		_broadcast_state()
+		return
+	# Business and Pleasure are resolved by the player's own manual 1d6
+	# roll (second roll in the card), not a hidden background calculation.
+	if choice in ["business", "relax"]:
 		pending = {"kind": "action_roll", "actor": peer_id, "tile": tile_index, "choice": choice}
 		if not sim_fast:
 			_logger().info("DECISION", "player=%d action=%s awaiting manual 1d6 tile=%d" % [peer_id, choice, tile_index])
@@ -12358,10 +12458,6 @@ func _host_choose_action(peer_id: int, choice: String) -> void:
 	var morality_delta := 0
 	var joy_delta := 0
 	match choice:
-		"study":
-			morality_delta = ConceptRules.action_study_morality(tile_type, tile_index)
-			joy_delta = ConceptRules.ACTION_STUDY_JOY
-			_add_mitzvah_points(peer_id, morality_delta, "study")
 		"relax":
 			var relax := ConceptRules.action_relax(int(players[peer_id].get("money", 0)))
 			money_delta = -int(relax[0])
@@ -12385,7 +12481,7 @@ func _host_action_roll(peer_id: int, forced_roll: int = 0) -> void:
 	var tile_index := int(pending.get("tile", 0))
 	var choice := str(pending.get("choice", "business"))
 	var roll := clampi(forced_roll, 1, 6) if forced_roll > 0 else randi_range(1, 6)
-	var outcome := ConceptRules.action_roll_outcome(choice, roll, int(players[peer_id].get("money", 0)))
+	var outcome := ConceptRules.action_roll_outcome(choice, roll, int(players[peer_id].get("money", 0)), str(tiles[tile_index].get("type", "")))
 	var money_delta := int(outcome[0])
 	var morality_delta := int(outcome[1])
 	var joy_delta := int(outcome[2])
@@ -12578,13 +12674,15 @@ func _host_answer(peer_id: int, answer_index: int) -> void:
 	var q_index := int(pending.get("q_index", 0))
 	var question := _question_localised(q_confession, q_index, "ru")
 	var answered_tile := int(pending.get("tile", -1))
+	var study_gain := int(pending.get("study_gain", 0))
+	var study_joy := int(pending.get("study_joy", 0))
 	stats["questions"] = int(stats["questions"]) + 1
 	_stat_p(peer_id, "questions", 1)
 	pending = {}
 	var employer_id := int(players[peer_id].get("employer", 0))
 	if answer_index == int(question["answer"]) or _mode_active(peer_id):  # п.50: в режиме всё получается, ответ засчитывается
 		_stat_p(peer_id, "questions_correct", 1)
-		var base_points := 1  # calibrated: ~6 actions/lap, base3 capped all at 60
+		var base_points := study_gain if study_gain > 0 else 1  # study quiz bonus; else calibrated base
 		var gain := base_points  # calibrated: sage bonus capped morality
 		if _card_active(peer_id, "inspiration"):
 			_consume_card(peer_id, "inspiration")
@@ -12609,6 +12707,9 @@ func _host_answer(peer_id: int, answer_index: int) -> void:
 			_log_key("answer_wrong_contract", [{"player": peer_id}, consolation, int(split[0]), int(split[1]), {"q_answer": [q_confession, q_index]}, {"q_explain": [q_confession, q_index]}])
 		else:
 			_log_key("answer_wrong", [{"player": peer_id}, consolation, {"q_answer": [q_confession, q_index]}, {"q_explain": [q_confession, q_index]}])
+	if study_joy != 0:
+		_add_joy(peer_id, study_joy, "action_study")
+		_log_key("post_landing_action", [{"player": peer_id}, {"action_choice": "study"}, {"tile": answered_tile}, 0, study_gain if answer_index == int(question["answer"]) else 0, study_joy])
 	_after_action(peer_id)
 	_broadcast_state()
 
@@ -16629,7 +16730,7 @@ func _run_bot_self_test() -> void:
 	current_index = 0
 	pending = {"kind": "action", "actor": 1, "tile": 21}
 	_refresh_ui()
-	v125_ok = v125_ok and centre_card_header.visible and centre_card_label.text.contains(_tile_name(21))
+	v125_ok = v125_ok and not centre_card_header.visible and centre_card_label.text.contains(_tile_name(21))
 	v125_ok = v125_ok and _tile_rect(15).size.x >= 36.0 and _tile_rect(25).size.y >= 36.0  # v4.3: доска в BoardPanel
 	v125_ok = v125_ok and controls_save_button != null and controls_load_button != null and controls_leave_button != null
 	v125_ok = v125_ok and controls_save_button.get_parent() == controls_load_button.get_parent() and controls_load_button.get_parent() == controls_leave_button.get_parent()
@@ -16843,7 +16944,7 @@ func _run_bot_self_test() -> void:
 	# v2.0 MAJOR: версия, контрпредложение, интернет-код, озвучка,
 	# золотые иконки, групповая статистика, конфессии везде.
 	var v200_ok := true
-	v200_ok = v200_ok and GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
+	v200_ok = v200_ok and GAME_VERSION == "4.7.5" and GAME_VERSION_CODE == 50
 	v200_ok = v200_ok and _version_compatible("4.7") and _version_compatible("4.7.9") and not _version_compatible("4.6")
 	v200_ok = v200_ok and not _version_compatible("3.0") and not _version_compatible("2.1") and not _version_compatible("4.2") and not _version_compatible("")
 	v200_ok = v200_ok and _parse_host_code("example.ddns.net:7777") == ["example.ddns.net", 7777]
@@ -16927,7 +17028,7 @@ func _run_bot_self_test() -> void:
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
-	var v300_ok := GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
+	var v300_ok := GAME_VERSION == "4.7.5" and GAME_VERSION_CODE == 50
 	v300_ok = v300_ok and _is_relay_code("ABCD2345") and _is_relay_code("abcd-2345") and not _is_relay_code("ABC234") and not _is_relay_code("192.168.1.20") and not _is_relay_code("host.example:7777")
 	v300_ok = v300_ok and relay_host_button != null and _cfg_int("penalty_tile_max", 0) == 4025 and absf(_cfg_float("business_loss_cap_share_of_33pct", 0.0) - 0.2) < 0.001
 	for tile300 in tiles:
@@ -17011,7 +17112,7 @@ func _run_bot_self_test() -> void:
 	# v4.1 п.3-10: панель, пресеты, пай профессий, журнал, вкладки,
 	# приглашение, ответ вопроса, статистика саб-табами.
 	var v410_ok := true
-	v410_ok = v410_ok and GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
+	v410_ok = v410_ok and GAME_VERSION == "4.7.5" and GAME_VERSION_CODE == 50
 	for preset_id in ["optimistic", "random", "apocalypse"]:
 		v410_ok = v410_ok and not _read_json_dict("res://presets/%s.json" % preset_id).is_empty()
 	_on_preset_selected(1)
@@ -17061,7 +17162,7 @@ func _run_bot_self_test() -> void:
 	# v4.2: две дизайн-темы + UX (dim 0.65, иерархия кнопок, отступы).
 	var v420_ok := GAME_VERSION_CODE >= 35
 	v420_ok = v420_ok and THEME_ORDER.has("neo") and THEME_ORDER.has("parchment") and THEMES.size() == 7
-	v420_ok = v420_ok and str(THEMES["neo"]["bg"]) == "#0D1117" and str(THEMES["neo"]["accent"]) == "#2EA043" and str(THEMES["neo"]["accent2"]) == "#D4A72C" and int(THEMES["neo"]["radius"]) == 8
+	v420_ok = v420_ok and str(THEMES["neo"]["bg"]) == "#121619" and str(THEMES["neo"]["accent"]) == "#2EA043" and str(THEMES["neo"]["accent2"]) == "#D4A72C" and int(THEMES["neo"]["radius"]) == 8
 	v420_ok = v420_ok and str(THEMES["parchment"]["bg"]) == "#2B2118" and str(THEMES["parchment"]["panel"]) == "#F5EEDB" and str(THEMES["parchment"]["accent2"]) == "#B8860B"
 	var saved_theme_v420 := theme_name
 	for tid420 in ["neo", "parchment"]:
@@ -17097,7 +17198,7 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# v4.3 п.3-7: Мудрец/пути/tr_path, layout, ключ комнаты, журнал, YURA.
-	var v430_ok := GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
+	var v430_ok := GAME_VERSION == "4.7.5" and GAME_VERSION_CODE == 50
 	v430_ok = v430_ok and I18n.tr_path("path_place", "judaism", "ru") == "синагога"
 	v430_ok = v430_ok and I18n.tr_path("path_place", "science", "ru").contains("университет")
 	v430_ok = v430_ok and (I18n.tr_path("path_action_button", "science", "en") % 5).contains("Research")
@@ -17183,7 +17284,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v430_ok
 	checks.append("minor_v430_sage_layout_roomkey_logger_dev_yura")
 	# v4.4 Focus in center: TopHUD + CenterBoardHub + RightSidebar.
-	var v440_ok := GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
+	var v440_ok := GAME_VERSION == "4.7.5" and GAME_VERSION_CODE == 50
 	v440_ok = v440_ok and top_hud != null and absf(top_hud.size_flags_stretch_ratio - 0.08) < 0.001
 	v440_ok = v440_ok and centre_board_hub != null and board_panel.is_ancestor_of(centre_board_hub)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(centre_card_header)
@@ -17234,7 +17335,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v441_ok
 	checks.append("patch_v441_square_board_sidebar_fit_session_logger")
 	# v4.5 relay reliability: strict code, invite extraction, masking, timeouts.
-	var v450_ok := GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
+	var v450_ok := GAME_VERSION == "4.7.5" and GAME_VERSION_CODE == 50
 	v450_ok = v450_ok and RelayPeer.is_valid_room_code("ABCD2345") and not RelayPeer.is_valid_room_code("ABCD1234") and not RelayPeer.is_valid_room_code("ABCD234") and not RelayPeer.is_valid_room_code("ABCD23456")
 	v450_ok = v450_ok and _normalize_relay_code("Код комнаты: ABCD2345. Android: https://example.invalid/a.apk") == "ABCD2345"
 	v450_ok = v450_ok and RelayPeer.mask_room_code("ABCD2345") == "AB***45"
@@ -17248,7 +17349,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v450_ok
 	checks.append("minor_v450_relay_reliability")
 	# v4.5.1: одна транзакция события, passive/good_deeds, TTS, UI скриншотов.
-	var v451_ok := GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
+	var v451_ok := GAME_VERSION == "4.7.5" and GAME_VERSION_CODE == 50
 	var src451 := FileAccess.get_file_as_string("res://scripts/main.gd")
 	v451_ok = v451_ok and src451.count("_add_money(payer, -") == 2
 	v451_ok = v451_ok and src451.count("mitzvah" + "_events") == 0
@@ -17524,7 +17625,7 @@ func _run_bot_self_test() -> void:
 	var android_ui_ok := not dice_label.visible and not dice_face_a.visible and not dice_face_b.visible
 	android_ui_ok = android_ui_ok and trade_banner.z_as_relative == false and trade_banner.z_index > 25
 	android_ui_ok = android_ui_ok and centre_board_hub.z_index > 25
-	android_ui_ok = android_ui_ok and test_row_ref.get_parent() == developer_tools_container
+	android_ui_ok = android_ui_ok and test_row_ref.get_parent() == developer_layer and developer_layer.layer == 20
 	var result_button := _make_central_dice_result()
 	var result_ok := bool(result_button.get_meta("dice_result", false)) and result_button.custom_minimum_size == Vector2(72, 72) and result_button.get_child_count() >= 3
 	android_ui_ok = android_ui_ok and result_ok
@@ -17575,7 +17676,7 @@ func _run_bot_self_test() -> void:
 	checks.append("adaptive_board_1d6_three_choices")
 	# HUD: клик по имени игрока открывает его карточку; каркас из трёх
 	# кнопок действий постоянный (тот же пул, геометрия, всегда видим).
-	var hud_ok := fixed_action_row != null and fixed_action_row.visible and fixed_action_buttons.size() == 3
+	var hud_ok := fixed_action_row != null and fixed_action_buttons.size() == 3
 	var fixed_ids: Array = []
 	for choice_hud in ["business", "study", "relax"]:
 		var fb := fixed_action_buttons.get(choice_hud) as Button
@@ -17594,12 +17695,12 @@ func _run_bot_self_test() -> void:
 		if fb2 != null:
 			fixed_ids_after.append(fb2.get_instance_id())
 			hud_ok = hud_ok and fb2.visible
-	hud_ok = hud_ok and fixed_ids == fixed_ids_after and fixed_action_row.visible
+	hud_ok = hud_ok and fixed_ids == fixed_ids_after
 	if players_tabs.get_child_count() > 0:
 		var name_tab := players_tabs.get_child(0) as Button
 		hud_ok = hud_ok and name_tab != null and not name_tab.disabled and name_tab.mouse_filter == Control.MOUSE_FILTER_STOP
 		hud_ok = hud_ok and hud_resources_label.mouse_filter == Control.MOUSE_FILTER_IGNORE
-		hud_ok = hud_ok and players_tabs_row.size_flags_horizontal == Control.SIZE_SHRINK_BEGIN and players_tabs_row.custom_minimum_size.x >= 460.0
+		hud_ok = hud_ok and players_tabs_row.size_flags_horizontal == Control.SIZE_SHRINK_BEGIN and players_tabs_row.custom_minimum_size.x >= 340.0
 		hud_ok = hud_ok and game_box.anchor_right == 1.0 and game_margin.anchor_right == 1.0 and board_container.anchor_right == 1.0
 		hud_ok = hud_ok and log_line_button.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART and not log_line_button.clip_text
 		popup_overlay.visible = false
