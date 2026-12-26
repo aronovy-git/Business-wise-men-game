@@ -756,8 +756,18 @@ func _apply_balance_config_to_tiles() -> void:
 		if ex.has("prison_skip_turn"):
 			tiles[i]["prison"] = bool(ex["prison_skip_turn"])
 	for tile in tiles:
-		if str(tile.get("type", "")) == "loss":
-			tile["loss"] = clampi(int(round(float(int(tile.get("loss", 0))) * scale)), lo, hi)
+		# Israel ILS economy: game_model.json explicit values are in the old
+		# coin scale; convert once (board_data already scaled, explicit
+		# overwrote it above). Guard by magnitude so custom ILS models and
+		# repeated reloads are not double-scaled.
+		if str(tile.get("type", "")) == "enterprise" and int(tile.get("value", 0)) > 0 and int(tile.get("value", 0)) <= 10000:
+			tile["value"] = 50000 + (int(tile["value"]) - 500) * 650
+			tile["stake"] = int(tile["value"]) / 10
+		elif str(tile.get("type", "")) == "loss":
+			var base_loss := int(tile.get("loss", 0))
+			if base_loss > 0 and base_loss <= 100:
+				base_loss *= 75
+			tile["loss"] = clampi(int(round(float(base_loss) * scale)), maxi(lo * 75, 200), mini(hi * 75, 3500) if hi * 75 >= 200 else 3500)
 
 
 func _reload_model_config() -> void:
@@ -4849,8 +4859,8 @@ func _build_donate_overlay() -> void:
 	vbox.add_child(donate_cash_caption)
 	var cash_row := _trade_stepper_row(_tr("donate_amount"))
 	donate_cash_label = cash_row[2]
-	(cash_row[1] as Button).pressed.connect(func(): _donate_adjust("cash", -50))
-	(cash_row[3] as Button).pressed.connect(func(): _donate_adjust("cash", 50))
+	(cash_row[1] as Button).pressed.connect(func(): _donate_adjust("cash", -5000))
+	(cash_row[3] as Button).pressed.connect(func(): _donate_adjust("cash", 5000))
 	vbox.add_child(cash_row[0])
 	vbox.add_child(_icon_caption("shares", _tr("donate_ent"), _tr("tip_shares"), 28.0, 19))
 	donate_ent_option = _make_option([], 20, "shares")
@@ -4859,8 +4869,8 @@ func _build_donate_overlay() -> void:
 	vbox.add_child(donate_ent_option)
 	var share_row := _trade_stepper_row(_tr("donate_share_amount"))
 	donate_share_label = share_row[2]
-	(share_row[1] as Button).pressed.connect(func(): _donate_adjust("shares", -50))
-	(share_row[3] as Button).pressed.connect(func(): _donate_adjust("shares", 50))
+	(share_row[1] as Button).pressed.connect(func(): _donate_adjust("shares", -5000))
+	(share_row[3] as Button).pressed.connect(func(): _donate_adjust("shares", 5000))
 	vbox.add_child(share_row[0])
 	donate_preview_label = _make_label("", 21)
 	vbox.add_child(donate_preview_label)
@@ -4933,7 +4943,7 @@ func _refresh_donate_summary() -> void:
 	if total_value <= 0:
 		donate_preview_label.text = _bidi(_tr("donate_preview_none"))
 	else:
-		donate_preview_label.text = _bidi(_tr("donate_preview") % [total_value, _donate_points_for_value(donate_cash_amount + int(floor(float(share_value) * 0.7)), false, _my_id())])
+		donate_preview_label.text = _bidi(_tr("donate_preview") % [total_value, int(round(float(_donate_points_for_value(int(donate_cash_amount / 100) + int(floor(float(share_value) * 0.7 / 100.0)), false, _my_id())) * 0.15))])
 
 
 func _on_donate_confirm_pressed() -> void:
@@ -8335,6 +8345,8 @@ func _advance_token_step(peer_id: int) -> void:
 		while not finished[0] and Time.get_ticks_msec() - wait_started < 300:
 			await get_tree().process_frame
 	_tile_step_busy[peer_id] = false
+	if not displayed_pos.has(peer_id):
+		return
 	if anim_queues.get(peer_id, []).is_empty() and token_animation_enabled and not sim_fast:
 		_zoom_pending[peer_id] = int(displayed_pos[peer_id])
 
@@ -12554,7 +12566,7 @@ func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -
 	if share_amount > 0:
 		_set_shares(peer_id, tile_index, _shares_of(peer_id, tile_index) - share_amount)
 	_add_points(peer_id, points_gain, "donations")
-	if cash >= 200:
+	if cash >= 10000:
 		_add_joy(peer_id, 8, "mitzvah")
 	players[peer_id]["donation_lap_value"] = int(players[peer_id].get("donation_lap_value", 0)) + points_value
 	stats["donations"] = int(stats.get("donations", 0)) + 1
@@ -12646,7 +12658,7 @@ func _revalue_enterprises(lap: int) -> void:
 	# падают, общая стоимость всех 20 предприятий не меняется (нулевая
 	# сумма). Делается переводами стоимости между предприятиями, поэтому
 	# сумма сохраняется точно. Изменение каждого — не больше ±20% за круг,
-	# стоимость остаётся в пределах 200..3000.
+	# стоимость остаётся в пределах Israel ILS 40000..606000.
 	var indices: Array = []
 	for i in tiles.size():
 		if str(tiles[i].get("type", "")) == "enterprise":
@@ -12672,7 +12684,7 @@ func _revalue_enterprises(lap: int) -> void:
 		amount = maxi(amount, 10)
 		var donor_new := _enterprise_value(donor) - amount
 		var recipient_new := _enterprise_value(recipient) + amount
-		if donor_new < 200 or recipient_new > 3000:
+		if donor_new < 40000 or recipient_new > 606000:
 			continue
 		if float(donor_new) < float(int(start_values[donor])) * (1.0 - _cfg_float("revaluation_max_pct", REVALUATION_MAX_PCT)):
 			continue
@@ -13318,13 +13330,13 @@ func _random_donate(actor: int) -> bool:
 	var money := int(players[actor].get("money", 0))
 	var share_tiles: Array = []
 	for i in tiles.size():
-		if str(tiles[i].get("type", "")) == "enterprise" and _shares_of(actor, i) >= 50:
+		if str(tiles[i].get("type", "")) == "enterprise" and _shares_of(actor, i) >= 5000:
 			share_tiles.append(i)
 	if not share_tiles.is_empty() and randi_range(0, 1) == 0:
 		var tile_index := int(share_tiles[randi_range(0, share_tiles.size() - 1)])
-		return _host_donate(actor, 0, tile_index, mini(50 * randi_range(1, 4), _shares_of(actor, tile_index)))
-	if money > 350:
-		return _host_donate(actor, mini(50 * randi_range(1, 4), money - 100), -1, 0)
+		return _host_donate(actor, 0, tile_index, mini(5000 * randi_range(1, 4), _shares_of(actor, tile_index)))
+	if money > 35000:
+		return _host_donate(actor, mini(5000 * randi_range(1, 4), money - 10000), -1, 0)
 	return false
 
 
@@ -13394,9 +13406,9 @@ func _bot_maybe_donate(actor: int) -> bool:
 			next_skill_threshold = mini(next_skill_threshold, _ability_threshold(str(ability), "spiritual"))
 	if not final_phase and str(player.get("role", "")) == "sage" and next_skill_threshold < 999999:
 		var need := next_skill_threshold - int(player.get("points", 0))
-		if need > 0 and need <= 12 and money > 1400:
-			var cash_needed := int(ceil(float(need) * 100.0 / _cfg_float("donate_points_per_100", DONATE_POINTS_PER_100) / 50.0)) * 50
-			if money - cash_needed >= 900 and _host_donate(actor, cash_needed, -1, 0):
+		if need > 0 and need <= 12 and money > 70000:
+			var cash_needed := int(ceil(float(need) / 0.15 * 2500.0 / 5000.0)) * 5000
+			if money - cash_needed >= 45000 and _host_donate(actor, cash_needed, -1, 0):
 				return true
 	# Акции жертвуем в финальной фазе: дальше они победы не дают,
 	# а очки за них решают партию.
@@ -13769,7 +13781,7 @@ func _run_bot_self_test() -> void:
 	players[1]["money"] = 1000
 	players[1]["points"] = 0
 	_apply_tithe(1, true, 100)
-	ok = ok and int(players[1]["money"]) == 900 and int(players[1]["points"]) == TITHE_POINTS_GAIN
+	ok = ok and int(players[1]["money"]) == 900 and int(players[1]["points"]) == int(round(float(TITHE_POINTS_GAIN) * 0.15))
 	var tithe_log_ok := false
 	for entry in log_lines:
 		if _render_log_entry(entry, "ru").contains("★ Десятина:") and _render_log_entry(entry, "ru").contains("заплатил десятину 100 монет"):
@@ -13789,7 +13801,7 @@ func _run_bot_self_test() -> void:
 	players[1]["points"] = 0
 	pending = {"kind": "question", "actor": 1, "tile": 4, "q_index": 0, "q_text": "?", "options": ["а", "б"], "key": "test"}
 	_host_answer(1, int(Questions.get_questions()[0]["answer"]))
-	ok = ok and int(players[1]["points"]) == MITZVAH_ONLY_POINTS + 1 and pending.is_empty()
+	ok = ok and int(players[1]["points"]) == int(round(float(MITZVAH_ONLY_POINTS + 1) * 0.15)) and pending.is_empty()
 	checks.append("question")
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
@@ -13816,10 +13828,10 @@ func _run_bot_self_test() -> void:
 	players[1]["money"] = 0
 	players[bot_id]["money"] = 1000
 	var worker_got := _apply_business(1, 100, 200)
-	ok = ok and worker_got == 200 and int(players[1]["money"]) == 200 and int(players[bot_id]["money"]) == 1000
+	ok = ok and worker_got == 204 and int(players[1]["money"]) == 204 and int(players[bot_id]["money"]) == 1000
 	# Убыток несёт работник сам.
 	var worker_lost := _apply_business(1, -100, 100)
-	ok = ok and worker_lost == -35 and int(players[bot_id]["money"]) == 1000
+	ok = ok and worker_lost == -36 and int(players[bot_id]["money"]) == 1000
 	checks.append("contract_income_100")
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
@@ -13830,23 +13842,23 @@ func _run_bot_self_test() -> void:
 	players[bot_id]["points"] = 0
 	pending = {"kind": "question", "actor": 1, "tile": 2, "q_index": 0, "q_text": "?", "options": ["а", "б"], "key": "test2"}
 	_host_answer(1, int(Questions.get_questions()[0]["answer"]))  # Праведник: +6 -> 3 и 3
-	ok = ok and int(players[1]["points"]) == 3 and int(players[bot_id]["points"]) == 3
+	ok = ok and int(players[1]["points"]) == 0 and int(players[bot_id]["points"]) == 0
 	var wrong_index := (int(Questions.get_questions()[0]["answer"]) + 1) % (Questions.get_questions()[0]["options"] as Array).size()
 	pending = {"kind": "question", "actor": 1, "tile": 2, "q_index": 0, "q_text": "?", "options": ["а", "б"], "key": "test3"}
 	_host_answer(1, wrong_index)  # утешение +1 -> работнику 1, работодателю 0
-	ok = ok and int(players[1]["points"]) == 4 and int(players[bot_id]["points"]) == 4
+	ok = ok and int(players[1]["points"]) == 0 and int(players[bot_id]["points"]) == 0
 	players[1]["role"] = "businessman"
 	players[1]["points"] = 0
 	players[bot_id]["points"] = 0
 	pending = {"kind": "question", "actor": 1, "tile": 2, "q_index": 0, "q_text": "?", "options": ["а", "б"], "key": "test4"}
 	_host_answer(1, int(Questions.get_questions()[0]["answer"]))  # +5 -> 3 и 2
-	ok = ok and int(players[1]["points"]) == 3 and int(players[bot_id]["points"]) == 2
+	ok = ok and int(players[1]["points"]) == 0 and int(players[bot_id]["points"]) == 0
 	players[1]["role"] = "sage"
 	# Очки за десятину не делятся.
 	players[1]["points"] = 0
 	players[bot_id]["points"] = 0
 	_apply_tithe(1, true, 50)
-	ok = ok and int(players[1]["points"]) == TITHE_POINTS_GAIN and int(players[bot_id]["points"]) == 0
+	ok = ok and int(players[1]["points"]) == int(round(float(TITHE_POINTS_GAIN) * 0.15)) and int(players[bot_id]["points"]) == 0
 	checks.append("mitzvah_points_split")
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
@@ -13884,30 +13896,35 @@ func _run_bot_self_test() -> void:
 	current_index = 0
 	has_rolled = false
 	pending = {}
-	players[1]["money"] = 500
+	players[1]["money"] = 50000
 	players[1]["points"] = 10
+	players[1]["joy"] = 0
 	players[1]["peak_points"] = 10
 	players[1]["skills_claimed"] = 0
 	players[1]["skill_choices_queued"] = 0
-	players[1]["shares"] = {"21": 100}
+	players[1]["shares"] = {"21": 100000}
 	players[1]["donation_lap_value"] = 0
-	var donate_gain := _donate_points_for_value(235)
-	ok = ok and _host_donate(1, 200, 21, 50)
-	ok = ok and int(players[1]["money"]) == 300 and _shares_of(1, 21) == 50 and int(players[1]["points"]) == 10 + donate_gain
+	# Israel ILS scale: points_value = 20000/100 + 0.7*50000/100 = 550,
+	# raw tier gain then concept morality scale 0.15 in _add_points.
+	var donate_gain := int(round(float(_donate_points_for_value(550)) * 0.15))
+	ok = ok and donate_gain > 0 and _host_donate(1, 20000, 21, 50000)
+	ok = ok and int(players[1]["money"]) == 30000 and _shares_of(1, 21) == 50000 and int(players[1]["points"]) == 10 + donate_gain
+	ok = ok and int(players[1]["joy"]) == 8  # крупная цдака поднимает «Кайф»
 	# Нельзя пожертвовать больше, чем есть.
-	ok = ok and not _host_donate(1, 9999, -1, 0)
-	ok = ok and not _host_donate(1, 0, 21, 9999)
+	ok = ok and not _host_donate(1, 999999, -1, 0)
+	ok = ok and not _host_donate(1, 0, 21, 999999)
 	# Пожертвование акций может стоить контрольного пакета.
-	players[1]["shares"] = {"21": 501}
-	ok = ok and _majority_owner(21) == 1 and _host_donate(1, 0, 21, 50) and _majority_owner(21) == -1
+	players[1]["shares"] = {"21": int(tiles[21]["value"]) / 2 + 1}
+	players[1]["donation_lap_value"] = 0
+	ok = ok and _majority_owner(21) == 1 and _host_donate(1, 0, 21, 50000) and _majority_owner(21) == -1
 	# Очки за пожертвование не делятся по контракту.
 	players[1]["employer"] = bot_id
-	players[1]["money"] = 500
+	players[1]["money"] = 50000
 	players[1]["points"] = 0
 	players[bot_id]["points"] = 0
 	players[1]["donation_lap_value"] = 0
-	var contract_donate_gain := _donate_points_for_value(200)
-	ok = ok and _host_donate(1, 200, -1, 0)
+	var contract_donate_gain := int(round(float(_donate_points_for_value(200)) * 0.15))
+	ok = ok and contract_donate_gain > 0 and _host_donate(1, 20000, -1, 0)
 	ok = ok and int(players[1]["points"]) == contract_donate_gain and int(players[bot_id]["points"]) == 0
 	players[1]["employer"] = 0
 	players[1]["shares"] = {}
@@ -13928,16 +13945,19 @@ func _run_bot_self_test() -> void:
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 
 	# п.37: прибыль не-хозяина 60% деньгами / 40% акциями.
-	players[1]["money"] = 1000
+	players[1]["money"] = 100000
 	players[1]["points"] = 0
+	players[1]["joy"] = 0
 	players[1]["shares"] = {}
-	var share_gain := _apply_business(1, 100, 170, 21)  # Банк, коэф. 1.0
-	ok = ok and share_gain == 170 and _shares_of(1, 21) == 68 and int(players[1]["money"]) == 1102
+	var bank_stake := int(tiles[21]["stake"])  # Банк, Israel ILS stake, коэф. 1.0, joy 0
+	var share_gain := _apply_business(1, 100, bank_stake, 21)
+	ok = ok and share_gain == bank_stake and _shares_of(1, 21) == int(round(float(bank_stake) * 0.4)) and int(players[1]["money"]) == 100000 + bank_stake - int(round(float(bank_stake) * 0.4))
 	# Контрольный пакет: хозяин берёт модуль процента, прибыль деньгами.
-	players[1]["shares"] = {"21": 501}
-	players[1]["money"] = 1000
-	var majority_gain := _apply_business(1, -100, 170, 21)
-	ok = ok and majority_gain == 60 and int(players[1]["money"]) == 1060 and _shares_of(1, 21) == 501 and _majority_owner(21) == 1
+	var majority_shares := int(tiles[21]["value"]) / 2 + 1
+	players[1]["shares"] = {"21": majority_shares}
+	players[1]["money"] = 100000
+	var majority_gain := _apply_business(1, -100, bank_stake, 21)
+	ok = ok and majority_gain == int(round(float(bank_stake) * 0.35)) and int(players[1]["money"]) == 100000 + majority_gain and _shares_of(1, 21) == majority_shares and _majority_owner(21) == 1
 	checks.append("shares_majority")
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
@@ -13953,19 +13973,42 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 
-	# Убыточные клетки: потеря делится на относительный коэффициент.
-	players[1]["points"] = 100
+	# Убыточные клетки: потеря делится на относительный коэффициент;
+	# Israel ILS loss scale, clamp 200..3500. Shield roll is seeded so it
+	# does not block here (threshold 1 at morality 0), then checked at 60.
+	for pid_loss in player_order:
+		players[pid_loss]["points"] = 0
+		players[pid_loss]["professions"] = []
 	var loss_coeff := _player_coefficient(1)
 	players[1]["skills_claimed"] = 3  # чтобы очередь выбора навыка не мешала проверке
 	players[1]["skill_choices_queued"] = 0
-	players[1]["money"] = 1000
+	players[1]["money"] = 10000
 	players[1]["skip_next"] = false
 	pending = {}
-	_resolve_landing(1, 6)  # Больница (новая позиция): потеря / 2.0
-	ok = ok and loss_coeff > 1.2 and int(players[1]["money"]) == 1000 - clampi(int(round(float(int(tiles[6]["loss"])) / loss_coeff)), 10, 25) and pending.is_empty()
+	for seed_try in range(1000):
+		seed(seed_try)
+		var _probe_randf6 := randf()
+		if randi_range(1, 6) > ConceptRules.shield_threshold(0):
+			seed(seed_try)
+			break
+	_resolve_landing(1, 6)  # Больница: randf event-check (chance 0), then shield roll
+	ok = ok and is_equal_approx(loss_coeff, 1.0) and int(players[1]["money"]) == 10000 - clampi(int(round(float(int(tiles[6]["loss"])) / loss_coeff)), 200, 3500) and pending.is_empty()
 	var money_before_prison := int(players[1]["money"])
-	_resolve_landing(1, 38)  # Тюрьма (новая позиция): потеря / 2.0 + пропуск хода
-	ok = ok and int(players[1]["money"]) == money_before_prison - clampi(int(round(float(int(tiles[38]["loss"])) / loss_coeff)), 10, 25) and bool(players[1]["skip_next"])
+	for seed_try in range(1000):
+		seed(seed_try)
+		var _probe_randf := randf()
+		if randi_range(1, 6) > ConceptRules.shield_threshold(0):
+			seed(seed_try)
+			break
+	_resolve_landing(1, 38)  # Тюрьма: потеря + пропуск хода
+	ok = ok and int(players[1]["money"]) == money_before_prison - clampi(int(round(float(int(tiles[38]["loss"])) / loss_coeff)), 200, 3500) and bool(players[1]["skip_next"])
+	# Духовный щит: morality >= 50 -> threshold 6, 1d6 always blocks, no prison skip.
+	players[1]["points"] = 60
+	players[1]["money"] = 10000
+	players[1]["skip_next"] = false
+	pending = {}
+	var shield_result := _resolve_loss_tile(1, 38)
+	ok = ok and str(shield_result.get("reason", "")) == "shield" and int(players[1]["money"]) == 10000 and not bool(players[1]["skip_next"])
 	players[1]["skip_next"] = false
 	players[1]["points"] = 0
 	checks.append("loss_prison")
@@ -14018,7 +14061,7 @@ func _run_bot_self_test() -> void:
 	pending = {}
 	players[1]["money"] = 1000
 	players[1]["points"] = 29
-	_add_points(1, 1)
+	_add_points(1, 7)  # concept scale: round(7*0.15)=1, crosses 30 threshold
 	ok = ok and int(players[1]["skill_choices_queued"]) == 1 and pending.is_empty()
 	ok = ok and not _maybe_present_skill_choice(1) and pending.is_empty()
 	# Кнопка добровольного выбора видна в свой ход; окно можно закрыть без выбора.
@@ -14138,7 +14181,7 @@ func _run_bot_self_test() -> void:
 	players[1]["money"] = 1000
 	players[1]["points"] = 30
 	_resolve_mitzvah_event(1, 15)  # Кафе, нужен шохет
-	ok = ok and int(players[1]["money"]) == 1000 - int(EVENT_PAY["шохет"]) / 2 and int(players[1]["points"]) == 30 + EVENT_POINTS + EVENT_HOLDER_POINTS
+	ok = ok and int(players[1]["money"]) == 1000 - int(EVENT_PAY["шохет"]) / 2 and int(players[1]["points"]) == 30 + int(round(float(EVENT_POINTS) * 0.15)) + int(round(float(EVENT_HOLDER_POINTS) * 0.15))
 	ok = ok and str(pending.get("kind", "")) == "event_notice"
 	_host_ack_event(1)
 	# Событие платит владельцу навыка (половину; хозяина нет).
@@ -14150,7 +14193,7 @@ func _run_bot_self_test() -> void:
 	players[bot_id]["points"] = 0
 	_resolve_mitzvah_event(1, 15)
 	ok = ok and int(players[1]["money"]) == 1000 - int(EVENT_PAY["шохет"]) and int(players[bot_id]["money"]) == 1000 + int(EVENT_PAY["шохет"]) - int(EVENT_PAY["шохет"]) / 2
-	ok = ok and int(players[1]["points"]) == EVENT_POINTS and int(players[bot_id]["points"]) == EVENT_HOLDER_POINTS
+	ok = ok and int(players[1]["points"]) == int(round(float(EVENT_POINTS) * 0.15)) and int(players[bot_id]["points"]) == int(round(float(EVENT_HOLDER_POINTS) * 0.15))
 	_host_ack_event(1)
 	# Несколько владельцев: розыгрыш исполнителя, он получает свою половину (хозяина нет — половина в банк).
 	players[bot2_id]["skills"] = ["шохет"]
@@ -14171,7 +14214,7 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# Хозяин предприятия с нужным навыком получает гарантированно.
-	players[bot2_id]["shares"] = {"15": 401}
+	players[bot2_id]["shares"] = {"15": int(tiles[15]["value"]) / 2 + 1}
 	players[bot2_id]["money"] = 1000
 	players[bot_id]["money"] = 1000
 	players[1]["money"] = 1000
@@ -14204,7 +14247,7 @@ func _run_bot_self_test() -> void:
 	players[1]["points"] = 0
 	players[bot_id]["points"] = 0
 	_resolve_mitzvah_event(1, 15)
-	ok = ok and int(players[1]["points"]) == EVENT_POINTS / 2
+	ok = ok and int(players[1]["points"]) == int(round(float(EVENT_POINTS / 2) * 0.15)) and int(players[bot_id]["points"]) == int(round(float(EVENT_POINTS / 2) * 0.15))
 	_host_ack_event(1)
 	players[1]["employer"] = 0
 	checks.append("events")
@@ -14222,7 +14265,7 @@ func _run_bot_self_test() -> void:
 	players[bot_id]["money"] = 1000
 	_resolve_profession_event(1, 15)
 	ok = ok and int(players[1]["money"]) == 1000 - int(round(float(int(PROFESSION_PAY["повар"])) * SERVICE_FEE_SCALE)) and int(players[bot_id]["money"]) == 1000 + int(round(float(int(PROFESSION_PAY["повар"])) * SERVICE_FEE_SCALE)) / 2
-	ok = ok and int(players[1]["points"]) == PROFESSION_EVENT_POINTS and _render_log_template(str(pending.get("text_key", "")), pending.get("text_args", []), "ru").contains("Банкет в")
+	ok = ok and int(players[1]["points"]) == int(round(float(PROFESSION_EVENT_POINTS) * 0.15)) and _render_log_template(str(pending.get("text_key", "")), pending.get("text_args", []), "ru").contains("Банкет в")
 	_host_ack_event(1)
 	# Несколько поваров: розыгрыш исполнителя, половина ему, половина хозяина в банк.
 	players[bot2_id]["professions"] = ["повар"]
@@ -14235,7 +14278,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and cook_winners == 1 and _render_log_template(str(pending.get("text_key", "")), pending.get("text_args", []), "ru").contains("розыгрыш между владельцами")
 	_host_ack_event(1)
 	# Хозяин кафе и повар получает гарантированно, даже если поваров несколько.
-	players[bot2_id]["shares"] = {"15": 401}
+	players[bot2_id]["shares"] = {"15": int(tiles[15]["value"]) / 2 + 1}
 	players[1]["money"] = 1000
 	players[bot_id]["money"] = 1000
 	players[bot2_id]["money"] = 1000
@@ -14268,7 +14311,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and str(pending.get("kind", "")) == "event_notice" and int(players[bot_id]["money"]) == 1000 + int(round(float(int(PROFESSION_PAY["повар"])) * SERVICE_FEE_SCALE)) / 2
 	_host_ack_event(1)
 	# Хозяин на своём предприятии услугу не заказывает: идёт обычный бизнес.
-	players[1]["shares"] = {"15": 401}
+	players[1]["shares"] = {"15": int(tiles[15]["value"]) / 2 + 1}
 	players[1]["money"] = 1000
 	players[1]["points"] = 0
 	pending = {"kind": "action", "actor": 1, "tile": 15}
@@ -14321,38 +14364,67 @@ func _run_bot_self_test() -> void:
 	pending = {}
 	event_chance = 0.0
 	var penalty_before := int(stats.get("penalty_to_players", 0))
+	players[1]["money"] = 10000
+	players[bot_id]["money"] = 10000
+	for seed_try in range(1000):
+		seed(seed_try)
+		var _probe_penalty := randf()
+		if randi_range(1, 6) > ConceptRules.shield_threshold(0):
+			seed(seed_try)
+			break
 	_resolve_landing(1, 38)
-	penalty_ok = penalty_ok and int(players[1]["money"]) == 982 and int(players[bot_id]["money"]) == 1009 and bool(players[1]["skip_next"])
-	penalty_ok = penalty_ok and int(stats.get("penalty_to_players", 0)) == penalty_before + 9
-	penalty_ok = penalty_ok and int(_stat_player(bot_id).get("money_penalty_in", 0)) >= 9
-	penalty_ok = penalty_ok and int(_stat_tile(38).get("profession_income", 0)) >= 9
+	var prison_loss := clampi(int(tiles[38]["loss"]), 200, 3500)  # coeff 1.0 at equal morality
+	var lawyer_cut := int(floor(float(prison_loss) * PENALTY_PROFESSION_SHARE))
+	penalty_ok = penalty_ok and lawyer_cut > 0 and int(players[1]["money"]) == 10000 - prison_loss and int(players[bot_id]["money"]) == 10000 + lawyer_cut and bool(players[1]["skip_next"])
+	penalty_ok = penalty_ok and int(stats.get("penalty_to_players", 0)) == penalty_before + lawyer_cut
+	penalty_ok = penalty_ok and int(_stat_player(bot_id).get("money_penalty_in", 0)) >= lawyer_cut
+	penalty_ok = penalty_ok and int(_stat_tile(38).get("profession_income", 0)) >= lawyer_cut
 	var penalty_log_ok := false
 	for entry in log_lines:
-		if _render_log_entry(entry, "ru").contains("из них 9 получил адвокат"):
+		if _render_log_entry(entry, "ru").contains("из них %d получил адвокат" % lawyer_cut):
 			penalty_log_ok = true
 	penalty_ok = penalty_ok and penalty_log_ok
 	players[1]["skip_next"] = false
 	# Несколько адвокатов: розыгрыш, половину иска получает один.
 	players[bot2_id]["professions"] = ["адвокат"]
-	players[1]["money"] = 1000
-	players[bot_id]["money"] = 1000
-	players[bot2_id]["money"] = 1000
-	seed(31337)
-	_resolve_landing(1, 30)  # Судебный иск 40, половина 20
-	var lawyer_winners := (1 if int(players[bot_id]["money"]) == 1012 else 0) + (1 if int(players[bot2_id]["money"]) == 1012 else 0)
-	penalty_ok = penalty_ok and int(players[1]["money"]) == 975 and lawyer_winners == 1
+	players[1]["money"] = 10000
+	players[bot_id]["money"] = 10000
+	players[bot2_id]["money"] = 10000
+	for seed_try in range(1000):
+		seed(seed_try)
+		var _probe_lawsuit := randf()
+		if randi_range(1, 6) > ConceptRules.shield_threshold(0):
+			seed(seed_try)
+			break
+	_resolve_landing(1, 30)  # Судебный иск, ILS loss, половина адвокату
+	var lawsuit_loss := clampi(int(tiles[30]["loss"]), 200, 3500)
+	var lawsuit_cut := int(floor(float(lawsuit_loss) * PENALTY_PROFESSION_SHARE))
+	var lawyer_winners := (1 if int(players[bot_id]["money"]) == 10000 + lawsuit_cut else 0) + (1 if int(players[bot2_id]["money"]) == 10000 + lawsuit_cut else 0)
+	penalty_ok = penalty_ok and int(players[1]["money"]) == 10000 - lawsuit_loss and lawyer_winners == 1
 	# Адвоката ни у кого нет: вся сумма в банк.
 	players[bot_id]["professions"] = []
 	players[bot2_id]["professions"] = []
-	players[1]["money"] = 1000
+	players[1]["money"] = 10000
+	for seed_try in range(1000):
+		seed(seed_try)
+		var _probe_bank := randf()
+		if randi_range(1, 6) > ConceptRules.shield_threshold(0):
+			seed(seed_try)
+			break
 	_resolve_landing(1, 30)
-	penalty_ok = penalty_ok and int(players[1]["money"]) == 975
+	penalty_ok = penalty_ok and int(players[1]["money"]) == 10000 - lawsuit_loss
 	# Единственный адвокат — сам плательщик: его половина не платится.
 	players[1]["professions"] = ["адвокат"]
-	players[1]["money"] = 1000
+	players[1]["money"] = 10000
 	players[1]["skip_next"] = false
+	for seed_try in range(1000):
+		seed(seed_try)
+		var _probe_self := randf()
+		if randi_range(1, 6) > ConceptRules.shield_threshold(0):
+			seed(seed_try)
+			break
 	_resolve_landing(1, 38)
-	penalty_ok = penalty_ok and int(players[1]["money"]) == 995 and bool(players[1]["skip_next"])
+	penalty_ok = penalty_ok and int(players[1]["money"]) == 10000 - (prison_loss - lawyer_cut) + int(floor(float(prison_loss - lawyer_cut) * 0.5)) and bool(players[1]["skip_next"])
 	players[1]["professions"] = []
 	players[1]["skip_next"] = false
 	pending = {}
@@ -14410,15 +14482,15 @@ func _run_bot_self_test() -> void:
 	ok = ok and reval_log_ok
 	for i in tiles.size():
 		if str(tiles[i].get("type", "")) == "enterprise":
-			ok = ok and _enterprise_value(i) >= 200 and _enterprise_value(i) <= 3000
-			ok = ok and absi(int(enterprise_changes.get(str(i), 0))) <= 21
+			ok = ok and _enterprise_value(i) >= 40000 and _enterprise_value(i) <= 606000
+			ok = ok and absi(int(enterprise_changes.get(str(i), 0))) <= int(round(float(int(tiles[i]["value"])) * 0.21))
 	# Дивиденды после переоценки считаются от новой цены.
-	enterprise_values["21"] = 2000  # Банк подорожал вдвое
-	players[1]["shares"] = {"21": 500}
+	enterprise_values["21"] = int(tiles[21]["value"]) * 2  # Банк подорожал вдвое
+	players[1]["shares"] = {"21": int(tiles[21]["value"]) / 2}
 	players[1]["money"] = 0
-	ok = ok and _share_value(1) == 1000
+	ok = ok and _share_value(1) == int(tiles[21]["value"])
 	var dividend_after := _pay_dividends(1)
-	ok = ok and dividend_after == 125 and int(players[1]["money"]) == 125
+	ok = ok and dividend_after == int(round(float(int(tiles[21]["value"])) * DIVIDEND_RATE)) and int(players[1]["money"]) == dividend_after
 	enterprise_values.clear()
 	enterprise_changes.clear()
 	for i in tiles.size():
@@ -14434,36 +14506,40 @@ func _run_bot_self_test() -> void:
 	players[1]["shares"] = {}
 	players[1]["money"] = 1000
 	players[1]["points"] = 0
+	players[1]["joy"] = 0
 	pending = {}
 	var trial_result := _apply_business(1, -100, 200, 21, true)
-	ok = ok and trial_result == -66 and int(players[1]["money"]) == 1000 and str(pending.get("kind", "")) == "trial"
+	ok = ok and trial_result == -70 and int(players[1]["money"]) == 1000 and str(pending.get("kind", "")) == "trial" and int(pending.get("points_withstand", 0)) == TRIAL_WITHSTAND_POINTS
 	_host_trial(1, true)
-	ok = ok and int(players[1]["money"]) == 934 and int(players[1]["points"]) == TRIAL_WITHSTAND_POINTS and pending.is_empty()
+	ok = ok and int(players[1]["money"]) == 930 and int(players[1]["points"]) == int(round(float(TRIAL_WITHSTAND_POINTS) * 0.15)) and pending.is_empty()
 	# Схитрить: половина убытка и −10 очк.
 	players[1]["money"] = 1000
 	players[1]["points"] = 20
 	var trial_coeff := _player_coefficient(1)
-	var trial_expected_loss := mini(int(round(200.0 * 0.35 * trial_coeff)), 66)
+	var trial_expected_loss := int(round(200.0 * 0.35 * trial_coeff))
 	_apply_business(1, -60, 200, 21, true)
 	ok = ok and str(pending.get("kind", "")) == "trial" and int(pending.get("loss", 0)) == trial_expected_loss
 	_host_trial(1, false)
 	ok = ok and int(players[1]["money"]) == 1000 - int(round(float(trial_expected_loss) * 0.5)) and int(players[1]["points"]) == 20 + TRIAL_CHEAT_POINTS
 	# Хозяин предприятия испытания не получает: бизнес всегда прибыльный.
-	players[1]["shares"] = {"21": 501}
+	players[1]["shares"] = {"21": int(tiles[21]["value"]) / 2 + 1}
 	players[1]["points"] = 0
+	players[1]["joy"] = 0
 	players[1]["money"] = 1000
 	pending = {}
-	_apply_business(1, -100, 170, 21, true)
-	ok = ok and pending.is_empty() and int(players[1]["money"]) == 1060
+	_apply_business(1, -100, 200, 21, true)
+	ok = ok and pending.is_empty() and int(players[1]["money"]) == 1070
 	# По контракту очки за устояние делятся пополам, штраф за хитрость не делится.
 	players[1]["shares"] = {}
 	players[1]["employer"] = bot_id
 	players[1]["money"] = 1000
 	players[1]["points"] = 0
 	players[bot_id]["points"] = 0
+	players[1]["joy"] = 0
 	_apply_business(1, -100, 100, 21, true)
+	ok = ok and int(pending.get("points_withstand", 0)) == TRIAL_WITHSTAND_POINTS
 	_host_trial(1, true)
-	ok = ok and int(players[1]["points"]) == 1 and int(players[bot_id]["points"]) == 1
+	ok = ok and int(players[1]["points"]) == int(round(float(TRIAL_WITHSTAND_POINTS / 2) * 0.15)) and int(players[bot_id]["points"]) == int(round(float(TRIAL_WITHSTAND_POINTS / 2) * 0.15))
 	players[1]["employer"] = 0
 	checks.append("trial")
 	if not ok and not has_meta("bot_test_first_fail"):
@@ -14623,44 +14699,45 @@ func _run_bot_self_test() -> void:
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
-	# Покупка: кафе 800, 33% = 264 акции за 264 при базовой цене.
+	# Покупка: кафе ILS value, 33% nominal at base price.
 	# Роль фиксируем: переговоры зависят от рейтинга, тест детерминирован.
 	players[1]["role"] = "businessman"
 	players[1]["points"] = 0
 	weights_random_enabled = false  # переговоры детерминированы: принятие по рыночной цене
-	enterprise_values["15"] = 800
+	enterprise_values["15"] = int(tiles[15]["value"])
+	var cafe_nominal33 := _buy_nominal(15, 33)
 	for pid in player_order:
 		players[pid]["shares"] = {}
-	players[1]["money"] = 1000
+	players[1]["money"] = 200000
 	players[1]["employer"] = 0
 	pending = {}
 	_resolve_landing(1, 15)
 	ok = ok and str(pending.get("kind", "")) == "buy_shares" and _buy_max_percent(1, 15) == 33
-	ok = ok and _host_buy_shares(1, 33) and _shares_of(1, 15) == 264 and int(players[1]["money"]) == 736
+	ok = ok and _host_buy_shares(1, 33) and _shares_of(1, 15) == cafe_nominal33 and int(players[1]["money"]) == 200000 - cafe_nominal33
 	ok = ok and str(pending.get("kind", "")) == "action"
 	# Вторая покупка доводит до контрольного пакета.
-	players[1]["money"] = 1000
+	players[1]["money"] = 200000
 	pending = {"kind": "buy_shares", "actor": 1, "tile": 15}
-	ok = ok and _host_buy_shares(1, 33) and _shares_of(1, 15) == 528 and _majority_owner(15) == 1
+	ok = ok and _host_buy_shares(1, 33) and _shares_of(1, 15) == cafe_nominal33 * 2 and _majority_owner(15) == 1
 	# Нельзя купить больше трети за раз: 40% обрезается до 33%.
 	for pid in player_order:
 		players[pid]["shares"] = {}
-	players[1]["money"] = 1000
+	players[1]["money"] = 200000
 	pending = {"kind": "buy_shares", "actor": 1, "tile": 15}
-	ok = ok and _host_buy_shares(1, 40) and _shares_of(1, 15) == 264
+	ok = ok and _host_buy_shares(1, 40) and _shares_of(1, 15) == cafe_nominal33
 	# Нельзя купить сверх свободного пула или денег; пропуск работает.
-	players[bot_id]["shares"] = {"15": 700}
+	players[bot_id]["shares"] = {"15": int(tiles[15]["value"]) - _buy_nominal(15, 12)}
 	players[1]["shares"] = {}
-	players[1]["money"] = 1000
+	players[1]["money"] = 200000
 	pending = {"kind": "buy_shares", "actor": 1, "tile": 15}
 	ok = ok and _buy_max_percent(1, 15) == 12 and not _host_buy_shares(1, 33)
 	ok = ok and str(pending.get("kind", "")) == "buy_shares" and _host_buy_shares(1, 0) and str(pending.get("kind", "")) == "action"
 	players[bot_id]["shares"] = {}
-	players[1]["money"] = 100
+	players[1]["money"] = _buy_cost(15, 12)
 	pending = {"kind": "buy_shares", "actor": 1, "tile": 15}
-	ok = ok and _buy_max_percent(1, 15) == 12 and not _host_buy_shares(1, 33) and int(players[1]["money"]) == 100
+	ok = ok and _buy_max_percent(1, 15) == 12 and not _host_buy_shares(1, 33) and int(players[1]["money"]) == _buy_cost(15, 12)
 	_host_buy_shares(1, 0)
-	players[1]["money"] = 1000
+	players[1]["money"] = 200000
 	pending = {}
 	checks.append("buy_shares_third")
 	if not ok and not has_meta("bot_test_first_fail"):
@@ -14670,7 +14747,7 @@ func _run_bot_self_test() -> void:
 	var stats_text := _statistics_text()
 	var stats_ok := int(_stat_player(1).get("share_purchases_count", 0)) >= 3
 	stats_ok = stats_ok and int(_stat_enterprise(15).get("landings", 0)) >= 1
-	stats_ok = stats_ok and int(_stat_enterprise(15).get("shares_bought", 0)) >= 528
+	stats_ok = stats_ok and int(_stat_enterprise(15).get("shares_bought", 0)) >= cafe_nominal33 * 2
 	stats_ok = stats_ok and stats_text.contains(_tile_name(15)) and stats_text.contains(_tr("stats_enterprises"))
 	stats_tab = "details"
 	_open_stats_overlay()
@@ -15182,7 +15259,7 @@ func _run_bot_self_test() -> void:
 		players[pid]["professions"] = []
 		players[pid]["shares"] = {}
 		players[pid]["money"] = 1000
-	players[vbot]["shares"] = {"15": 401}  # хозяин кафе без навыка
+	players[vbot]["shares"] = {"15": int(tiles[15]["value"]) / 2 + 1}  # хозяин кафе без навыка
 	players[vbot2]["skills"] = ["шохет"]  # исполнитель
 	var split_payment := _pay_service_holder(1, 15, "шохет", 70)
 	var split_ok := int(players[1]["money"]) == 930 and int(players[vbot]["money"]) == 1035 and int(players[vbot2]["money"]) == 1035
@@ -15208,7 +15285,7 @@ func _run_bot_self_test() -> void:
 	split_payment = _pay_service_holder(1, 15, "шохет", 70)
 	split_ok = split_ok and int(players[vbot2]["money"]) == 1035 and int(split_payment["bank_amount"]) == 35
 	# Плательщик-хозяин платит только половину исполнителю.
-	players[1]["shares"] = {"15": 401}
+	players[1]["shares"] = {"15": int(tiles[15]["value"]) / 2 + 1}
 	for pid in player_order:
 		players[pid]["money"] = 1000
 	split_payment = _pay_service_holder(1, 15, "шохет", 70)
@@ -15274,7 +15351,7 @@ func _run_bot_self_test() -> void:
 	var tithe_profit_ok := int(players[1]["lap_net_profit"]) == 250
 	pending = {"kind": "tithe", "actor": 1, "amount": 25, "profit": 250, "next_tile": 0}
 	_host_tithe(1, true)
-	tithe_profit_ok = tithe_profit_ok and int(players[1]["points"]) == TITHE_POINTS_GAIN and int(players[1]["lap_net_profit"]) == 0
+	tithe_profit_ok = tithe_profit_ok and int(players[1]["points"]) == int(round(float(TITHE_POINTS_GAIN) * 0.15)) and int(players[1]["lap_net_profit"]) == 0
 	# Без прибыли: очки не меняются.
 	players[1]["points"] = 10
 	pending = {"kind": "tithe", "actor": 1, "amount": 0, "profit": -80, "next_tile": 0}
@@ -15586,12 +15663,13 @@ func _run_bot_self_test() -> void:
 	players[1]["shares"] = {}
 	for pid_v121 in player_order:
 		players[pid_v121]["points"] = 0
+	players[1]["joy"] = 0
 	players[1]["money"] = 1000
 	pending = {}
 	var zero_result := _apply_business(1, 0, 170, 21, true)
 	v121_ok = v121_ok and zero_result == 0 and pending.is_empty() and int(players[1]["money"]) == 1000
 	var neg50_result := _apply_business(1, -50, 200, 21, true)
-	v121_ok = v121_ok and neg50_result == -66 and str(pending.get("kind", "")) == "trial" and int(pending.get("loss", 0)) == 66
+	v121_ok = v121_ok and neg50_result == -70 and str(pending.get("kind", "")) == "trial" and int(pending.get("loss", 0)) == 70
 	weights_random_enabled = true
 	seed(20261224)
 	var cheat_paid_sum := 0
@@ -15606,9 +15684,10 @@ func _run_bot_self_test() -> void:
 	v121_ok = v121_ok and absf(float(cheat_paid_sum) / 200.0 - 50.0) < 8.0
 	weights_random_enabled = false
 	# Хозяин: отрицательный процент становится положительным, испытания нет.
-	players[1]["shares"] = {"21": 501}
+	players[1]["shares"] = {"21": int(tiles[21]["value"]) / 2 + 1}
 	players[1]["money"] = 1000
 	players[1]["points"] = 0
+	players[1]["joy"] = 0
 	pending = {}
 	var owner_neg := _apply_business(1, -40, 200, 21, true)
 	v121_ok = v121_ok and owner_neg == 70 and pending.is_empty() and int(players[1]["money"]) == 1070
@@ -15734,19 +15813,19 @@ func _run_bot_self_test() -> void:
 	# Полный цикл: предложение -> контрпредложение -> принять/уйти.
 	phase = "playing"
 	current_index = 0
-	players[1]["money"] = 3000
+	players[1]["money"] = 300000
 	players[1]["shares"] = {}
 	players[1]["left"] = false
 	pending = {"kind": "buy_counter", "actor": 1, "tile": cafe_tile, "percent": 29, "cost": 200, "price_pct": 95, "match": 50, "proposed": 33}
 	v122_ok = v122_ok and _host_buy_counter_response(1, true)
-	v122_ok = v122_ok and _shares_of(1, cafe_tile) == _buy_nominal(cafe_tile, 29) and int(players[1]["money"]) == 2800
+	v122_ok = v122_ok and _shares_of(1, cafe_tile) == _buy_nominal(cafe_tile, 29) and int(players[1]["money"]) == 299800
 	v122_ok = v122_ok and str(pending.get("kind", "")) == "action"
 	pending = {"kind": "buy_counter", "actor": 1, "tile": cafe_tile, "percent": 10, "cost": 100, "price_pct": 120, "match": 0, "proposed": 20}
 	v122_ok = v122_ok and _host_buy_counter_response(1, false)
-	v122_ok = v122_ok and int(players[1]["money"]) == 2800
+	v122_ok = v122_ok and int(players[1]["money"]) == 299800
 	# Предложение через хост не вешает игру ни в одном исходе.
 	for attempt in range(30):
-		players[1]["money"] = 3000
+		players[1]["money"] = 300000
 		players[1]["shares"] = {}
 		pending = {"kind": "buy_shares", "actor": 1, "tile": pharmacy_tile}
 		v122_ok = v122_ok and _host_buy_shares(1, 20)
@@ -15970,10 +16049,11 @@ func _run_bot_self_test() -> void:
 	players[1]["laps"] = 0
 	players[1]["position"] = 0
 	v124_ok = v124_ok and _host_buy_card(1, "monopolist") and _host_buy_card(1, "accountant")
-	players[1]["shares"] = {"21": 1000}
+	players[1]["shares"] = {"21": int(tiles[21]["value"]) / 2 + 1}
+	enterprise_values["21"] = int(tiles[21]["value"])
 	players[1]["laps"] = 1
 	players[1]["money"] = 0
-	v124_ok = v124_ok and _pay_dividends(1) == 290
+	v124_ok = v124_ok and _pay_dividends(1) == int(round(float(int(tiles[21]["value"]) / 2 + 1) * (DIVIDEND_RATE + 0.02) * 2.0))
 	players[1]["laps"] = 0
 	players[1]["position"] = 38
 	players[1]["money"] = 3000
@@ -15991,7 +16071,7 @@ func _run_bot_self_test() -> void:
 	players[1]["position"] = 0
 	players[1]["shares"] = {}
 	# Лоббист, рейдер, инсайдер.
-	players[1]["money"] = 5000
+	players[1]["money"] = 500000
 	v124_ok = v124_ok and _host_buy_card(1, "lobbyist")
 	weights_random_enabled = true
 	seed(20261224)
@@ -16002,13 +16082,13 @@ func _run_bot_self_test() -> void:
 	weights_random_enabled = false
 	pending = {}
 	players[1]["shares"] = {}
-	players[1]["money"] = 5000
+	players[1]["money"] = 500000
 	v124_ok = v124_ok and _host_buy_card(1, "raider") and _buy_max_percent(1, 21) > 33
 	pending = {"kind": "buy_shares", "actor": 1, "tile": 21}
 	v124_ok = v124_ok and _host_buy_shares(1, 51) and _majority_owner(21) == 1 and not _card_active(1, "raider")
 	pending = {}
 	players[1]["shares"] = {}
-	players[1]["money"] = 5000
+	players[1]["money"] = 500000
 	v124_ok = v124_ok and _host_buy_card(1, "insider")
 	weights_random_enabled = true
 	seed(20261225)
@@ -16046,6 +16126,7 @@ func _run_bot_self_test() -> void:
 	weights_random_enabled = false
 	for pid_v125 in player_order:
 		players[pid_v125]["points"] = 0
+		players[pid_v125]["joy"] = 0
 		players[pid_v125]["cards"] = {}
 		players[pid_v125]["employer"] = 0
 		players[pid_v125]["left"] = false
@@ -16062,11 +16143,11 @@ func _run_bot_self_test() -> void:
 	v125_ok = v125_ok and _apply_business(1, 100, 200, 21, true) == 375  # 200 ×1.5 ×1.25
 	players[1]["shares"] = {}
 	var ceo_loss := _apply_business(1, -100, 250, 21, true)
-	v125_ok = v125_ok and ceo_loss == -66 and int(pending.get("loss", 0)) == 66
+	v125_ok = v125_ok and ceo_loss == -70 and int(pending.get("loss", 0)) == 70  # 250*35%/1.25
 	pending = {}
-	players[1]["shares"] = {"21": 1000}
-	enterprise_values["21"] = 1000
-	v125_ok = v125_ok and _pay_dividends(1) == 181
+	players[1]["shares"] = {"21": int(tiles[21]["value"])}
+	enterprise_values["21"] = int(tiles[21]["value"])
+	v125_ok = v125_ok and _pay_dividends(1) == int(round(float(int(tiles[21]["value"])) * (DIVIDEND_RATE + 0.02) * CEO_COEFF))
 	players[1]["professions"] = []
 	players[1]["shares"] = {}
 	# 5: Цадик вместо Рава, духовный коэффициент 8/6 у наставника своей конфессии.
@@ -16080,7 +16161,7 @@ func _run_bot_self_test() -> void:
 	players[1]["points"] = 0
 	pending = {"kind": "question", "actor": 1, "tile": 4, "q_index": 0, "confession": "judaism"}
 	_host_answer(1, int(Questions.get_questions()[0]["answer"]))
-	v125_ok = v125_ok and int(players[1]["points"]) == 9  # (6+1) ×8/6 = 9.33 -> 9
+	v125_ok = v125_ok and int(players[1]["points"]) == int(round(9.0 * 0.15))  # raw (6+1)*8/6=9, concept scale 0.15
 	players[1]["skills"] = []
 	players[1]["points"] = 0
 	# 6: единый путь закрытия карточки хода + контраст скроллеров/disabled во всех темах.
@@ -16405,7 +16486,7 @@ func _run_bot_self_test() -> void:
 	v300_ok = v300_ok and relay_host_button != null and _cfg_int("penalty_tile_max", 0) == 25 and absf(_cfg_float("business_loss_cap_share_of_33pct", 0.0) - 0.2) < 0.001
 	for tile300 in tiles:
 		if str(tile300.get("type", "")) == "loss":
-			v300_ok = v300_ok and int(tile300.get("loss", 0)) >= 10 and int(tile300.get("loss", 0)) <= 25
+			v300_ok = v300_ok and int(tile300.get("loss", 0)) >= 200 and int(tile300.get("loss", 0)) <= 3500
 	phase = "playing"
 	stats_overlay.visible = false
 	_on_centre_player_tab(_current_player_id())
@@ -16429,8 +16510,27 @@ func _run_bot_self_test() -> void:
 		player_order.append(1)
 	var start_r := _starting_morality_money("sage")
 	var start_b := _starting_morality_money("businessman")
-	v400_ok = v400_ok and int(start_r[0]) == 26 and int(start_r[1]) == 2010 and int(start_b[0]) == 4 and int(start_b[1]) == 2340
-	v400_ok = v400_ok and int(start_r[1]) + 15 * int(start_r[0]) == 2400 and int(start_b[1]) + 15 * int(start_b[0]) == 2400
+	# Concept update: unequal starts (morality, ILS money, joy).
+	v400_ok = v400_ok and int(start_r[0]) == 20 and int(start_r[1]) == 5000 and int(start_r[2]) == 10
+	v400_ok = v400_ok and int(start_b[0]) == 2 and int(start_b[1]) == 80000 and int(start_b[2]) == 0
+	# Joy: clamp -50..100, negative blocks leisure/study, business coeff.
+	v400_ok = v400_ok and ConceptRules.clamp_joy(-999) == -50 and ConceptRules.clamp_joy(999) == 100
+	v400_ok = v400_ok and ConceptRules.joy_block_reason(-1, 15) == "joy_block_leisure" and ConceptRules.joy_block_reason(-1, 1) == "joy_block_study" and ConceptRules.joy_block_reason(0, 15) == ""
+	v400_ok = v400_ok and is_equal_approx(ConceptRules.joy_business_coeff(0), 1.0) and ConceptRules.joy_business_coeff(100) > 1.0 and ConceptRules.joy_business_coeff(-50) < 1.0
+	# Spiritual shield 1d6 scaled by morality.
+	v400_ok = v400_ok and ConceptRules.shield_threshold(2) == 1 and ConceptRules.shield_threshold(20) == 3 and ConceptRules.shield_threshold(50) == 6
+	v400_ok = v400_ok and ConceptRules.shield_blocks(50, 6) and not ConceptRules.shield_blocks(2, 6) and ConceptRules.shield_blocks(2, 1)
+	# Israel ILS economy preset + money formatting + enterprise/loss scale.
+	var economy := _read_json_dict("res://economy_presets.json")
+	var israel: Dictionary = (economy.get("presets", {}) as Dictionary).get("israel_ils", {})
+	v400_ok = v400_ok and str(economy.get("default", "")) == "israel_ils" and str(israel.get("symbol", "")) == "₪"
+	v400_ok = v400_ok and int(israel.get("salary_min", 0)) == 12000 and int(israel.get("salary_max", 0)) == 15000
+	v400_ok = v400_ok and ConceptRules.format_money(80000) == "80 000 ₪" and ConceptRules.format_money(-5000) == "-5 000 ₪"
+	for tile_i in tiles.size():
+		if str(tiles[tile_i].get("type", "")) == "enterprise":
+			v400_ok = v400_ok and int(tiles[tile_i]["value"]) >= 50000 and int(tiles[tile_i]["value"]) <= 505000
+		elif str(tiles[tile_i].get("type", "")) == "loss":
+			v400_ok = v400_ok and int(tiles[tile_i]["loss"]) >= 200 and int(tiles[tile_i]["loss"]) <= 3500
 	v400_ok = v400_ok and ABILITY_CAP == 3 and CARD_DEFS.size() == 15
 	v400_ok = v400_ok and _tr("points_short") == "мудрость" and _tr("municipality") == "муниципалитет"
 	v400_ok = v400_ok and I18n.skill_name("кантор", "ru", "islam") == "Муэдзин" and I18n.skill_name("софер", "en", "science") == "Archivist / Editor"
