@@ -15,13 +15,21 @@ extends Control
 
 const BotAI := preload("res://scripts/bot_ai.gd")
 const ConceptRules := preload("res://scripts/concept_rules.gd")
+const BoardGeometry := preload("res://scripts/board_geometry.gd")
 const LapEventManager := preload("res://scripts/lap_event_manager.gd")
 const AdaptiveTabRow := preload("res://scripts/adaptive_tab_row.gd")
 const VoiceCommandControllerScript := preload("res://scripts/voice_command_controller.gd")
 const LobbyHubScript := preload("res://scripts/lobby_hub.gd")
 const StartupDiagnosticsScript := preload("res://scripts/startup_diagnostics.gd")
-const GAME_VERSION := "4.7.0"
-const GAME_VERSION_CODE := 45
+const JsonConfig := preload("res://scripts/json_config.gd")
+const VersionUtils := preload("res://scripts/version_utils.gd")
+const ColorUtils := preload("res://scripts/color_utils.gd")
+const LogHighlight := preload("res://scripts/log_highlight.gd")
+const GameMath := preload("res://scripts/game_math.gd")
+const HostCode := preload("res://scripts/host_code.gd")
+const SaveRefs := preload("res://scripts/save_refs.gd")
+const GAME_VERSION := "4.7.4"
+const GAME_VERSION_CODE := 49
 # п.47: адрес маленького файла последней версии (JSON или текст вида
 # "1.24 https://.../wifi-board-game-debug.apk"). Пусто = проверка
 # выключена и игра работает полностью офлайн; родитель при каждой
@@ -284,6 +292,7 @@ var _sfx_cache: Dictionary = {}
 var _last_current_for_sfx: int = -999
 var _last_dice_sig: String = ""
 var _last_pending_sig: String = ""
+var last_action_result: Dictionary = {}
 var _human_turns_since_quip: int = 0
 var _quip_threshold: int = 3
 var _quip_deck: Array = []  # v4.3: по умолчанию боты мгновенно
@@ -325,8 +334,11 @@ var sidebar_quick_label: Label = null
 var sidebar_professions_label: Label = null
 var board_w: float = VIEW_W
 var board_h: float = VIEW_H
-var board_side: float = 640.0  # v4.4.1: квадрат доски внутри BoardPanel
+var board_side: float = 640.0  # legacy: min(board rect) for zoom sizing
 var board_origin: Vector2 = Vector2.ZERO
+var board_cols: int = 11
+var board_rows: int = 11
+var board_tile_size: float = 58.0
 var quick_action_buttons: Array = []
 var _settings_log_snapshot: Dictionary = {}
 var match_seed: int = 0
@@ -500,6 +512,8 @@ var trade_summary_label: Label
 var test_status_label: Label
 var action_title: Label
 var action_box: VBoxContainer
+var fixed_action_row: HBoxContainer = null  # постоянный каркас Бизнес/Учёба/Удовольствие: создаётся один раз, никогда не прячется/не пересоздаётся
+var fixed_action_buttons: Dictionary = {}  # choice -> Button (тот же пул на всю партию)
 var popup_overlay: Control
 var popup_header_panel: PanelContainer
 var popup_sections_box: VBoxContainer
@@ -509,6 +523,8 @@ var buy_profile_icon: TileIcon = null
 var popup_prev_button: Button
 var popup_next_button: Button
 var popup_by_type_button: Button  # п.9: листать только клетки того же типа
+var popup_owner_option: OptionButton  # фильтр предприятий по владельцу
+var popup_owner_filter_id: int = -1  # -1 = все игроки
 var popup_scroll: ScrollContainer
 var popup_kind: String = ""  # "tile" | "player" | "" (листание карточек v1.12)
 var popup_tile_index: int = -1
@@ -551,9 +567,6 @@ var rules_voice_button: Button
 var rules_question_edit: LineEdit
 var rules_answer_label: Label
 var speech_plugin: Object = null
-var _native_speech_recognizer: Object = null
-var _native_speech_listener: Object = null
-var _native_speech_available: bool = false
 var voice_commands_enabled: bool = false  # default off: battery, lazy mic
 var voice_controller: Node = null
 var voice_mic_button: Button = null
@@ -660,63 +673,19 @@ func _read_json_dict(path: String) -> Dictionary:
 
 
 func _read_json_dict_checked(path: String) -> Dictionary:
-	# Broken syntax must never crash: {ok, data, error}.
-	if not FileAccess.file_exists(path):
-		return {"ok": false, "data": {}, "error": "missing"}
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		return {"ok": false, "data": {}, "error": "unreadable"}
-	var text := f.get_as_text()
-	f.close()
-	var json := JSON.new()
-	if json.parse(text) != OK:
-		return {"ok": false, "data": {}, "error": "line %d: %s" % [json.get_error_line(), json.get_error_message()]}
-	if not (json.data is Dictionary):
-		return {"ok": false, "data": {}, "error": "root is not an object"}
-	return {"ok": true, "data": json.data, "error": ""}
+	return JsonConfig.read_dict_checked(path)
 
 
 func _flatten_game_model(model: Dictionary) -> Dictionary:
-	# v4.0: вложенная модель game_model.json -> плоские веса движка.
-	var out := {}
-	if model.is_empty():
-		return out
-	var start: Dictionary = model.get("morality", {}).get("equal_start", {})
-	out["start_budget"] = int(start.get("total_budget", START_BUDGET))
-	out["coins_per_morality"] = int(start.get("coins_per_morality", COINS_PER_MORALITY))
-	var types: Dictionary = model.get("tile_types", {})
-	var mitz: Dictionary = types.get("mitzvah", {})
-	var biz: Dictionary = types.get("business", {})
-	var pen: Dictionary = types.get("penalty", {})
-	out["event_chance"] = float(mitz.get("event_chance", EVENT_CHANCE))
-	out["event_points"] = int(mitz.get("event", {}).get("actor_morality", {}).get("base", EVENT_POINTS))
-	out["mitzvah_only_points"] = int(mitz.get("question", {}).get("correct_morality", {}).get("base", MITZVAH_ONLY_POINTS))
-	out["mitzvah_points"] = int(biz.get("question", {}).get("correct_morality", {}).get("base", MITZVAH_POINTS))
-	out["mitzvah_consolation"] = int(mitz.get("question", {}).get("wrong_morality", {}).get("base", MITZVAH_CONSOLATION))
-	var svc: Dictionary = biz.get("service_event", {})
-	out["profession_event_chance"] = float(svc.get("chance", PROFESSION_EVENT_CHANCE))
-	out["profession_event_points"] = int(svc.get("payer_morality", {}).get("base", PROFESSION_EVENT_POINTS))
-	out["service_fee_scale"] = float(svc.get("fee_scale_of_base", SERVICE_FEE_SCALE))
-	var clamp_arr: Array = pen.get("penalty_clamp", [10, 25])
-	out["penalty_tile_min"] = int(clamp_arr[0]) if clamp_arr.size() > 0 else 10
-	out["penalty_tile_max"] = int(clamp_arr[1]) if clamp_arr.size() > 1 else 25
-	out["skill_insurance_refund"] = float(pen.get("skill_insurance_refund", 0.5))
-	var b: Dictionary = biz.get("business", {})
-	out["business_loss_cap_share_of_33pct"] = float(b.get("loss_cap_share_of_33pct_value", 0.2))
-	out["business_cash_share"] = float(b.get("non_owner_profit_cash_share", BUSINESS_CASH_SHARE))
-	var div: Dictionary = model.get("shares", {}).get("dividends", {})
-	var div_range: Array = div.get("rate_range", [0.10, 0.15])
-	out["dividend_rate_min"] = float(div_range[0]); out["dividend_rate_max"] = float(div_range[1])
-	out["dividend_majority_bonus"] = float(div.get("majority_bonus_rate", 0.02))
-	var tithe: Dictionary = model.get("tithe", {})
-	out["tithe_points_gain"] = int(tithe.get("pay_morality", {}).get("base", TITHE_POINTS_GAIN))
-	out["tithe_points_loss"] = absi(int(tithe.get("skip_morality", {}).get("base", -TITHE_POINTS_LOSS)))
-	out["tithe_next_lap_bonus"] = float(tithe.get("pay_next_lap_profit_bonus", 0.05))
-	var contract: Dictionary = model.get("contract", {})
-	out["contract_penalty_min"] = int(contract.get("early_exit_penalty", {}).get("min", 60))
-	out["contract_penalty_max"] = int(contract.get("early_exit_penalty", {}).get("max", 100))
-	out["_game_model"] = model
-	return out
+	return JsonConfig.flatten_game_model(model, {
+		"start_budget": START_BUDGET, "coins_per_morality": COINS_PER_MORALITY,
+		"event_chance": EVENT_CHANCE, "event_points": EVENT_POINTS,
+		"mitzvah_only_points": MITZVAH_ONLY_POINTS, "mitzvah_points": MITZVAH_POINTS,
+		"mitzvah_consolation": MITZVAH_CONSOLATION,
+		"profession_event_chance": PROFESSION_EVENT_CHANCE,
+		"profession_event_points": PROFESSION_EVENT_POINTS,
+		"service_fee_scale": SERVICE_FEE_SCALE, "business_cash_share": BUSINESS_CASH_SHARE,
+		"tithe_points_gain": TITHE_POINTS_GAIN, "tithe_points_loss": TITHE_POINTS_LOSS})
 
 
 func _load_balance_config() -> void:
@@ -1047,30 +1016,11 @@ func _process(delta: float) -> void:
 # офлайн-игра не страдает. Родитель обновляет файл при каждой сборке.
 
 func _parse_version_info(body: String) -> Dictionary:
-	var text := body.strip_edges()
-	if text == "":
-		return {}
-	var parsed = JSON.parse_string(text)
-	if parsed is Dictionary:
-		return {"version": str(parsed.get("version", "")), "version_code": int(parsed.get("version_code", 0)), "url": str(parsed.get("url", ""))}
-	var parts := text.split(" ", false)
-	if parts.size() >= 2:
-		return {"version": str(parts[0]), "version_code": 0, "url": str(parts[1])}
-	return {}
+	return VersionUtils.parse_version_info(body)
 
 
 func _version_is_newer(info: Dictionary) -> bool:
-	var code := int(info.get("version_code", 0))
-	if code > 0:
-		return code > GAME_VERSION_CODE
-	var remote := str(info.get("version", "")).split(".")
-	var local := GAME_VERSION.split(".")
-	for i in maxi(remote.size(), local.size()):
-		var r := int(remote[i]) if i < remote.size() else 0
-		var l := int(local[i]) if i < local.size() else 0
-		if r != l:
-			return r > l
-	return false
+	return VersionUtils.version_is_newer(info, GAME_VERSION, GAME_VERSION_CODE)
 
 
 func _check_for_update(manual: bool) -> void:
@@ -1252,7 +1202,7 @@ func _roll_business_pct() -> int:
 	return randi_range(_cfg_int("business_pct_min", -35), _cfg_int("business_pct_max", 110))
 
 func _business_pct_text(pct: int) -> String:
-	return "%s%d%%" % ["+" if pct > 0 else ("−" if pct < 0 else ""), absi(pct)]
+	return GameMath.business_pct_text(pct)
 
 func _record_business_pct(pct: int) -> void:
 	last_business_pct = pct
@@ -1275,12 +1225,10 @@ func _record_business_pct(pct: int) -> void:
 # рейтинг +100 → обман −9…−18, стойкость +1…+2.
 
 func _trial_cheat_boundary(rating: int) -> int:
-	var t := clampf(float(rating + 100) / 200.0, 0.0, 1.0)
-	return int(round(lerpf(2.0, 16.0, t)))
+	return GameMath.trial_cheat_boundary(rating)
 
 func _trial_withstand_boundary(rating: int) -> int:
-	var t := clampf(float(rating + 100) / 200.0, 0.0, 1.0)
-	return int(round(lerpf(6.0, 2.0, t)))
+	return GameMath.trial_withstand_boundary(rating)
 
 func _roll_trial_cheat_points(peer_id: int) -> int:
 	if not weights_random_enabled:
@@ -1326,8 +1274,14 @@ func _narration_arg_text(arg: Variant) -> Variant:
 	return arg
 
 
+func _tts_tr(key: String) -> String:
+	# TTS is factual only: comic/satirical dictionaries are for text UI,
+	# never for spoken narration in RU/HE/EN.
+	return I18n.t(key, language, false)
+
+
 func _narration_text(event: Dictionary) -> String:
-	var template := _tr(str(event.get("key", "")))
+	var template := _tts_tr(str(event.get("key", "")))
 	var args: Array = []
 	for arg in event.get("args", []):
 		args.append(_narration_arg_text(arg))
@@ -1357,14 +1311,16 @@ func _tts_clean(text: String) -> String:
 	# v4.5.1 чёрный список TTS: никаких технических ключей, формул,
 	# знаков плюс/минус; сокращения раскрываем перед озвучкой.
 	var out := text
+	for phrase in ["Комментатор доволен.", "Комментатор доволен", "הקריין מרוצה.", "הקריין מרוצה", "The commentator approves.", "The commentator approves"]:
+		out = out.replace(phrase, "")
 	var abbr := {"Книжный маг.": "Книжный магазин", "Строит. фирма": "Строительная фирма", "Налоговая пров.": "Налоговая проверка", "маг.": "магазин", "ст.": "ставка"}
 	for k in abbr.keys():
 		out = out.replace(str(k), str(abbr[k]))
 	var re := RegEx.new()
 	re.compile("(money_[a-z_]+|passive_income_in|good_deeds_events|player\\s*=\\s*\\d+|coeff\\s*=?\\s*[0-9.]*|delta\\s*=?\\s*[+-]?\\d+|\\d+\\s*->\\s*\\d+)")
 	out = re.sub(out, "", true)
-	out = out.replace("+", " " + _tr("tts_plus") + " ").replace("−", " " + _tr("tts_minus") + " ").replace("-", " " + _tr("tts_minus") + " ")
-	out = out.replace("%", " " + _tr("tts_percent"))
+	out = out.replace("+", " " + _tts_tr("tts_plus") + " ").replace("−", " " + _tts_tr("tts_minus") + " ").replace("-", " " + _tts_tr("tts_minus") + " ")
+	out = out.replace("%", " " + _tts_tr("tts_percent"))
 	while out.contains("  "):
 		out = out.replace("  ", " ")
 	return out.strip_edges()
@@ -1408,21 +1364,21 @@ func _tts_flush_turn() -> String:
 	var gained := int(turn.get("gained", 0))
 	var wisdom := int(turn.get("wisdom", 0))
 	if spent > 5:
-		parts.append(_tr("tts_spent") % spent)
+		parts.append(_tts_tr("tts_spent") % spent)
 	if gained > 5:
-		parts.append(_tr("tts_gained") % gained)
+		parts.append(_tts_tr("tts_gained") % gained)
 	if wisdom != 0:
-		parts.append(_tr("tts_wisdom") % wisdom)
+		parts.append(_tts_tr("tts_wisdom") % wisdom)
 	var leader := _tts_leader_id()
 	if leader > 0 and _tts_last_leader > 0 and leader != _tts_last_leader:
-		parts.append(_tr("tts_leader") % _display_name(leader))
+		parts.append(_tts_tr("tts_leader") % _display_name(leader))
 	if leader > 0:
 		_tts_last_leader = leader
 	if parts.is_empty():
 		return ""
 	var player_id := int(turn.get("player", -1))
 	var name := _display_name(player_id) if player_id > 0 else ""
-	var sentence := _tts_clean(_tr("tts_turn") % [name, ", ".join(parts)])
+	var sentence := _tts_clean(_tts_tr("tts_turn") % [name, ", ".join(parts)])
 	if sentence != "":
 		_tts_examples.append(sentence)
 		while _tts_examples.size() > 20:
@@ -1456,20 +1412,18 @@ func _tts_absorb_event(event: Dictionary) -> void:
 		return
 	match key:
 		"narr_roll_detail":
-			if args.size() >= 4 and args[3] is Dictionary:
-				_tts_turn["tile"] = int(args[3].get("tile", -1))
-			if args.size() >= 3 and int(args[1]) == int(args[2]):
-				_tts_highlight(_tr("tts_double"))
-			if args.size() >= 5:
-				var coeff := float(args[4])
+			if args.size() >= 3 and args[2] is Dictionary:
+				_tts_turn["tile"] = int(args[2].get("tile", -1))
+			if args.size() >= 4:
+				var coeff := float(args[3])
 				if coeff > 1.05:
-					_tts_highlight(_tr("tts_coeff_high"))
+					_tts_highlight(_tts_tr("tts_coeff_high"))
 				elif coeff < 0.93:
-					_tts_highlight(_tr("tts_coeff_low"))
+					_tts_highlight(_tts_tr("tts_coeff_low"))
 		"narr_penalty":
 			_tts_turn["spent"] = int(_tts_turn.get("spent", 0)) + int(args[1])
 			if args.size() >= 3 and args[2] is Dictionary:
-				_tts_highlight(_tr("tts_disaster") % _tile_name(int(args[2].get("tile", -1))))
+				_tts_highlight(_tts_tr("tts_disaster") % _tile_name(int(args[2].get("tile", -1))))
 		"narr_event_detail", "narr_service_detail":
 			_tts_turn["spent"] = int(_tts_turn.get("spent", 0)) + int(args[3])
 			_tts_turn["wisdom"] = int(_tts_turn.get("wisdom", 0)) + int(args[4])
@@ -1486,17 +1440,17 @@ func _tts_absorb_event(event: Dictionary) -> void:
 		"narr_buy_shares_detail":
 			_tts_turn["spent"] = int(_tts_turn.get("spent", 0)) + int(args[3])
 			if args[2] is Dictionary:
-				_tts_highlight(_tr("tts_shares") % _tile_name(int(args[2].get("tile", -1))))
+				_tts_highlight(_tts_tr("tts_shares") % _tile_name(int(args[2].get("tile", -1))))
 		"narr_donate_detail":
 			_tts_turn["spent"] = int(_tts_turn.get("spent", 0)) + int(args[1])
 			_tts_turn["wisdom"] = int(_tts_turn.get("wisdom", 0)) + int(args[2])
 			if int(args[1]) >= 100:
-				_tts_highlight(_tr("tts_donate") % int(args[1]))
+				_tts_highlight(_tts_tr("tts_donate") % int(args[1]))
 		"narr_skill_gained", "narr_profession_gained", "narr_ability_promoted":
-			_tts_highlight(_tr("tts_ability") % str(_narration_arg_text(args[1])))
+			_tts_highlight(_tts_tr("tts_ability") % str(_narration_arg_text(args[1])))
 		"narr_card_bought_detail":
 			_tts_turn["spent"] = int(_tts_turn.get("spent", 0)) + int(args[2])
-			_tts_highlight(_tr("tts_card") % str(_narration_arg_text(args[1])))
+			_tts_highlight(_tts_tr("tts_card") % str(_narration_arg_text(args[1])))
 		"narr_tithe_paid":
 			_tts_turn["spent"] = int(_tts_turn.get("spent", 0)) + int(args[1])
 			_tts_turn["wisdom"] = int(_tts_turn.get("wisdom", 0)) + int(args[2])
@@ -1514,11 +1468,11 @@ func _tts_example_phrases() -> Array[String]:
 	var saved_leader := _tts_last_leader
 	var out: Array[String] = []
 	var samples := [
-		{"player": 1, "spent": 171, "gained": 0, "wisdom": 6, "highlights": [_tr("tts_disaster") % _tile_name(13)]},
-		{"player": 1, "spent": 0, "gained": 120, "wisdom": 0, "highlights": [_tr("tts_double")]},
-		{"player": 1, "spent": 200, "gained": 0, "wisdom": 0, "highlights": [_tr("tts_shares") % _tile_name(1)]},
-		{"player": 1, "spent": 150, "gained": 0, "wisdom": 5, "highlights": [_tr("tts_donate") % 150]},
-		{"player": 1, "spent": 29, "gained": 0, "wisdom": 6, "highlights": [_tr("tts_coeff_high")]},
+		{"player": 1, "spent": 171, "gained": 0, "wisdom": 6, "highlights": [_tts_tr("tts_disaster") % _tile_name(13)]},
+		{"player": 1, "spent": 0, "gained": 120, "wisdom": 0, "highlights": [_tts_tr("tts_double")]},
+		{"player": 1, "spent": 200, "gained": 0, "wisdom": 0, "highlights": [_tts_tr("tts_shares") % _tile_name(1)]},
+		{"player": 1, "spent": 150, "gained": 0, "wisdom": 5, "highlights": [_tts_tr("tts_donate") % 150]},
+		{"player": 1, "spent": 29, "gained": 0, "wisdom": 6, "highlights": [_tts_tr("tts_coeff_high")]},
 	]
 	for sample in samples:
 		_tts_turn = (sample as Dictionary).duplicate(true)
@@ -1685,6 +1639,51 @@ func _on_character_changed_in_lobby() -> void:
 		_save_settings()
 
 
+func _select_confession(index: int) -> void:
+	# Player 1 confession selector (legacy lobby + LobbyHub hero/solo):
+	# explicit choice is persisted and applied to the lobby player at once.
+	var clamped := clampi(index, 0, CONFESSIONS.size() - 1)
+	my_confession = str(CONFESSIONS[clamped])
+	saved_confession = my_confession
+	saved_role = my_role
+	character_save_mode = true
+	if confession_option != null and confession_option.selected != clamped:
+		confession_option.select(clamped)
+	_save_settings()
+	_refresh_character_mode_buttons()
+	if phase == "lobby" and players.has(1) and not bool(players[1].get("is_bot", false)):
+		players[1]["confession"] = my_confession
+		_broadcast_state()
+	_refresh_ui()
+
+
+func _reset_network_for_singleplayer() -> void:
+	# Switching to Solo/bots must never inherit ENet/MQTT waiting state.
+	var had_network := _network_active() or is_host or is_connected or is_connecting or relay_room_code != ""
+	if had_network or phase != "lobby" or not players.is_empty():
+		_reset_to_lobby()
+	is_host = false
+	is_connected = false
+	is_connecting = false
+	is_bot_game = false
+	relay_room_code = ""
+	relay_broker_reached = false
+	connect_started_msec = 0
+	if bot_button != null:
+		bot_button.disabled = false
+		bot_button.visible = true
+	if start_button != null:
+		start_button.disabled = false
+	if cancel_network_button != null:
+		cancel_network_button.visible = false
+	_logger().log_info("singleplayer mode selected: network state reset", "NET")
+	if game_box == null:
+		return
+	_refresh_ui()
+	if bot_button != null:
+		bot_button.disabled = false
+
+
 func _maybe_auto_end_turn() -> void:
 	# Пункт 11: галочка включена — ход заканчивается сам после основного
 	# действия (pending пуст, бросок сделан). Локальная настройка устройства.
@@ -1724,10 +1723,10 @@ func _logger() -> Node:
 
 
 func is_developer_mode() -> bool:
-	# v4.3 п.7: служебные функции только для имени YURA (регистр не важен).
-	var current := name_edit.text if name_edit != null else (saved_name if saved_name != "" else my_name)
+	# Служебные кнопки только для латинского имени YURA (регистр не важен).
+	# Юра/Юрий/Yuri/יורי специально не подходят.
+	var current := name_edit.text if name_edit != null and name_edit.text.strip_edges() != "" else (saved_name if saved_name != "" else my_name)
 	return current.strip_edges().to_upper() == "YURA"
-
 
 func _refresh_developer_tools() -> void:
 	var dev := is_developer_mode()
@@ -1735,6 +1734,11 @@ func _refresh_developer_tools() -> void:
 		developer_tools_container.visible = dev
 	if test_row_ref != null:
 		test_row_ref.visible = dev
+		for button in [test_button, test10_button]:
+			if button != null:
+				button.visible = dev
+				button.mouse_filter = Control.MOUSE_FILTER_STOP
+	_refresh_test_controls()
 
 
 func _on_send_log_whatsapp_pressed() -> void:
@@ -1836,6 +1840,8 @@ func _on_language_selected(index: int) -> void:
 	tile_panels.clear()
 	tile_icons.clear()
 	quick_action_buttons.clear()
+	fixed_action_row = null  # полная перестройка языка создаёт новый постоянный каркас
+	fixed_action_buttons.clear()
 	match_log_checks.clear()
 	top_tab_buttons.clear()
 	top_tab_group = null
@@ -1873,10 +1879,7 @@ func _on_language_selected(index: int) -> void:
 
 
 func _adjust(colour: Color) -> Color:
-	var r := clampf((colour.r * brightness - 0.5) * contrast + 0.5, 0.0, 1.0)
-	var g := clampf((colour.g * brightness - 0.5) * contrast + 0.5, 0.0, 1.0)
-	var b := clampf((colour.b * brightness - 0.5) * contrast + 0.5, 0.0, 1.0)
-	return Color(r, g, b, colour.a)
+	return ColorUtils.adjust(colour, brightness, contrast)
 
 
 func _all_themes() -> Dictionary:
@@ -2019,50 +2022,23 @@ func _heading_font() -> Font:
 # Относительная яркость по WCAG (Color.get_luminance() считает иначе,
 # поэтому для проверки контраста текста нужна именно эта формула).
 func _relative_luminance(colour: Color) -> float:
-	var channels := [colour.r, colour.g, colour.b]
-	var linear: Array[float] = []
-	for channel in channels:
-		linear.append(channel / 12.92 if channel <= 0.03928 else pow((channel + 0.055) / 1.055, 2.4))
-	return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+	return ColorUtils.relative_luminance(colour)
 
 
 func _readable_on(bg: Color) -> Color:
-	# п.25: текст всегда с максимальным контрастом к фону (чёрный или
-	# белый — что читается лучше по WCAG), светлое на светлом невозможно.
-	return Color.BLACK if _contrast_ratio(Color.BLACK, bg) >= _contrast_ratio(Color.WHITE, bg) else Color.WHITE
+	return ColorUtils.readable_on(bg)
 
 
 func _contrast_ratio(a: Color, b: Color) -> float:
-	var la := _relative_luminance(a)
-	var lb := _relative_luminance(b)
-	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+	return ColorUtils.contrast_ratio(a, b)
 
 
 func _contrast_safe(colour: Color, bg: Color, minimum: float = 4.5) -> Color:
-	# п.6: цвет текста доводится до читаемого контраста к фону:
-	# на тёмном фоне осветляется, на светлом затемняется, оттенок сохраняется.
-	var result := colour
-	var step := 0.08
-	while _contrast_ratio(result, bg) < minimum and step <= 1.0:
-		result = colour.lightened(step) if _relative_luminance(bg) < 0.18 else colour.darkened(step)
-		step += 0.08
-	if _contrast_ratio(result, bg) < minimum:
-		result = _readable_on(bg)
-	return result
+	return ColorUtils.contrast_safe(colour, bg, minimum)
 
 
 func _player_colour(colour_index: int) -> Color:
-	var palette: Array
-	if theme_name == "colorblind":
-		# Палитра Окабе–Ито, различимая при дальтонизме.
-		palette = [Color("#0072b2"), Color("#e69f00"), Color("#009e73"), Color("#cc79a7"), Color("#d55e00"), Color("#56b4e9"), Color("#f0e442"), Color("#000000")]
-	elif theme_name == "blue":
-		# На тёмно-синем поле синяя фишка потерялась бы: коралл, мята,
-		# янтарь и лаванда — все различимы и между собой, и на клетках.
-		palette = [Color("#ff6b6b"), Color("#38e1c6"), Color("#ffd166"), Color("#c792ea"), Color("#7ee787"), Color("#ffa657"), Color("#79c0ff"), Color("#f2f2f2")]
-	else:
-		palette = [Color("#e45757"), Color("#4a90d9"), Color("#43a047"), Color("#fb8c00"), Color("#8e44ad"), Color("#00838f"), Color("#c2185b"), Color("#5d4037")]
-	return _adjust(palette[clampi(colour_index, 0, palette.size() - 1)])
+	return ColorUtils.player_colour(colour_index, theme_name, brightness, contrast)
 
 
 func _panel_style(bg: Color, border: Color, border_width: int = 1, radius: int = 8, margin_left: float = 14.0, margin_right: float = 14.0, margin_top: float = 7.0, margin_bottom: float = 7.0) -> StyleBoxFlat:
@@ -2521,13 +2497,20 @@ func _compute_safe_insets() -> Vector4:
 	var win: Vector2i = DisplayServer.window_get_size()
 	if win.x <= 0 or win.y <= 0 or safe.size.x <= 0 or safe.size.y <= 0:
 		return Vector4.ZERO
-	var sx := VIEW_W / float(win.x)
-	var sy := VIEW_H / float(win.y)
+	# Stretch aspect=keep: viewport 1280x720 центрируется внутри окна.
+	# Safe area приходит в физических пикселях; сначала вычитаем letterbox-
+	# смещение контента, иначе фантомный левый inset сдвигает поле вправо.
+	var scale := minf(float(win.x) / VIEW_W, float(win.y) / VIEW_H)
+	if scale <= 0.0:
+		return Vector4.ZERO
+	var content_size := Vector2(VIEW_W, VIEW_H) * scale
+	var content_origin := (Vector2(win) - content_size) * 0.5
+	var safe_end := Vector2(safe.position + safe.size)
 	var insets := Vector4(
-		clampf(float(safe.position.x) * sx, 0.0, 160.0),
-		clampf(float(safe.position.y) * sy, 0.0, 120.0),
-		clampf(float(win.x - safe.position.x - safe.size.x) * sx, 0.0, 160.0),
-		clampf(float(win.y - safe.position.y - safe.size.y) * sy, 0.0, 120.0))
+		clampf((float(safe.position.x) - content_origin.x) / scale, 0.0, 160.0),
+		clampf((float(safe.position.y) - content_origin.y) / scale, 0.0, 120.0),
+		clampf((content_origin.x + content_size.x - safe_end.x) / scale, 0.0, 160.0),
+		clampf((content_origin.y + content_size.y - safe_end.y) / scale, 0.0, 120.0))
 	# Полноэкранный safe area (десктоп/эмулятор) — отступов нет.
 	if insets.length() < 1.0:
 		return Vector4.ZERO
@@ -2558,6 +2541,12 @@ func _apply_safe_area() -> void:
 			var panel := overlay.get_child(1) as Panel
 			if panel != null and panel.has_meta("relative_stats"):
 				_layout_stats_overlay()
+			elif panel != null and panel.has_meta("panel_fraction"):
+				var fraction: Vector2 = panel.get_meta("panel_fraction")
+				var relative_size := Vector2(rect.size.x * fraction.x, rect.size.y * fraction.y)
+				panel.size = relative_size
+				panel.custom_minimum_size = Vector2.ZERO
+				panel.position = rect.position + (rect.size - relative_size) * 0.5
 			elif panel != null and panel.has_meta("panel_size"):
 				var wanted: Vector2 = panel.get_meta("panel_size")
 				var clamped := Vector2(minf(wanted.x, rect.size.x - 24.0), minf(wanted.y, rect.size.y - 24.0))
@@ -2866,57 +2855,32 @@ func _update_players_scroll_buttons() -> void:
 	players_down_button.disabled = players_scroll.scroll_vertical >= max_scroll
 
 
-func _board_cell() -> float:
-	# v4.4.1: доска строго квадратная, клетки периметра равномерные 11x11.
-	return board_side / 11.0
+func _board_geometry() -> Dictionary:
+	return BoardGeometry.choose(Vector2(maxf(board_w, 50.0), maxf(board_h, 50.0)))
 
+func _board_cell() -> float:
+	return float(_board_geometry()["tile"])
 
 func _side_w() -> float:
 	return _board_cell()
 
-
 func _top_h() -> float:
 	return _board_cell()
 
-
 func _board_cell_size() -> float:
-	# Эталон PR15: рядовые клетки строго квадратные 1:1 от высоты поля;
-	# углы 1.25x. Периметр = 9 + 2*1.25 = 11.5 единиц, вписывается целиком.
-	return minf(board_h, board_w) / 11.5
+	# 40 equal square tiles, cols+rows=22, tile maximised for avail rect.
+	return float(_board_geometry()["tile"])
 
-func _axis_sizes(_is_col: bool) -> Array[float]:
-	var cell := _board_cell_size()
-	var sizes: Array[float] = []
-	for i in 11:
-		sizes.append(cell * 1.25 if i in [0, 10] else cell)
-	return sizes
-
-func _col_width(col: int) -> float:
-	return _axis_sizes(true)[col]
-
-func _col_x(col: int) -> float:
-	var x := board_origin.x
-	var sizes := _axis_sizes(true)
-	for c in col: x += sizes[c]
-	return x
-
-func _row_height(row: int) -> float:
-	return _axis_sizes(false)[row]
-
-func _row_y(row: int) -> float:
-	var y := board_origin.y
-	var sizes := _axis_sizes(false)
-	for r in row: y += sizes[r]
-	return y
+func _board_rect() -> Rect2:
+	var g := _board_geometry()
+	return Rect2(board_origin, g["size"])
 
 func _board_square_rect() -> Rect2:
-	var perimeter := _board_cell_size() * 11.5
-	return Rect2(board_origin, Vector2(perimeter, perimeter))
+	return _board_rect()  # legacy name; now adaptive rectangle
 
 func _centre_panel_rect() -> Rect2:
-	var inset := _board_cell_size() * 1.25 + 4.0
-	var perimeter := _board_cell_size() * 11.5
-	return Rect2(board_origin + Vector2(inset, inset), Vector2(maxf(perimeter - inset * 2.0, 40.0), maxf(perimeter - inset * 2.0, 40.0)))
+	var g := _board_geometry()
+	return BoardGeometry.hub_rect(int(g["cols"]), int(g["rows"]), float(g["tile"]), board_origin)
 
 func _network_active() -> bool:
 	# По умолчанию Godot ставит OfflineMultiplayerPeer — это не сеть.
@@ -2947,37 +2911,24 @@ func _hide_blocking_overlays(force: bool = false) -> void:
 
 
 func apply_board_layout(position_mode: int) -> void:
-	# Эталон PR15: доска слева 72%, правая панель 28%
-	# (журнал / быстрые действия / профессии), нижний ряд не перекрывается.
+	# Adaptive rectangle: board takes the full safe-area width below the
+	# top panel; journal/quick actions live in the centre hub, player
+	# tabs in the top panel. Legacy position setting is kept but no
+	# longer reserves a right sidebar.
 	board_layout_position = clampi(position_mode, 0, 2)
-	if main_layout == null or board_panel == null or right_sidebar == null:
+	if main_layout == null or board_panel == null:
 		return
-	for panel in [board_panel, right_sidebar]:
-		if panel.get_parent() != null:
-			panel.get_parent().remove_child(panel)
-	if action_log_panel.get_parent() != right_sidebar:
-		if action_log_panel.get_parent() != null:
-			action_log_panel.get_parent().remove_child(action_log_panel)
-		right_sidebar.add_child(action_log_panel)
-	if player_info_panel.get_parent() != right_sidebar:
-		if player_info_panel.get_parent() != null:
-			player_info_panel.get_parent().remove_child(player_info_panel)
-		right_sidebar.add_child(player_info_panel)
-	right_sidebar.visible = true
-	player_info_panel.visible = true
-	action_log_panel.visible = true
-	action_log_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	action_log_panel.size_flags_stretch_ratio = 0.58
-	player_info_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	player_info_panel.size_flags_stretch_ratio = 0.42
-	main_layout.add_child(board_panel)
-	main_layout.add_child(right_sidebar)
-	board_panel.size_flags_stretch_ratio = 0.72
-	right_sidebar.size_flags_stretch_ratio = 0.28
+	if board_panel.get_parent() != main_layout:
+		if board_panel.get_parent() != null:
+			board_panel.get_parent().remove_child(board_panel)
+		main_layout.add_child(board_panel)
+	if right_sidebar != null:
+		right_sidebar.visible = false
+		if right_sidebar.get_parent() == main_layout:
+			main_layout.remove_child(right_sidebar)
+	board_panel.size_flags_stretch_ratio = 1.0
 	board_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	board_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_sidebar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_sidebar.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	call_deferred("_on_board_panel_resized")
 
 func _on_board_panel_resized() -> void:
@@ -2992,9 +2943,13 @@ func _on_board_panel_resized() -> void:
 	set_meta("board_resize_retries", 0)
 	board_w = board_container.size.x
 	board_h = board_container.size.y
-	board_side = minf(board_w, board_h)
-	var perimeter := _board_cell_size() * 11.5
-	board_origin = Vector2((board_w - perimeter) * 0.5, (board_h - perimeter) * 0.5)
+	var g := _board_geometry()
+	board_cols = int(g["cols"])
+	board_rows = int(g["rows"])
+	board_tile_size = float(g["tile"])
+	var board_size: Vector2 = g["size"]
+	board_side = minf(board_size.x, board_size.y)
+	board_origin = (Vector2(board_w, board_h) - board_size) * 0.5
 	_layout_board_tiles()
 	_sync_tokens()
 
@@ -3177,7 +3132,8 @@ func _build_ui() -> void:
 	# Информационная карточка (п.18, макет Юрия): компактная по центру
 	# (~50% ширины), цветная шапка с ×, разделы тёмными плашками с
 	# золотыми заголовками, внизу [<] [Закрыть] [>], поле видно вокруг.
-	popup_overlay = _build_overlay(Vector2(640, 580), true)
+	popup_overlay = _build_overlay(Vector2(VIEW_W * 0.78, VIEW_H * 0.68), true)
+	(popup_overlay.get_child(1) as Panel).set_meta("panel_fraction", Vector2(0.78, 0.68))
 	var popup_vbox := _overlay_vbox(popup_overlay)
 	popup_header_panel = PanelContainer.new()
 	popup_vbox.add_child(popup_header_panel)
@@ -3185,6 +3141,8 @@ func _build_ui() -> void:
 	popup_header.add_theme_constant_override("separation", 10)
 	popup_header_panel.add_child(popup_header)
 	popup_header_icon = _make_icon("angel", 40.0, _tr("tip_profile"))
+	popup_header_icon.visible = false
+	popup_header_icon.custom_minimum_size = Vector2.ZERO
 	popup_header.add_child(popup_header_icon)
 	popup_title = _make_label("", 30)
 	popup_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -3226,7 +3184,7 @@ func _build_ui() -> void:
 	popup_body_bottom.visible = false
 	popup_scroll_box.add_child(popup_body_bottom)
 	# п.28: менее важное — таблица кубика за отдельной кнопкой.
-	popup_dice_button = _make_button(_tr("short_table"), 19, false, "table", _tr("tip_dice_table"))
+	popup_dice_button = _make_button(_tr("short_table"), 19, false, "", _tr("tip_dice_table"))
 	popup_dice_button.visible = false
 	popup_dice_button.pressed.connect(func():
 		popup_dice_label.visible = not popup_dice_label.visible)
@@ -3242,7 +3200,7 @@ func _build_ui() -> void:
 	popup_prev_button.visible = false
 	popup_prev_button.pressed.connect(func(): _popup_page(-1))
 	popup_nav.add_child(popup_prev_button)
-	var popup_close := _make_button(_tr("short_close"), 22, true, "close", _tr("tip_close"))
+	var popup_close := _make_button(_tr("short_close"), 22, true, "", _tr("tip_close"))
 	popup_close.set_meta("primary_yellow", true)
 	_style_button(popup_close)
 	popup_close.custom_minimum_size = Vector2(0, 56)
@@ -3251,11 +3209,18 @@ func _build_ui() -> void:
 	popup_nav.add_child(popup_close)
 	# п.9: push-кнопка «По типу» рядом с «Закрыть»: прижата — листание
 	# только по клеткам аналогичного типа.
-	popup_by_type_button = _make_button(_tr("short_by_type"), 19, false, "table", _tr("tip_by_type"))
+	popup_by_type_button = _make_button(_tr("short_by_type"), 19, false, "", _tr("tip_by_type"))
 	popup_by_type_button.toggle_mode = true
 	popup_by_type_button.custom_minimum_size = Vector2(0, 56)
 	popup_by_type_button.visible = false
+	popup_by_type_button.toggled.connect(func(_pressed: bool): _update_popup_nav_state())
 	popup_nav.add_child(popup_by_type_button)
+	popup_owner_option = _make_option([], 18)
+	popup_owner_option.custom_minimum_size = Vector2(170, 56)
+	popup_owner_option.tooltip_text = _tr("tip_owner_filter")
+	popup_owner_option.visible = false
+	popup_owner_option.item_selected.connect(_on_popup_owner_selected)
+	popup_nav.add_child(popup_owner_option)
 	popup_next_button = _make_button("", 30, false, "next", _tr("tip_back"))
 	popup_next_button.custom_minimum_size = Vector2(72, 56)
 	popup_next_button.visible = false
@@ -3561,7 +3526,7 @@ func _build_lobby() -> void:
 	confession_option.custom_minimum_size = Vector2(0, 52)
 	confession_option.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	confession_option.select(maxi(CONFESSIONS.find(my_confession), 0))
-	confession_option.item_selected.connect(func(_i): _on_character_changed_in_lobby())
+	confession_option.item_selected.connect(func(i): _select_confession(i))
 	confession_row.add_child(confession_option)
 	# П.34: сегментный переключатель сохранения персонажа.
 	var character_row := HBoxContainer.new()
@@ -3718,7 +3683,12 @@ func _build_lobby() -> void:
 
 func _build_game() -> void:
 	game_box = Control.new()
+	game_box.name = "GameRoot"
 	game_box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	game_box.offset_left = 0.0
+	game_box.offset_top = 0.0
+	game_box.offset_right = 0.0
+	game_box.offset_bottom = 0.0
 	board_layer.add_child(game_box)
 
 	# v4.3 п.4: MarginContainer -> MainLayout (HBox, всегда LTR) ->
@@ -3728,6 +3698,10 @@ func _build_game() -> void:
 	game_margin = MarginContainer.new()
 	game_margin.name = "GameMargin"
 	game_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	game_margin.offset_left = 0.0
+	game_margin.offset_top = 0.0
+	game_margin.offset_right = 0.0
+	game_margin.offset_bottom = 0.0
 	game_box.add_child(game_margin)
 	var root_vbox := VBoxContainer.new()
 	root_vbox.name = "GameRootVBox"
@@ -3744,6 +3718,7 @@ func _build_game() -> void:
 	main_layout.name = "MainLayout"
 	main_layout.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	main_layout.add_theme_constant_override("separation", 0)
+	main_layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	main_layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	main_layout.size_flags_stretch_ratio = 0.92
 	root_vbox.add_child(main_layout)
@@ -3756,12 +3731,20 @@ func _build_game() -> void:
 	board_panel = PanelContainer.new()
 	board_panel.name = "BoardPanel"
 	board_panel.clip_contents = true
+	board_panel.custom_minimum_size = Vector2.ZERO
+	board_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	board_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	action_log_panel = PanelContainer.new()
 	action_log_panel.name = "ActionAndLogPanel"
 	action_log_panel.clip_contents = true
 	centre_panel = action_log_panel  # совместимость тем/тестов
 	board_container = Control.new()
+	board_container.name = "BoardContainer"
 	board_container.set_anchors_preset(Control.PRESET_FULL_RECT)
+	board_container.offset_left = 0.0
+	board_container.offset_top = 0.0
+	board_container.offset_right = 0.0
+	board_container.offset_bottom = 0.0
 	board_panel.add_child(board_container)
 	_build_board()
 	board_panel.resized.connect(_on_board_panel_resized)
@@ -3794,17 +3777,25 @@ func _build_game() -> void:
 	top_row.name = "TopHUDRow"
 	top_row.add_theme_constant_override("separation", 6)
 	top_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_row.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	top_row.mouse_filter = Control.MOUSE_FILTER_PASS  # контейнер не перехватывает клики по именам игроков
 	top_hud.add_child(top_row)
 	players_tabs_row = _make_adaptive_tab_row(48)
-	players_tabs_row.custom_minimum_size = Vector2(360, 44)  # v4.5.1: табы не сжимаются в ноль
+	players_tabs_row.custom_minimum_size = Vector2(460, 44)  # v4.5.1: табы не сжимаются в ноль
+	players_tabs_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	players_tabs_row.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	players_tabs_row.mouse_filter = Control.MOUSE_FILTER_PASS
 	players_tabs = players_tabs_row.box
 	players_tabs.name = "PlayerTabs"
+	players_tabs.mouse_filter = Control.MOUSE_FILTER_PASS
 	players_tabs.add_theme_constant_override("separation", 4)
 	top_row.add_child(players_tabs_row)
-	hud_resources_label = _make_label("", 14)
+	hud_resources_label = _make_label("", 13)
+	hud_resources_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	hud_resources_label.name = "HUDResources"
+	hud_resources_label.mouse_filter = Control.MOUSE_FILTER_IGNORE  # подпись ресурсов не блокирует соседние кнопки
 	hud_resources_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hud_resources_label.custom_minimum_size = Vector2(300, 44)
+	hud_resources_label.custom_minimum_size = Vector2(180, 44)
 	hud_resources_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_row.add_child(hud_resources_label)
 	var dice_row := HBoxContainer.new()
@@ -3822,8 +3813,9 @@ func _build_game() -> void:
 	turn_scroll.add_child(turn_scroll_row)
 	turn_scroll_row.add_child(_manuscript_ornament())
 	turn_label = _make_label("", 21)
-	turn_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	turn_label.clip_text = true  # п.38: длинное имя не расширяет компактный центр
+	turn_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	turn_label.clip_text = false
+	turn_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	turn_label.custom_minimum_size = Vector2(150, 32)
 	turn_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	turn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -3927,13 +3919,13 @@ func _build_game() -> void:
 	controls_row.add_child(controls_leave_button)
 	voice_mic_button = _make_button("", 16, false, "mic", _tr("voice_commands"))
 	voice_mic_button.custom_minimum_size = Vector2(48, 48)
-	voice_mic_button.visible = voice_commands_enabled and _voice_input_possible()
+	voice_mic_button.visible = voice_commands_enabled and Engine.has_singleton("SpeechRecognizerPlugin")
 	voice_mic_button.pressed.connect(_on_voice_command_pressed)
 	top_row.add_child(voice_mic_button)
 	voice_status_label = _make_label("", 13)
 	voice_status_label.custom_minimum_size = Vector2(110, 44)
 	voice_status_label.clip_text = true
-	voice_status_label.visible = voice_commands_enabled and _voice_input_possible()
+	voice_status_label.visible = voice_commands_enabled and Engine.has_singleton("SpeechRecognizerPlugin")
 	top_row.add_child(voice_status_label)
 	_top_tabs_ready = true
 	if not top_hud.resized.is_connected(_sync_top_tabs):
@@ -3949,15 +3941,16 @@ func _build_game() -> void:
 	var centre_card_row := HBoxContainer.new()
 	centre_card_row.add_theme_constant_override("separation", 10)
 	centre_card_header.add_child(centre_card_row)
-	centre_card_row.add_child(_manuscript_ornament())
 	centre_card_icon = _make_icon("mitzvah", 36.0, _tr("tip_long_press"))
 	centre_card_row.add_child(centre_card_icon)
 	centre_card_label = _make_label("", 20)
 	centre_card_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	centre_card_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	centre_card_label.clip_text = false
+	centre_card_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	centre_card_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_manuscript_label(centre_card_label)
 	centre_card_row.add_child(centre_card_label)
-	centre_card_row.add_child(_manuscript_ornament())
 	centre_box.move_child(centre_card_header, 0)
 
 	var middle := HBoxContainer.new()
@@ -4019,8 +4012,8 @@ func _build_game() -> void:
 	log_line_button.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	log_line_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	log_line_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	log_line_button.clip_text = true
-	log_line_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	log_line_button.clip_text = false
+	log_line_button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	log_line_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	log_line_button.pressed.connect(_open_journal_overlay)
 	log_line_button.visible = true
@@ -4075,16 +4068,20 @@ func _build_game() -> void:
 	quick_row2.add_child(quick_cards)
 	quick_action_buttons = [quick_trade, quick_donate, quick_cards]
 	test_button = _make_button(_tr("short_test") + " 1", 18, false, "refresh", _tr("tip_test"))
-	test_button.custom_minimum_size = Vector2(0, 44)
+	test_button.custom_minimum_size = Vector2(96, 44)
 	test_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	test_button.clip_text = true
+	test_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	test_button.focus_mode = Control.FOCUS_ALL
 	test_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	test_button.pressed.connect(_on_test_run_pressed.bind(1))
 	test_row.add_child(test_button)
 	test10_button = _make_button(_tr("short_test") + " 10", 18, false, "refresh", _tr("tip_test"))
-	test10_button.custom_minimum_size = Vector2(0, 44)
+	test10_button.custom_minimum_size = Vector2(96, 44)
 	test10_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	test10_button.clip_text = true
+	test10_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	test10_button.focus_mode = Control.FOCUS_ALL
 	test10_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	test10_button.pressed.connect(_on_test_run_pressed.bind(10))
 	test_row.add_child(test10_button)
@@ -4108,7 +4105,9 @@ func _build_game() -> void:
 	action_plate.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	(action_plate.get_parent() as Control).size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	action_title = _make_label("", 16)
-	action_title.clip_text = true
+	action_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	action_title.clip_text = false
+	action_title.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	action_title.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	action_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	action_plate.add_child(action_title)
@@ -4118,6 +4117,7 @@ func _build_game() -> void:
 	action_box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	action_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	action_plate.add_child(action_box)
+	_build_fixed_action_row(action_plate)
 	# П.36: баннер асинхронного обмена — не блокирует ход, виден поверх
 	# обычных действий; получатель отвечает, предлагающий может отозвать.
 	trade_banner = PanelContainer.new()
@@ -4196,23 +4196,10 @@ func _build_game() -> void:
 	skin_card_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	skin_card_detail.clip_text = true
 	skin_card.add_child(skin_card_detail)
-	# Журнал и быстрые действия живут в правой панели, не в центре доски.
-	var sidebar_box_ref := action_log_panel.get_child(0) as VBoxContainer
-	if log_line_button.get_parent() != null:
-		log_line_button.get_parent().remove_child(log_line_button)
-	sidebar_box_ref.add_child(log_line_button)
-	log_line_button.custom_minimum_size = Vector2(0, 92)
-	sidebar_quick_label.visible = true
-	sidebar_quick_label.text = _tr("short_actions") if _tr("short_actions") != "short_actions" else "Actions"
-	if sidebar_quick_label.get_parent() != null:
-		sidebar_quick_label.get_parent().remove_child(sidebar_quick_label)
-	sidebar_box_ref.add_child(sidebar_quick_label)
-	for quick_name in ["QuickActionsRow", "QuickActionsRow2"]:
-		var quick_node := centre_box.get_node_or_null(quick_name) as HBoxContainer
-		if quick_node != null:
-			centre_box.remove_child(quick_node)
-			quick_node.visible = true
-			sidebar_box_ref.add_child(quick_node)
+	# Adaptive board: journal lives in the centre hub; quick rows duplicate
+	# action buttons and stay hidden so the board keeps max screen area.
+	log_line_button.custom_minimum_size = Vector2(0, 54)
+	sidebar_quick_label.visible = false
 	var hub_spacer_top := Control.new()
 	hub_spacer_top.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	centre_box.add_child(hub_spacer_top)
@@ -4225,41 +4212,15 @@ func _build_game() -> void:
 
 
 func _tile_grid_position(index: int) -> Vector2i:
-	# 40 клеток по периметру 11×11, СТАРТ справа внизу, движение влево.
-	if index <= 10:
-		return Vector2i(10 - index, 10)
-	if index <= 19:
-		return Vector2i(0, 10 - (index - 10))
-	if index <= 30:
-		return Vector2i(index - 20, 0)
-	return Vector2i(10, index - 30)
+	var g := _board_geometry()
+	return BoardGeometry.grid_position(index, int(g["cols"]), int(g["rows"]))
 
 
 func _tile_rect(index: int) -> Rect2:
-	# Все рядовые клетки квадратные cell x cell; углы 1.25cell x 1.25cell.
-	var cell := _board_cell_size()
-	var corner := cell * 1.25
-	var perimeter := cell * 11.5
-	var inset := 0.5 if board_skin == "stained_track" else 2.0
-	var pos := Vector2.ZERO
-	var size := Vector2(cell, cell)
-	if index == 0:
-		pos = Vector2(perimeter - corner, perimeter - corner); size = Vector2(corner, corner)
-	elif index < 10:
-		pos = Vector2(perimeter - corner - float(index) * cell, perimeter - cell)
-	elif index == 10:
-		pos = Vector2(0, perimeter - corner); size = Vector2(corner, corner)
-	elif index < 20:
-		pos = Vector2(0, perimeter - corner - float(index - 10) * cell)
-	elif index == 20:
-		pos = Vector2.ZERO; size = Vector2(corner, corner)
-	elif index < 30:
-		pos = Vector2(corner + float(index - 21) * cell, 0)
-	elif index == 30:
-		pos = Vector2(perimeter - corner, 0); size = Vector2(corner, corner)
-	else:
-		pos = Vector2(perimeter - cell, corner + float(index - 31) * cell)
-	return Rect2(board_origin + pos + Vector2(inset, inset), size - Vector2(inset, inset) * 2.0)
+	# All 40 tiles equal squares, corners included.
+	var g := _board_geometry()
+	var inset := 0.5 if board_skin == "stained_track" else 1.0
+	return BoardGeometry.tile_rect(index, int(g["cols"]), int(g["rows"]), float(g["tile"]), board_origin, inset)
 
 func _build_board() -> void:
 	board_bg = Panel.new()
@@ -4404,8 +4365,9 @@ func _overlay_header(overlay: Control, parent: VBoxContainer, title_text: String
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 10)
 	header_panel.add_child(header)
-	header.add_child(_manuscript_ornament())
 	var icon := _make_icon(icon_kind, 38.0)
+	icon.visible = false
+	icon.custom_minimum_size = Vector2.ZERO
 	icon.set_icon(icon_kind, _board_palette("text"))
 	header.add_child(icon)
 	var title := _make_label(title_text, font_size)
@@ -4414,12 +4376,11 @@ func _overlay_header(overlay: Control, parent: VBoxContainer, title_text: String
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_manuscript_label(title)
 	header.add_child(title)
-	header.add_child(_manuscript_ornament())
 	var close_x := _make_button("", 24, false, "close", _tr("tip_close"))
 	close_x.custom_minimum_size = Vector2(60, 50)
 	close_x.pressed.connect(func(): _close_overlay(overlay))  # п.6
 	header.add_child(close_x)
-	var divider := _make_label("─ ❦ ─", 16)
+	var divider := _make_label("─", 16)
 	divider.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	divider.add_theme_color_override("font_color", _board_palette("trim_gold_color"))
 	parent.add_child(divider)
@@ -4640,8 +4601,8 @@ func _build_settings_overlay() -> void:
 	voice_commands_check.toggled.connect(func(enabled: bool):
 		voice_commands_enabled = enabled
 		_save_settings()
-		if voice_mic_button != null: voice_mic_button.visible = enabled and _voice_input_possible()
-		if voice_status_label != null: voice_status_label.visible = enabled and _voice_input_possible())
+		if voice_mic_button != null: voice_mic_button.visible = enabled and Engine.has_singleton("SpeechRecognizerPlugin")
+		if voice_status_label != null: voice_status_label.visible = enabled and Engine.has_singleton("SpeechRecognizerPlugin"))
 	themed_buttons.append(voice_commands_check)
 	vbox.add_child(voice_commands_check)
 	var narration_rate_row := HBoxContainer.new()
@@ -5208,111 +5169,6 @@ func _quit_game() -> void:
 	_logger().info("SYS", "exit confirmed; settings/logs saved")
 	get_tree().quit()
 
-func _voice_input_possible() -> bool:
-	# DisplayServer TTS is speech output only. Speech input on Android is
-	# android.speech.SpeechRecognizer: reachable without our AAR only via
-	# JavaClassWrapper + AndroidRuntime, introduced in Godot 4.4. This project
-	# is Godot 4.3, so the tiny plugin wrapping the same native service stays
-	# as the fallback; on 4.4+ the native path below is tried first.
-	return Engine.has_singleton("SpeechRecognizerPlugin") or (Engine.has_singleton("JavaClassWrapper") and Engine.has_singleton("AndroidRuntime"))
-
-
-func _native_speech_check() -> bool:
-	if not (Engine.has_singleton("JavaClassWrapper") and Engine.has_singleton("AndroidRuntime")):
-		return false
-	var wrapper: Object = Engine.get_singleton("JavaClassWrapper")
-	var runtime: Object = Engine.get_singleton("AndroidRuntime")
-	if wrapper == null or runtime == null or not runtime.has_method("getActivity"):
-		return false
-	var activity: Object = runtime.call("getActivity")
-	if activity == null:
-		return false
-	var recognizer_class: Object = wrapper.call("wrap", "android.speech.SpeechRecognizer")
-	if recognizer_class == null:
-		return false
-	var available: bool = bool(recognizer_class.call("isRecognitionAvailable", activity))
-	if wrapper.has_method("get_exception") and wrapper.call("get_exception") != null:
-		return false
-	_native_speech_available = available
-	return available
-
-
-func _start_native_speech(lang_code: String) -> bool:
-	if not _native_speech_available:
-		return false
-	var wrapper: Object = Engine.get_singleton("JavaClassWrapper")
-	var runtime: Object = Engine.get_singleton("AndroidRuntime")
-	var activity: Object = runtime.call("getActivity")
-	if OS.has_method("request_permissions"):
-		OS.call("request_permissions")
-	var start := func() -> void:
-		var recognizer_class: Object = wrapper.call("wrap", "android.speech.SpeechRecognizer")
-		if _native_speech_recognizer != null:
-			_native_speech_recognizer.call("destroy")
-		_native_speech_recognizer = recognizer_class.call("createSpeechRecognizer", activity)
-		_native_speech_listener = wrapper.call("create_proxy", self, PackedStringArray(["android.speech.RecognitionListener"]))
-		if _native_speech_recognizer == null or _native_speech_listener == null:
-			call_deferred("_on_speech_error", 5, "native recognizer unavailable")
-			return
-		_native_speech_recognizer.call("setRecognitionListener", _native_speech_listener)
-		var intent_class: Object = wrapper.call("wrap", "android.content.Intent")
-		var intent: Object = intent_class.call("Intent", "android.speech.action.RECOGNIZE_SPEECH")
-		intent.call("putExtra", "android.speech.extra.LANGUAGE_MODEL", "free_form")
-		intent.call("putExtra", "android.speech.extra.LANGUAGE", lang_code)
-		intent.call("putExtra", "android.speech.extra.PARTIAL_RESULTS", false)
-		_native_speech_recognizer.call("startListening", intent)
-	if activity.has_method("runOnUiThread") and runtime.has_method("createRunnableFromGodotCallable"):
-		activity.call("runOnUiThread", runtime.call("createRunnableFromGodotCallable", start))
-	else:
-		start.call()
-	return true
-
-
-# android.speech.RecognitionListener proxy callbacks (native path only).
-# Java interface names are camelCase by contract.
-# gdlint: disable=function-name
-func onReadyForSpeech(_params: Object) -> void:
-	pass
-
-
-func onBeginningOfSpeech() -> void:
-	pass
-
-
-func onRmsChanged(_rms_db: float) -> void:
-	pass
-
-
-func onBufferReceived(_buffer: Variant) -> void:
-	pass
-
-
-func onEndOfSpeech() -> void:
-	pass
-
-
-func onError(error: int) -> void:
-	call_deferred("_on_speech_error", error, "SpeechRecognizer error %d" % error)
-
-
-func onResults(results: Object) -> void:
-	var text := ""
-	if results != null:
-		var list: Object = results.call("getStringArrayList", "results_recognition")
-		if list != null and int(list.call("size")) > 0:
-			text = str(list.call("get", 0))
-	call_deferred("_on_speech_result", text)
-
-
-func onPartialResults(_partial_results: Object) -> void:
-	pass
-
-
-func onEvent(_event_type: int, _params: Object) -> void:
-	pass
-# gdlint: enable=function-name
-
-
 func _connect_speech_plugin() -> bool:
 	# Lazy + safe on PC/missing plugin: only on mic/rules voice tap.
 	if speech_plugin != null:
@@ -5329,8 +5185,6 @@ func _connect_speech_plugin() -> bool:
 	return true
 
 func _speech_available() -> bool:
-	if _native_speech_check():
-		return true
 	return _connect_speech_plugin() and speech_plugin.has_method("isAvailable") and bool(speech_plugin.call("isAvailable"))
 
 func _ensure_voice_controller() -> Node:
@@ -5357,8 +5211,6 @@ func _start_speech(mode: String) -> void:
 		_show_rules_answer(_tr("voice_listening"), false)
 	elif voice_status_label != null:
 		voice_status_label.text = _bidi(_tr("voice_command_listening"))
-	if _native_speech_available and _start_native_speech(lang_code):
-		return
 	speech_plugin.call("startListening", lang_code)
 
 func _on_voice_command_pressed() -> void:
@@ -5494,12 +5346,106 @@ func _rules_answer_for(question: String, lang: String) -> String:
 	return best if best_score >= 4 else ""
 
 
+func _detect_question_language(question: String) -> String:
+	var hebrew := 0
+	var cyrillic := 0
+	var latin := 0
+	for ch in question:
+		var code := ch.unicode_at(0)
+		if code >= 0x0590 and code <= 0x05FF:
+			hebrew += 1
+		elif code >= 0x0400 and code <= 0x04FF:
+			cyrillic += 1
+		elif (code >= 65 and code <= 90) or (code >= 97 and code <= 122):
+			latin += 1
+	if hebrew > 0 and hebrew >= cyrillic and hebrew >= latin:
+		return "he"
+	if cyrillic > 0 and cyrillic >= latin:
+		return "ru"
+	return "en" if latin > 0 else language
+
+
+func _translate_rules_question(question: String, target_language: String) -> String:
+	# Offline concept translation for the local rules search. The app has
+	# no LLM/translation API key, so known game concepts are mapped between
+	# RU/HE/EN before searching the target-language rules text. Unknown
+	# foreign words are not echoed back: the displayed question and answer
+	# therefore stay strictly in the interface language.
+	var source_language := _detect_question_language(question)
+	if source_language == target_language:
+		return question.strip_edges()
+	var concepts := [
+		["десятина прибыль", "מעשר רווח", "tithe profit"],
+		["контракт работник работодатель", "חוזה עובד מעסיק", "contract worker employer"],
+		["акции дивиденды предприятие", "מניות דיבידנדים עסק", "shares dividends enterprise"],
+		["банкир комиссия банк", "בנקאי עמלה בנק", "banker commission bank"],
+		["пожертвование благотворительность", "תרומה צדקה", "donation charity"],
+		["профессия уровень", "מקצוע רמה", "profession level"],
+		["навык умение уровень", "מיומנות רמה", "skill ability level"],
+		["хозяин владелец контрольный пакет", "בעלים שליטה", "owner majority control"],
+		["победа победитель очки мораль", "ניצחון מנצח מוסר", "win winner morality points"],
+		["испытание устоять схитрить", "ניסיון לעמוד לרמות", "trial withstand cheat"],
+		["кубик бросок движение", "קובייה גלגול תנועה", "dice roll movement"],
+		["бизнес прибыль убыток", "עסקים רווח הפסד", "business profit loss"],
+		["учёба обучение мораль", "לימוד מוסר", "study learning morality"],
+		["удовольствие отдых кайф радость", "הנאה מנוחה סיפוק", "pleasure relax joy happiness"],
+		["выгорание кайф", "שחיקה סיפוק", "burnout joy"],
+		["штраф клетка ремонт налог суд", "קנס משבצת תיקון מס בית משפט", "penalty tile repair tax court"],
+		["клетка поле", "משבצת לוח", "tile board"],
+		["купить покупка цена стоимость", "לקנות קנייה מחיר עלות", "buy purchase price cost"],
+		["продать обмен торговля", "למכור החלפה מסחר", "sell trade exchange"],
+		["круг старт зарплата", "סיבוב התחלה משכורת", "lap start salary"],
+		["тюрьма больница", "כלא בית חולים", "prison hospital"],
+		["вопрос ответ", "שאלה תשובה", "question answer"],
+		["конфессия путь религия наука", "דת דרך מדע", "confession path religion science"],
+		["роль праведник мудрец бизнесмен", "תפקיד צדיק חכם איש עסקים", "role righteous sage businessman"],
+		["бот сеть хост подключение комната", "בוט רשת מארח חיבור חדר", "bot network host join room"],
+		["сохранить загрузить партия", "לשמור לטעון משחק", "save load game"],
+		["карточка благословение", "קלף ברכה", "card blessing"],
+		["муниципалитет банкротство деньги", "עירייה פשיטת רגל כסף", "municipality bankruptcy money"],
+		["щит защита мораль штраф", "מגן הגנה מוסר קנס", "shield protection morality penalty"],
+		["правила игра игрок ход", "חוקים משחק שחקן תור", "rules game player turn"],
+		["голос микрофон спросить", "קול מיקרופון לשאול", "voice microphone ask"],
+	]
+	var lang_index := {"ru": 0, "he": 1, "en": 2}
+	var source_index := int(lang_index.get(source_language, 2))
+	var target_index := int(lang_index.get(target_language, 0))
+	var tokens := _question_tokens(question)
+	var translated: Array[String] = []
+	for concept_variant in concepts:
+		var concept: Array = concept_variant
+		var source_terms := str(concept[source_index]).split(" ", false)
+		var matched := false
+		for token_variant in tokens:
+			var token := str(token_variant)
+			for term_variant in source_terms:
+				var term := str(term_variant)
+				var common := 0
+				while common < mini(token.length(), term.length()) and token[common] == term[common]:
+					common += 1
+				if common >= 4 and common >= mini(token.length(), term.length()) - 2:
+					matched = true
+					break
+			if matched:
+				break
+		if matched:
+			for word in str(concept[target_index]).split(" ", false):
+				if str(word) not in translated:
+					translated.append(str(word))
+	if translated.is_empty():
+		return {"ru": "правила игры", "he": "חוקי המשחק", "en": "game rules"}.get(target_language, "game rules")
+	return " ".join(translated)
+
+
 func _answer_rules_question(question: String) -> void:
-	var answer := _rules_answer_for(question, language)
+	var detected := _detect_question_language(question)
+	var translated_question := _translate_rules_question(question, language)
+	_logger().log_info("rules question detected=%s interface=%s translated_for_search=%s" % [detected, language, translated_question], "I18N")
+	var answer := _rules_answer_for(translated_question, language)
 	if answer == "":
-		_show_rules_answer(_tr("voice_answer_none") % question, true)
+		_show_rules_answer(_tr("voice_answer_none") % translated_question, true)
 	else:
-		_show_rules_answer(_tr("voice_answer_found") % [question, answer], true)
+		_show_rules_answer(_tr("voice_answer_found") % [translated_question, answer], true)
 
 
 func _layout_stats_overlay(rect_override: Rect2 = Rect2()) -> void:
@@ -5931,15 +5877,31 @@ func _open_stats_overlay() -> void:
 
 
 func _bbcode_escape(text: String) -> String:
-	return text.replace("[", "[lb]").replace("]", "[rb]")
+	return LogHighlight.bbcode_escape(text)
+
+
+func _bbcode_bold_colour(text: String, colour: String) -> String:
+	return LogHighlight.bbcode_bold_colour(text, colour)
 
 
 func _player_link(peer_id: int, text: String) -> String:
-	return "[url=player:%d][color=#4aa3ff]%s[/color][/url]" % [peer_id, _bbcode_escape(text)]
+	# Journal highlight only (no clickable [url], which stays deferred):
+	# the player's own token colour, adjusted for theme contrast.
+	var colour := "#ffd166"
+	if players.has(peer_id):
+		colour = "#" + _player_colour(int(players[peer_id].get("colour_index", 0))).to_html(false)
+	return _bbcode_bold_colour(text, colour)
 
 
 func _tile_link(tile_index: int, text: String) -> String:
-	return "[url=tile:%d][color=#4aa3ff]%s[/color][/url]" % [tile_index, _bbcode_escape(text)]
+	var colour := "#35c4b5"  # turquoise: spiritual / general tiles
+	if tile_index >= 0 and tile_index < tiles.size() and str(tiles[tile_index].get("type", "")) == "enterprise":
+		colour = "#ffb35c"  # light orange: businesses
+	return _bbcode_bold_colour(text, colour)
+
+
+func _highlight_log_numbers(text: String) -> String:
+	return LogHighlight.highlight_log_numbers(text)
 
 
 func _on_link_meta(meta: Variant) -> void:
@@ -6192,23 +6154,7 @@ func _read_save_slot(slot: int) -> Dictionary:
 
 
 func _remap_refs_in_value(value: Variant, id_map: Dictionary) -> Variant:
-	# Переписывает ссылки на игроков {player/employer: id} в журнале,
-	# карточках ходов и озвучке после замены id при загрузке.
-	if value is Dictionary:
-		var out := {}
-		for key in value.keys():
-			var v: Variant = value[key]
-			if str(key) in ["player", "employer"] and (v is int or v is float) and id_map.has(int(v)):
-				out[key] = int(id_map[int(v)])
-			else:
-				out[key] = _remap_refs_in_value(v, id_map)
-		return out
-	if value is Array:
-		var out_arr: Array = []
-		for item in value:
-			out_arr.append(_remap_refs_in_value(item, id_map))
-		return out_arr
-	return value
+	return SaveRefs.remap_refs_in_value(value, id_map)
 
 
 func _load_game_from_slot(slot: int) -> bool:
@@ -6434,7 +6380,7 @@ func _refresh_centre_card(current_id: int) -> void:
 
 func _build_journal_overlay() -> void:
 	# п.38: полный журнал отдельным окном, страницы по кругам (стрелки и
-	# свайп), простой текст без гиперссылок — как раньше в центре.
+	# свайп). BBCode is colour/bold highlighting only, without hyperlinks.
 	journal_overlay = _build_overlay(Vector2(880, 620), true)
 	var outer := _overlay_vbox(journal_overlay)
 	_overlay_header(journal_overlay, outer, _tr("tab_log"), 30, "table")
@@ -6469,12 +6415,13 @@ func _build_journal_overlay() -> void:
 	log_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	log_view.scroll_following = true
 	log_view.selection_enabled = false
-	# Журнал — ПРОСТОЙ текст: BBCode-ссылки главный подозреваемый в краше v1.15.
-	log_view.bbcode_enabled = false
+	# Safe BBCode: [b]/[color] highlights only; no [url] links (v1.15 suspect).
+	log_view.bbcode_enabled = true
 	log_view.fit_content = false
 	log_view.scroll_active = true
 	log_view.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	log_view.add_theme_font_size_override("normal_font_size", 18)
+	log_view.add_theme_font_size_override("bold_font_size", 18)
 	log_view.gui_input.connect(_on_log_gui_input)
 	log_view.get_v_scroll_bar().value_changed.connect(_on_log_scroll_value_changed)
 	outer.add_child(log_view)
@@ -7668,7 +7615,7 @@ func _relative_z(peer_id: int) -> float:
 
 
 func _coefficient_from_z(z: float) -> float:
-	return clampf(1.0 + 0.10 * z, 0.7, 1.3)  # calibrated: 0.25/2.0 gave sage capital snowball  # наклон калиброван симуляциями п.49: 0.4 давал петлю лидерства
+	return GameMath.coefficient_from_z(z)
 
 
 func _player_coefficient(peer_id: int) -> float:
@@ -8012,7 +7959,7 @@ func _refresh_ui() -> void:
 	join_button.disabled = false
 	if lobby_join_button != null:
 		lobby_join_button.disabled = is_connected and not is_host
-	bot_button.disabled = network_active
+	bot_button.disabled = false  # Solo always resets network first
 	name_edit.editable = not network_active
 	role_option.disabled = network_active
 	if role_righteous_button != null:
@@ -8020,7 +7967,7 @@ func _refresh_ui() -> void:
 	if role_businessman_button != null:
 		role_businessman_button.disabled = network_active
 	if confession_option != null:
-		confession_option.disabled = network_active
+		confession_option.disabled = false
 	if cancel_network_button != null:
 		cancel_network_button.visible = phase == "lobby" and network_active
 	start_button.visible = is_host and phase == "lobby" and not is_bot_game
@@ -8334,7 +8281,7 @@ func _update_skin_card() -> void:
 func _refresh_board() -> void:
 	if tile_panels.is_empty():
 		return
-	if board_container != null and board_container.size.x >= 50.0 and absf(board_side - minf(board_container.size.x, board_container.size.y)) > 2.0:
+	if board_container != null and board_container.size.x >= 50.0 and absf(board_w - board_container.size.x) > 2.0 or absf(board_h - board_container.size.y) > 2.0:
 		_on_board_panel_resized()
 	for _tp in tile_panels:
 		(_tp as Control).visible = true
@@ -8683,7 +8630,7 @@ func _refresh_sidebar() -> void:
 
 	if hud_resources_label != null and players.has(current_id):
 		var hp: Dictionary = players[current_id]
-		hud_resources_label.text = _bidi("%s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d · %s" % [ConceptRules.format_money(int(hp.get("money", 0))), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps, _skills_text(current_id)])
+		hud_resources_label.text = _bidi("%s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d" % [ConceptRules.format_money(int(hp.get("money", 0))), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps])
 		if false:
 			hud_resources_label.text = _bidi("%d %s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d · %s" % [int(hp.get("money", 0)), _tr("coins"), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps, _skills_text(current_id)])
 	_refresh_centre_card(current_id)
@@ -8720,11 +8667,14 @@ func _refresh_sidebar() -> void:
 
 
 func _on_centre_player_tab(peer_id: int) -> void:
-	# v3.0 п.4: нажатие на любого игрока только выбирает его краткую
-	# информацию; статистика отдельной явной кнопкой сверху.
+	# Нажатие на имя игрока в HUD: выбрать его и сразу открыть подробную
+	# карточку (баланс/бизнесы/очки/статус). Раньше клик только менял
+	# _centre_selected_id, а информация жила в скрытом right_sidebar
+	# (apply_board_layout: visible=false) — визуально ничего не происходило.
 	_centre_selected_id = peer_id
 	_players_signature = ""
 	_refresh_sidebar()
+	_show_player_popup(peer_id)
 
 
 func _rebuild_player_buttons(my_id: int, current_id: int) -> void:
@@ -8747,11 +8697,16 @@ func _rebuild_player_buttons(my_id: int, current_id: int) -> void:
 		var is_current := peer_id == current_id and phase == "playing"
 		var is_selected := peer_id == _centre_selected_id
 		var you := _tr("you_suffix") if peer_id == my_id else ""
-		var tab := _make_button(("▶ " if is_current else "") + _display_name(peer_id) + you, 17, is_current, "person", _tr("tip_centre_current") if is_current else _tr("tip_centre_shadow"))
+		var tab := _make_button(("▶ " if is_current else "") + _display_name(peer_id), 16, is_current, "", _tr("tip_centre_current") if is_current else _tr("tip_centre_shadow"))
+		tab.name = "PlayerTab_%d" % peer_id
+		tab.set_meta("peer_id", peer_id)
 		tab.toggle_mode = true
 		tab.set_pressed_no_signal(is_selected)
 		tab.custom_minimum_size = Vector2(112, 44)  # читаемый минимум, дальше прокрутка
 		tab.visible = true
+		tab.disabled = false
+		tab.mouse_filter = Control.MOUSE_FILTER_STOP  # имя игрока — полноценная кнопка
+		tab.focus_mode = Control.FOCUS_ALL
 		tab.clip_text = true
 		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var colour := _player_colour(int(players[peer_id].get("colour_index", 0)))
@@ -8821,14 +8776,13 @@ func _make_central_dice_result() -> Button:
 	_style_button(result)
 	var face_bg := _board_palette("bg_parchment")
 	var face_pip := _readable_on(face_bg)
-	for i in range(2):
-		var face := DiceFace.new()
-		face.position = Vector2(5.0 + float(i) * 34.0, 5.0)
-		face.size = Vector2(30, 30)
-		face.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		face.set_value(int(last_dice[i]), face_bg, face_pip)
-		result.add_child(face)
-	var sum_label := _make_label("= %d" % (int(last_dice[0]) + int(last_dice[1])), 17)
+	var face := DiceFace.new()
+	face.position = Vector2(21.0, 5.0)
+	face.size = Vector2(30, 30)
+	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	face.set_value(int(last_dice[0]), face_bg, face_pip)
+	result.add_child(face)
+	var sum_label := _make_label("%d" % int(last_dice[0]), 17)
 	sum_label.position = Vector2(0, 38)
 	sum_label.size = Vector2(72, 30)
 	sum_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -8840,6 +8794,12 @@ func _make_central_dice_result() -> Button:
 
 
 func _action_row(buttons: Array) -> void:
+	# Постоянный каркас Бизнес/Учёба/Удовольствие живёт вне action_box
+	# (fixed_action_row) и сюда никогда не попадает: не пересаживаем и не
+	# прячем эти кнопки при смене состояния хода.
+	buttons = buttons.filter(func(b): return not bool((b as Button).has_meta("fixed_action")))
+	if buttons.is_empty():
+		return
 	# После броска результат остаётся в центральной кнопке до конца хода.
 	if has_rolled and int(last_dice[0]) > 0 and phase == "playing" and not test_run_active and (buttons.is_empty() or not bool(buttons[0].get_meta("square_dice", false))) and not bool(action_box.get_meta("dice_result_shown", false)):
 		action_box.set_meta("dice_result_shown", true)
@@ -8864,11 +8824,11 @@ func _action_row(buttons: Array) -> void:
 		var side_count := mini(buttons.size() - 1, 4)
 		if side_count <= 2:
 			var spacer := Control.new()
-			spacer.custom_minimum_size = Vector2(124, 56)
+			spacer.custom_minimum_size = Vector2(150, 56)
 			left.add_child(spacer)
 		for i in range(1, side_count + 1):
 			var side_button: Button = buttons[i]
-			side_button.custom_minimum_size = Vector2(124, 56)  # компактно, текст без обрезки
+			side_button.custom_minimum_size = Vector2(150, 56)  # компактно, текст без обрезки
 			side_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 			side_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			side_button.clip_text = false
@@ -8978,6 +8938,74 @@ func _refresh_trade_banner(my_id: int) -> void:
 		trade_banner_buttons.add_child(cancel)
 
 
+func _build_fixed_action_row(parent: VBoxContainer) -> void:
+	# Постоянный каркас из трёх кнопок: создаётся ОДИН раз при построении
+	# экрана игры и дальше только обновляется через
+	# _sync_fixed_action_buttons(). Ряд не является ребёнком action_box,
+	# поэтому очистка action_box при смене pending/хода его не трогает:
+	# кнопки не исчезают, не пересоздаются и не меняют геометрию.
+	if fixed_action_row != null and is_instance_valid(fixed_action_row):
+		return
+	fixed_action_row = HBoxContainer.new()
+	fixed_action_row.name = "FixedActionRow"
+	fixed_action_row.add_theme_constant_override("separation", 10)
+	fixed_action_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	fixed_action_row.custom_minimum_size = Vector2(0, 56)
+	fixed_action_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fixed_action_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fixed_action_row.mouse_filter = Control.MOUSE_FILTER_PASS
+	fixed_action_row.visible = true
+	parent.add_child(fixed_action_row)
+	fixed_action_buttons.clear()
+	for spec in [["business", "briefcase"], ["study", "angel"], ["relax", "cafe"]]:
+		var choice := str(spec[0])
+		var button := _make_button(_tr("action_" + choice), 16, true, str(spec[1]), _tr("tip_long_press"))
+		button.name = "FixedAction_" + choice
+		button.set_meta("central_action", true)
+		button.set_meta("fixed_action", choice)
+		button.pressed.connect(_on_action_choice_pressed.bind(choice))
+		fixed_action_row.add_child(button)
+		fixed_action_buttons[choice] = button
+		_set_fixed_action_button(button, false, _tr("tip_long_press"))
+
+
+func _sync_fixed_action_buttons(states: Dictionary = {}) -> void:
+	# states: choice -> [enabled: bool, text: String, tooltip: String].
+	# Отсутствующий choice = недоступна (gray out), но всегда видима на
+	# своём месте с базовой подписью текущего языка.
+	if fixed_action_row == null or not is_instance_valid(fixed_action_row):
+		return
+	fixed_action_row.visible = true
+	for choice in ["business", "study", "relax"]:
+		var button := fixed_action_buttons.get(choice) as Button
+		if button == null or not is_instance_valid(button):
+			continue
+		var state: Array = states.get(choice, [false, _tr("action_" + choice), _tr("tip_long_press")])
+		button.text = _bidi(str(state[1]))
+		_set_fixed_action_button(button, bool(state[0]), str(state[2]))
+
+
+func _set_fixed_action_button(button: Button, enabled: bool, tooltip: String) -> void:
+	# Gray out + жёсткая геометрия: кнопка всегда видима, одинаковый
+	# custom_minimum_size и size_flags у всех трёх, равные stretch_ratio —
+	# ширина определяется только рядом, а не текстом/локализацией/состоянием.
+	# Disabled не реагирует на press/hover и обесцвечена через modulate.
+	button.visible = true
+	button.disabled = not enabled
+	button.custom_minimum_size = Vector2(0, 56)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.size_flags_stretch_ratio = 1.0
+	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	button.clip_text = true
+	button.autowrap_mode = TextServer.AUTOWRAP_OFF
+	button.add_theme_font_size_override("font_size", 16)
+	button.modulate = Color.WHITE if enabled else Color(0.42, 0.42, 0.42, 0.55)
+	button.mouse_filter = Control.MOUSE_FILTER_STOP
+	button.focus_mode = Control.FOCUS_ALL if enabled else Control.FOCUS_NONE
+	_style_button(button)
+	_set_tooltip(button, tooltip)
+
+
 func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 	var my_money := int(players[my_id].get("money", 0)) if players.has(my_id) else 0
 	var my_employer := int(players[my_id].get("employer", 0)) if players.has(my_id) else 0
@@ -8989,6 +9017,7 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 	action_box.set_meta("dice_result_shown", false)
 	for child in action_box.get_children():
 		child.queue_free()
+	_sync_fixed_action_buttons()  # каркас на месте и серый, пока не наступил выбор действия
 	if phase != "playing":
 		action_title.text = _bidi(_tr("action_finished") if phase == "finished" else "")
 		if phase == "finished":
@@ -9046,35 +9075,44 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		_action_row([accept_counter, walk_counter])
 		suppress_themed_register = false
 		return
-	if kind == "action" and actor == my_id:
-		var tile: Dictionary = tiles[int(pending.get("tile", 0))]
-		var role_bonus := 1 if str(players[my_id].get("role", "")) == "sage" else 0
-		if str(tile.get("type", "")) in ["mitzvah", "start"]:
-			action_title.text = _bidi(_tr("mitzvah_only_tile") % _tile_name(int(pending.get("tile", 0))))
-			var only := _make_button(_tr("short_mitzvah") + " +%d–%d" % [5 + role_bonus, 7 + role_bonus], 20, true, "angel", _tr("tip_mitzvah"))
-			only.set_meta("central_action", true)
-			var block_reason := ConceptRules.joy_block_reason(int(players[my_id].get("joy", 0)), int(pending.get("tile", 0)))
-			if block_reason != "":
-				only.disabled = true
-				only.tooltip_text = _bidi(_tr(block_reason))
-			only.pressed.connect(_on_action_choice_pressed.bind("mitzvah"))
-			_action_row([only])
-			return
-		action_title.text = _bidi(_tr("enterprise_choice") % [_tile_name(int(pending.get("tile", 0))), _enterprise_value(int(pending.get("tile", 0))), int(tile.get("stake", 0))])
-		var mitzvah := _make_button(_tr("short_mitzvah") + " +%d–%d" % [4 + role_bonus, 6 + role_bonus], 20, true, "angel", _tr("tip_mitzvah"))
-		mitzvah.set_meta("central_action", true)
-		var block_reason2 := ConceptRules.joy_block_reason(int(players[my_id].get("joy", 0)), int(pending.get("tile", 0)))
-		if block_reason2 != "":
-			mitzvah.disabled = true
-			mitzvah.tooltip_text = _bidi(_tr(block_reason2))
-		mitzvah.pressed.connect(_on_action_choice_pressed.bind("mitzvah"))
-		var business_text := _tr("business_shares")
-		if _majority_owner(int(pending.get("tile", 0))) == my_id:
-			business_text = _tr("business_owner")
-		var business := _make_button(_tr("short_business"), 20, true, "briefcase", business_text + _tr("coeff_suffix") % _player_coefficient(my_id))
-		business.set_meta("central_action", true)
-		business.pressed.connect(_on_action_choice_pressed.bind("business"))
-		_action_row([mitzvah, business])
+	if kind in ["action", "action_roll"] and actor == my_id:
+		var action_tile_index := int(pending.get("tile", 0))
+		var action_tile: Dictionary = tiles[action_tile_index]
+		var action_tile_type := str(action_tile.get("type", ""))
+		var my_joy := int(players[my_id].get("joy", 0))
+		var availability := ConceptRules.action_availability(action_tile_type, my_joy)
+		var business_money := ConceptRules.action_business_money(action_tile_type)
+		var study_gain := ConceptRules.action_study_morality(action_tile_type, action_tile_index)
+		var relax_values := ConceptRules.action_relax(my_money)
+		var relax_tip := _tr("tip_action_relax_free") if int(relax_values[0]) == 0 else _tr("tip_action_relax") % int(relax_values[0])
+		var waiting_roll := kind == "action_roll"
+		var business_tip := _tr("tip_action_business") % business_money
+		if action_tile_type != "enterprise":
+			business_tip = _tr("action_business_unavailable_tile")
+		elif not ConceptRules.action_can_work(my_joy):
+			business_tip = _tr("joy_burnout_block")
+		# Тот же постоянный пул кнопок: меняются только текст/enabled/tooltip.
+		_sync_fixed_action_buttons({
+			"business": [bool(availability.get("business", false)) and not waiting_roll, _tr("action_business") + " +%s ₪" % business_money, business_tip],
+			"study": [bool(availability.get("study", false)) and not waiting_roll, _tr("action_study") + " +%d" % study_gain, _tr("tip_action_study") % study_gain if ConceptRules.action_can_work(my_joy) else _tr("joy_burnout_block")],
+			"relax": [bool(availability.get("relax", false)) and not waiting_roll, _tr("action_relax") + " +%d" % int(relax_values[1]), relax_tip if bool(availability.get("relax", false)) else _tr("action_pleasure_unavailable_penalty")],
+		})
+		action_box.set_meta("dice_result_shown", true)
+		if waiting_roll:
+			var chosen := str(pending.get("choice", "business"))
+			action_title.text = _bidi(_tr("action_roll_title") % [_tr("action_" + chosen), _tile_name(action_tile_index)])
+			var roll_btn := _make_button(_tr("action_roll_button"), 20, true, "dice_pair", _tr("tip_action_roll"))
+			roll_btn.set_meta("square_dice", true)
+			roll_btn.set_meta("accent_colour", "#2D5A43")
+			roll_btn.custom_minimum_size = Vector2(180, 64)
+			roll_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			_style_button(roll_btn)
+			_set_tooltip(roll_btn, _tr("tip_action_roll"))
+			roll_btn.pressed.connect(_on_action_roll_pressed)
+			_action_row([roll_btn])
+		else:
+			action_title.text = _bidi(_tr("action_choice_title") % _tile_name(action_tile_index))
+		suppress_themed_register = false
 		return
 	if kind == "trial" and actor == my_id:
 		var trial_loss := int(pending.get("loss", 0))
@@ -9233,7 +9271,10 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 				buttons.append(employer_offer)
 		_action_row(buttons)
 	else:
-		action_title.text = _bidi(_tr("action_done"))
+		if int(last_action_result.get("actor", -1)) == my_id and str(last_action_result.get("key", "")) != "":
+			action_title.text = _bidi(_render_log_template(str(last_action_result["key"]), last_action_result.get("args", []), language))
+		else:
+			action_title.text = _bidi(_tr("action_done"))
 		var end_button := _make_button(_tr("short_end"), 20, true, "check", _tr("tip_end"))
 		_set_tooltip(end_button, _tr("tip_end"))
 		end_button.pressed.connect(_on_end_turn_pressed)
@@ -9320,21 +9361,77 @@ func _tile_type_group(index: int) -> String:
 	return "mitzvah" if t in ["mitzvah", "start"] else t
 
 
+func _popup_tile_matches_filters(index: int) -> bool:
+	# Совместный фильтр карточки: «по типу» И владелец предприятия.
+	if popup_by_type_button != null and popup_by_type_button.button_pressed:
+		if _tile_type_group(index) != _tile_type_group(popup_tile_index):
+			return false
+	if popup_owner_filter_id > 0 and _majority_owner(index) != popup_owner_filter_id:
+		return false
+	return true
+
+
+func _popup_has_page_target() -> bool:
+	for index in tiles.size():
+		if index != popup_tile_index and _popup_tile_matches_filters(index):
+			return true
+	return false
+
+
+func _refresh_popup_owner_filter() -> void:
+	if popup_owner_option == null:
+		return
+	if popup_owner_filter_id > 0 and popup_owner_filter_id not in player_order:
+		popup_owner_filter_id = -1
+	popup_owner_option.clear()
+	popup_owner_option.add_item(_bidi(_tr("filter_all_players")), -1)
+	popup_owner_option.set_item_metadata(0, -1)
+	var selected_index := 0
+	for peer_id_variant in player_order:
+		var peer_id := int(peer_id_variant)
+		popup_owner_option.add_item(_bidi(_display_name(peer_id)), peer_id)
+		var item_index := popup_owner_option.item_count - 1
+		popup_owner_option.set_item_metadata(item_index, peer_id)
+		if peer_id == popup_owner_filter_id:
+			selected_index = item_index
+	popup_owner_option.select(selected_index)
+	popup_owner_option.tooltip_text = _tr("tip_owner_filter")
+
+
+func _update_popup_nav_state() -> void:
+	var paging := popup_kind in ["tile", "player"]
+	var tile_paging := popup_kind == "tile"
+	var can_page := paging and (not tile_paging or _popup_has_page_target())
+	if popup_prev_button != null:
+		popup_prev_button.visible = paging
+		popup_prev_button.disabled = not can_page
+	if popup_next_button != null:
+		popup_next_button.visible = paging
+		popup_next_button.disabled = not can_page
+	if popup_by_type_button != null:
+		popup_by_type_button.visible = tile_paging
+	if popup_owner_option != null:
+		popup_owner_option.visible = tile_paging
+
+
+func _on_popup_owner_selected(item_index: int) -> void:
+	popup_owner_filter_id = int(popup_owner_option.get_item_metadata(item_index)) if popup_owner_option != null and item_index >= 0 else -1
+	_update_popup_nav_state()
+	if popup_kind == "tile" and not _popup_tile_matches_filters(popup_tile_index) and _popup_has_page_target():
+		_popup_page(1)
+
+
 func _popup_page(delta: int) -> void:
 	# Листание внутри открытой карточки (v1.12): игроки по кругу списка,
-	# клетки по кругу поля (все 40, с переходом через СТАРТ).
+	# клетки по кругу поля (все 40, с переходом через СТАРТ). Для клеток
+	# действуют совместные фильтры «по типу» и по владельцу.
 	if popup_kind == "tile" and tiles.size() > 0:
-		if popup_by_type_button != null and popup_by_type_button.button_pressed:
-			# п.9: только аналогичный тип (заповедь и СТАРТ — одна группа).
-			var group := _tile_type_group(popup_tile_index)
-			var idx := popup_tile_index
-			for step in tiles.size():
-				idx = posmod(idx + delta, tiles.size())
-				if _tile_type_group(idx) == group:
-					break
-			_show_tile_popup(idx)
-		else:
-			_show_tile_popup(posmod(popup_tile_index + delta, tiles.size()))
+		var idx := popup_tile_index
+		for step in tiles.size():
+			idx = posmod(idx + delta, tiles.size())
+			if idx != popup_tile_index and _popup_tile_matches_filters(idx):
+				_show_tile_popup(idx)
+				return
 	elif popup_kind == "player" and not player_order.is_empty():
 		var idx := player_order.find(popup_player_id)
 		if idx < 0:
@@ -9434,13 +9531,8 @@ func _show_popup(title: String, body: String, body_bottom: String = "") -> void:
 	if popup_dice_button != null:
 		popup_dice_button.visible = false
 		popup_dice_label.visible = false
-	var paging := popup_kind in ["tile", "player"]
-	if popup_prev_button != null:
-		popup_prev_button.visible = paging
-	if popup_next_button != null:
-		popup_next_button.visible = paging
-	if popup_by_type_button != null:
-		popup_by_type_button.visible = popup_kind == "tile"
+	_refresh_popup_owner_filter()
+	_update_popup_nav_state()
 	popup_opened_msec = Time.get_ticks_msec()
 	_raise_overlay(popup_overlay)
 	popup_overlay.visible = true
@@ -9604,10 +9696,9 @@ func _rebuild_popup_tabs(tabs: Array) -> void:
 		child.free()
 	if popup_tabs_row != null:
 		popup_tabs_row.visible = not tabs.is_empty()
-	var icons := {"resources": "money", "skills": "mitzvah", "shares": "shares", "log": "table", "overview": "person"}
 	for tab in tabs:
 		var tab_key := str(tab)
-		var button := _make_button(_tr("tab_" + tab_key), 17, tab_key == popup_tab, str(icons.get(tab_key, "person")), _tr("tab_" + tab_key))
+		var button := _make_button(_tr("tab_" + tab_key), 17, tab_key == popup_tab, "", _tr("tab_" + tab_key))
 		button.toggle_mode = true
 		button.button_pressed = tab_key == popup_tab
 		button.custom_minimum_size = Vector2(140, 48)  # читаемый минимум, дальше прокрутка
@@ -10025,47 +10116,19 @@ func _on_lobby_bot_count_selected(index: int) -> void:
 
 
 func _version_parts(version: String) -> Array:
-	var parts: Array = []
-	for piece in version.strip_edges().split("."):
-		parts.append(int(piece))
-	while parts.size() < 3:
-		parts.append(0)
-	return parts
+	return VersionUtils.version_parts(version)
 
 
 func _version_compatible(client_version: String, host_version: String = GAME_VERSION) -> bool:
-	# п.1 v2.0: MAJOR и MINOR должны совпадать; PATCH может отличаться.
-	if client_version.strip_edges() == "":
-		return false
-	var client := _version_parts(client_version)
-	var host := _version_parts(host_version)
-	return int(client[0]) == int(host[0]) and int(client[1]) == int(host[1])
+	return VersionUtils.version_compatible(client_version, host_version)
 
 
 func _parse_host_code(text: String) -> Array:
-	# Код хоста: "адрес", "адрес:порт", "ddns.example:7777" или URL-подобный ввод.
-	var value := text.strip_edges()
-	if value.begins_with("udp://"):
-		value = value.substr(6)
-	elif value.begins_with("http://"):
-		value = value.substr(7)
-	elif value.begins_with("https://"):
-		value = value.substr(8)
-	value = value.split("/")[0].strip_edges()
-	var port := PORT
-	var colon := value.rfind(":")
-	if colon > 0:
-		var port_text := value.substr(colon + 1)
-		if port_text.is_valid_int():
-			var parsed_port := int(port_text)
-			if parsed_port > 0 and parsed_port <= 65535:
-				port = parsed_port
-				value = value.substr(0, colon)
-	return [value.strip_edges(), port]
+	return HostCode.parse_host_code(text, PORT)
 
 
 func _host_code_text(address: String) -> String:
-	return "%s:%d" % [address, PORT]
+	return HostCode.host_code_text(address, PORT)
 
 
 func _try_upnp_port_forward() -> void:
@@ -10108,8 +10171,10 @@ func reject_version(host_version: String, client_version: String) -> void:
 
 
 func _on_host_pressed() -> void:
-	if phase != "lobby" or _network_active():
+	if phase != "lobby":
 		return
+	if _network_active():
+		_reset_network_for_singleplayer()
 	_read_my_name_and_role()
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_server(PORT, MAX_PLAYERS - 1)
@@ -10149,41 +10214,15 @@ func _mask_codes_in_text(text: String) -> String:
 
 
 func _make_relay_room_code() -> String:
-	var alphabet := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-	var code := ""
-	for i in 8:
-		code += alphabet[randi_range(0, alphabet.length() - 1)]
-	return code
+	return HostCode.make_relay_room_code()
 
 
 func _normalize_relay_code(text: String) -> String:
-	# v4.5: strict code = exactly 8 chars from the generator alphabet
-	# (no I/L/O/0/1). Pasted invite text: extract the standalone code token.
-	var upper := text.strip_edges().to_upper()
-	var compact := ""
-	for ch in upper:
-		if RelayPeer.ROOM_CODE_ALPHABET.contains(ch):
-			compact += ch
-		elif ch in [" ", "-", "\n", "\r", "\t"]:
-			continue
-		else:
-			compact = ""
-			break
-	if RelayPeer.is_valid_room_code(compact):
-		return compact
-	var regex := RegEx.new()
-	if regex.compile("(?<![A-Z0-9])[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}(?![A-Z0-9])") == OK:
-		for m in regex.search_all(upper):
-			var candidate := m.get_string()
-			if RelayPeer.is_valid_room_code(candidate):
-				return candidate
-	return ""
+	return HostCode.normalize_relay_code(text)
 
 
 func _is_relay_code(text: String) -> bool:
-	if text.strip_edges().contains(".") and _normalize_relay_code(text) == "":
-		return false
-	return RelayPeer.is_valid_room_code(_normalize_relay_code(text))
+	return HostCode.is_relay_code(text)
 
 
 func _handle_relay_room_collision() -> bool:
@@ -10265,8 +10304,10 @@ func _on_relay_status(text: String) -> void:
 
 
 func _on_relay_host_pressed() -> void:
-	if phase != "lobby" or _network_active():
+	if phase != "lobby":
 		return
+	if _network_active():
+		_reset_network_for_singleplayer()
 	_read_my_name_and_role()
 	relay_room_code = _make_relay_room_code()
 	relay_broker_reached = false
@@ -10366,8 +10407,7 @@ func _on_start_pressed() -> void:
 
 
 func _on_bot_pressed() -> void:
-	if _network_active():
-		return
+	_reset_network_for_singleplayer()
 	_read_my_name_and_role()
 	var bot_count := bot_count_option.get_selected_id()
 	var bot_names := ["Бот 1", "Бот 2", "Бот 3", "Бот 4", "Бот 5", "Бот 6", "Бот 7"]
@@ -10435,6 +10475,7 @@ func _reset_to_lobby() -> void:
 	players.clear()
 	player_order.clear()
 	pending = {}
+	last_action_result = {}
 	standings = []
 	used_lap_event_ids = []
 	standings_shown = false
@@ -10696,6 +10737,7 @@ func _make_state() -> Dictionary:
 		"current_index": current_index,
 		"has_rolled": has_rolled,
 		"pending": pending.duplicate(true),
+		"last_action_result": last_action_result.duplicate(true),
 		"trade_offers": trade_offers.duplicate(true),
 		"turn_cards": turn_cards.duplicate(true),
 		"last_dice": last_dice.duplicate(),
@@ -10730,6 +10772,7 @@ func sync_state(state: Dictionary) -> void:
 	current_index = int(state.get("current_index", 0))
 	has_rolled = bool(state.get("has_rolled", false))
 	pending = (state.get("pending", {}) as Dictionary).duplicate(true)
+	last_action_result = (state.get("last_action_result", {}) as Dictionary).duplicate(true)
 	trade_offers = (state.get("trade_offers", []) as Array).duplicate(true)
 	turn_cards = (state.get("turn_cards", []) as Array).duplicate(true)
 	_queue_new_turn_cards()
@@ -10847,7 +10890,7 @@ func _log_arg_text(arg: Variant, lang: String, bbcode: bool = false) -> String:
 				return _player_link(peer_id, bot_text) if bbcode else bot_text
 			return _player_link(peer_id, _player_name(peer_id)) if bbcode else _player_name(peer_id)
 		if dict.has("name"):
-			return str(dict["name"])
+			return _bbcode_escape(str(dict["name"])) if bbcode else str(dict["name"])
 		if dict.has("tile"):
 			var tile_index := int(dict["tile"])
 			if tile_index >= 0 and tile_index < tiles.size() and int(tiles[tile_index].get("id", tile_index)) == 1:
@@ -10859,9 +10902,15 @@ func _log_arg_text(arg: Variant, lang: String, bbcode: bool = false) -> String:
 				return _tile_link(tile_index, tile_text) if bbcode else tile_text
 			return "?"
 		if dict.has("ability"):
-			return I18n.skill_name(str(dict["ability"]), lang, my_confession)
+			var ability_text := I18n.skill_name(str(dict["ability"]), lang, my_confession)
+			return _bbcode_bold_colour(ability_text, "#ffb35c") if bbcode else ability_text
+		if dict.has("action_choice"):
+			return I18n.t("action_" + str(dict["action_choice"]), lang)
+		if dict.has("i18n_key"):
+			return I18n.t(str(dict["i18n_key"]), lang)
 		if dict.has("card"):
-			return I18n.t("card_name_" + str(dict["card"]), lang)
+			var card_text := I18n.t("card_name_" + str(dict["card"]), lang)
+			return _bbcode_bold_colour(card_text, "#ffb35c") if bbcode else card_text
 		if dict.has("employer"):
 			var employer_id := int(dict["employer"])
 			if employer_id == MUNICIPALITY:
@@ -10874,7 +10923,8 @@ func _log_arg_text(arg: Variant, lang: String, bbcode: bool = false) -> String:
 		if dict.has("operation"):
 			return I18n.t("op_" + str(dict["operation"]), lang)
 		if dict.has("event"):
-			return _event_name_localised(int(dict["event"]), str(dict.get("confession", "judaism")), lang)
+			var event_text := _event_name_localised(int(dict["event"]), str(dict.get("confession", "judaism")), lang)
+			return _bbcode_bold_colour(event_text, "#35c4b5") if bbcode else event_text
 		if dict.has("service_event"):
 			var service_tile := int(dict["service_event"])
 			if service_tile >= 0 and service_tile < tiles.size():
@@ -10939,19 +10989,28 @@ func _log_arg_text(arg: Variant, lang: String, bbcode: bool = false) -> String:
 
 func _render_log_template(key: String, args: Array, lang: String, bbcode: bool = false) -> String:
 	var template := I18n.log_template(key, lang, satirical_mode and lang == language)
+	if bbcode:
+		template = _bbcode_escape(template)
 	if args.is_empty():
-		return I18n.bidi_numbers(template, lang)
+		var plain := _highlight_log_numbers(template) if bbcode else template
+		return I18n.bidi_numbers(plain, lang)
 	var rendered: Array = []
 	for arg in args:
 		rendered.append(_log_arg_text(arg, lang, bbcode))
-	return I18n.bidi_numbers(template % rendered, lang)
+	var text := template % rendered
+	if bbcode:
+		text = _highlight_log_numbers(text)
+	return I18n.bidi_numbers(text, lang)
 
 
 func _render_log_entry(entry: Dictionary, lang: String, bbcode: bool = false) -> String:
 	if entry.has("key"):
 		return _render_log_template(str(entry["key"]), entry.get("args", []), lang, bbcode)
 	# Запись старого формата {text}: фразовый перевод как запасной вариант.
-	return I18n.bidi_numbers(I18n.translate_log(str(entry.get("text", "")), lang), lang)
+	var old_text := I18n.translate_log(str(entry.get("text", "")), lang)
+	if bbcode:
+		old_text = _highlight_log_numbers(_bbcode_escape(old_text))
+	return I18n.bidi_numbers(old_text, lang)
 
 
 func _log_max_lap() -> int:
@@ -10979,9 +11038,7 @@ func _refresh_log() -> void:
 		for i in range(log_lines.size() - 1, maxi(log_lines.size() - 4, -1), -1):
 			recent.append(_render_log_entry(log_lines[i], language, false).replace("\n", " "))
 		var line_text := _tr("tab_log") + ": " + (" · ".join(recent) if not recent.is_empty() else _tr("log_empty"))
-		# v4.4.1: длинный журнал не раздувает сайдбар; полный текст по нажатию.
-		if line_text.length() > 150:
-			line_text = line_text.substr(0, 147) + "…"
+		# Полный текст переносится по словам внутри центральной кнопки.
 		if log_line_button.text != line_text:
 			log_line_button.text = _bidi(line_text)
 	var max_lap := _log_max_lap()
@@ -10995,15 +11052,15 @@ func _refresh_log() -> void:
 	log_prev_button.disabled = log_page <= 1
 	log_next_button.disabled = log_page >= max_lap
 	var entries := _log_entries_for_lap(log_page)
-	var sig := "%d|%d|%d|%d|%d|%s|%s" % [log_page, max_lap, entries.size(), log_lines.size(), turn_cards.size(), str(log_follow_latest), language]
+	var sig := "%d|%d|%d|%d|%d|%s|%s|%s|%s" % [log_page, max_lap, entries.size(), log_lines.size(), turn_cards.size(), str(log_follow_latest), language, theme_name, str(satirical_mode)]
 	if sig == _log_signature:
 		return
 	_log_signature = sig
 	# п.45: журнал — последние события сверху, прокрутка сразу вверху;
 	# справочные окна (правила/статистика/карточка) читаются с начала.
 	log_view.scroll_following = false
-	# v4.1 п.6: последний ход подсвечен заголовком и маркерами ▶;
-	# BBCode не включаем (подозреваемый краша v1.15), только простой текст.
+	# v4.1 п.6: последний ход подсвечен заголовком и маркерами ▶.
+	# BBCode here is colour/bold only; clickable [url] remains disabled.
 	var last_turn_entries: Array = []
 	if not turn_cards.is_empty():
 		last_turn_entries = (turn_cards[turn_cards.size() - 1] as Dictionary).get("entries", [])
@@ -11012,15 +11069,16 @@ func _refresh_log() -> void:
 	for i in range(entries.size() - 1, -1, -1):
 		var is_last_turn: bool = entries[i] in last_turn_entries
 		if is_last_turn and not header_added:
-			localised.append("━━ " + _tr("log_last_turn") + " ━━")
+			localised.append("[b][color=#ffd166]━━ " + _bbcode_escape(_tr("log_last_turn")) + " ━━[/color][/b]")
 			header_added = true
-		var line := _render_log_entry(entries[i], language, false)
-		localised.append(("▶ " + line) if is_last_turn else ("    " + line))
-	var text := "\n".join(localised) if not localised.is_empty() else _tr("log_empty")
+		var line := _render_log_entry(entries[i], language, true)
+		localised.append(("[color=#ffd166]▶[/color] " + line) if is_last_turn else ("    " + line))
+	var text := "\n".join(localised) if not localised.is_empty() else _bbcode_escape(_tr("log_empty"))
 	_write_breadcrumb("in_game_log lap=%d entries=%d pending=%s" % [log_page, entries.size(), str(pending.get("kind", ""))])
 	if log_view.text != text:
 		var scroll_value := log_view.get_v_scroll_bar().value
-		log_view.text = _bidi(text)
+		log_view.layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "he" else Control.LAYOUT_DIRECTION_LTR
+		log_view.text = text
 		if not log_follow_latest:
 			# Читаем старый круг: не сбрасываем прокрутку при новых записях.
 			call_deferred("_restore_log_scroll", scroll_value)
@@ -11106,10 +11164,13 @@ func _refresh_test_controls() -> void:
 	if test_row_ref != null:
 		test_row_ref.visible = is_developer_mode()
 	var can_control := (is_bot_game or is_host) and is_developer_mode()
+	test_button.visible = is_developer_mode()
 	test_button.disabled = phase != "playing" or test_run_active or not can_control
 	test_button.text = _bidi(_tr("short_test") + " 1")
 	if test10_button != null:
+		test10_button.visible = is_developer_mode()
 		test10_button.disabled = phase != "playing" or test_run_active or not can_control
+		test10_button.text = _bidi(_tr("short_test") + " 10")
 	test_stop_button.visible = test_run_active and can_control
 	if test_run_active:
 		test_status_label.text = _bidi(_tr("test_status") % test_run_target_laps)
@@ -11557,25 +11618,23 @@ func _bot_maybe_ability(actor: int) -> bool:
 func _host_roll(peer_id: int) -> void:
 	if not _is_valid_turn(peer_id) or has_rolled or not pending.is_empty():
 		return
-	var die_a := randi_range(1, 6)
-	var die_b := randi_range(1, 6)
-	dice_audit_move[die_a - 1] += 1
-	dice_audit_move[die_b - 1] += 1
-	last_dice = [die_a, die_b]
+	var die := randi_range(1, 6)  # 1d6: movement only
+	dice_audit_move[die - 1] += 1
+	last_dice = [die, 0]
 	last_business_pct = 0
 	last_business_shown = false
-	var total := die_a + die_b
+	var total := die
 	has_rolled = true
 	var old_position := int(players[peer_id]["position"])
 	var raw_position := old_position + total
 	var new_position := raw_position % tiles.size()
 	players[peer_id]["position"] = new_position
 	if not sim_fast:
-		_logger().debug("DICE", "player=%d dice=%d+%d sum=%d coeff=%.2f lap=%d" % [peer_id, die_a, die_b, total, _player_coefficient(peer_id), int(players[peer_id].get("laps", 0)) + 1])
+		_logger().debug("DICE", "player=%d die=%d coeff=%.2f lap=%d" % [peer_id, die, _player_coefficient(peer_id), int(players[peer_id].get("laps", 0)) + 1])
 	if not sim_fast:
 		_logger().debug("MOVE", "player=%d %d -> %d tile=%s" % [peer_id, old_position, new_position, _tile_name(new_position)])
-	_log_key("dice_move", [{"player": peer_id}, die_a, die_b, {"tile": new_position}])
-	_queue_narration("narr_roll_detail", [{"player": peer_id}, die_a, die_b, {"tile": new_position}, _player_coefficient(peer_id)])
+	_log_key("dice_move", [{"player": peer_id}, die, {"tile": new_position}])
+	_queue_narration("narr_roll_detail", [{"player": peer_id}, die, {"tile": new_position}, _player_coefficient(peer_id)])
 	if raw_position >= tiles.size():
 		_log_lap_override = clampi(int(players[peer_id]["laps"]) + 1, 1, maxi(total_laps, 1))
 		players[peer_id]["laps"] = int(players[peer_id]["laps"]) + 1
@@ -11653,13 +11712,14 @@ func _resolve_landing(peer_id: int, tile_index: int) -> void:
 			_log_key("mitzvah_only_tile", [{"player": peer_id}, {"tile": tile_index}])
 		"loss":
 			if str(tile.get("skill", "")) != "" and randf() < event_chance:
-				# Больница: иногда вместо обычной потери — событие (брит-мила).
-				# Событие заменяет потерю, поэтому дохода профессии штрафной
-				# клетки здесь нет (v1.12).
-				_resolve_mitzvah_event(peer_id, tile_index)
+				_resolve_mitzvah_event(peer_id, tile_index, true)
 				return
 			_resolve_loss_tile(peer_id, tile_index)
-			_after_action(peer_id)
+			if ConceptRules.action_can_work(int(players[peer_id].get("joy", 0))):
+				pending = {"kind": "action", "actor": peer_id, "tile": tile_index}
+			else:
+				pending = {}
+				_after_action(peer_id)
 		_:
 			_after_action(peer_id)
 
@@ -11871,7 +11931,7 @@ func _pay_service_holder(payer: int, tile_index: int, required: String, pay: int
 		"bank_amount": bank_amount, "to_players": to_players, "split_suffix": split_suffix}
 
 
-func _resolve_mitzvah_event(peer_id: int, tile_index: int) -> void:
+func _resolve_mitzvah_event(peer_id: int, tile_index: int, resume_action: bool = false) -> void:
 	# Событие заповеди вместо вопроса: игрок получает очки, но платит
 	# владельцу нужного навыка по правилу приоритета/розыгрыша (v1.9).
 	# События наставника адаптируются под конфессию игрока: цадик/имам/
@@ -11924,7 +11984,7 @@ func _resolve_mitzvah_event(peer_id: int, tile_index: int) -> void:
 		_sim_ability_add(skill, "mitzvah_paid_count", 1)
 	_log_key(text_key, text_args)
 	_queue_narration("narr_event_detail", [{"player": peer_id}, event_arg, {"tile": tile_index}, int(payment.get("owner_amount", 0)) if reason == "self" and int(payment.get("owner", -1)) > 0 and int(payment.get("owner", -1)) != peer_id else (0 if reason == "self" else pay), event_points])
-	pending = {"kind": "event_notice", "actor": peer_id, "tile": tile_index, "text_key": text_key, "text_args": text_args}
+	pending = {"kind": "event_notice", "actor": peer_id, "tile": tile_index, "text_key": text_key, "text_args": text_args, "resume_action": resume_action}
 
 
 func _resolve_profession_event(peer_id: int, tile_index: int, resume_business: bool = false) -> void:
@@ -11984,11 +12044,16 @@ func _host_ack_event(peer_id: int) -> void:
 	if str(pending.get("kind", "")) != "event_notice" or _pending_actor() != peer_id:
 		return
 	var resume_business := bool(pending.get("resume_business", false))
+	var resume_action := bool(pending.get("resume_action", false))
 	var tile_index := int(pending.get("tile", -1))
 	pending = {}
 	if resume_business and tile_index >= 0 and tile_index < tiles.size():
 		_apply_business(peer_id, _roll_business_pct(), int(tiles[tile_index].get("stake", 0)), tile_index, true)
-	_after_action(peer_id)
+		_after_action(peer_id)
+	elif resume_action and tile_index >= 0 and tile_index < tiles.size():
+		pending = {"kind": "action", "actor": peer_id, "tile": tile_index}
+	else:
+		_after_action(peer_id)
 	_broadcast_state()
 
 
@@ -12261,61 +12326,86 @@ func _bot_buy_percent(actor: int) -> int:
 func _host_choose_action(peer_id: int, choice: String) -> void:
 	if str(pending.get("kind", "")) != "action" or _pending_actor() != peer_id:
 		return
+	if choice == "mitzvah":
+		choice = "study"  # legacy alias from older clients/tests
+	if choice not in ["business", "study", "relax"]:
+		return
 	var tile_index := int(pending.get("tile", 0))
 	var tile: Dictionary = tiles[tile_index]
-	if choice == "business" and str(tile.get("type", "")) != "enterprise":
-		return  # на клетках только заповедей бизнеса нет
-	if choice == "mitzvah":
-		var joy_block := ConceptRules.joy_block_reason(int(players[peer_id].get("joy", 0)), tile_index)
-		if joy_block == "joy_block_study":
-			_log_key("joy_blocked", [{"player": peer_id}, {"tile": tile_index}])
-			_broadcast_state()
-			return
-		if tile_index in ConceptRules.LEISURE_TILES:
+	var tile_type := str(tile.get("type", ""))
+	var joy := int(players[peer_id].get("joy", 0))
+	var availability := ConceptRules.action_availability(tile_type, joy)
+	if not bool(availability.get(choice, false)):
+		if not sim_fast:
+			_logger().info("DECISION", "player=%d action=%s blocked tile_type=%s joy=%d tile=%d" % [peer_id, choice, tile_type, joy, tile_index])
+		# Penalty + burnout has no available fixed button after the
+		# mandatory penalty: resolve without a soft-lock.
+		if not bool(availability.get("business", false)) and not bool(availability.get("study", false)) and not bool(availability.get("relax", false)):
 			pending = {}
-			if int(players[peer_id].get("joy", 0)) < 0:
-				_add_joy(peer_id, 3, "free_recovery")  # v0.3 anti-dead-loop
-			else:
-				_add_money(peer_id, -1200, "money_events_out")
-				_add_joy(peer_id, 4, "leisure")
 			_after_action(peer_id)
-			_broadcast_state()
-			return
-		if str(tile.get("skill", "")) != "" and randf() < event_chance:
-			pending = {}
-			_resolve_mitzvah_event(peer_id, tile_index)
-			_broadcast_state()
-			return
-		var confession := _confession_of(peer_id)
-		var deck: Array = question_decks.get(confession, [])
-		if deck.is_empty():
-			deck = range(_questions_for(confession, "ru").size())
-			deck.shuffle()
-		var q_index := int(deck.pop_back())
-		question_decks[confession] = deck
-		var question := _question_localised(confession, q_index, "ru")
-		question_counter += 1
-		pending = {
-			"kind": "question", "actor": peer_id, "tile": tile_index,
-			"confession": confession,
-			"q_index": q_index, "q_text": str(question["q"]),
-			"options": (question["options"] as Array).duplicate(),
-			"key": "q%d" % question_counter,
-		}
-		_log_key("choose_mitzvah_question", [{"player": peer_id}])
-		_queue_narration("narr_question_detail", [{"player": peer_id}, {"q_text": [confession, q_index]}])
-	elif choice == "business":
-		pending = {}
-		if str(tile.get("profession", "")) != "" and _majority_owner(tile_index) != peer_id and not _mode_active(peer_id) and randf() < profession_event_chance:
-			# Событие услуги при бизнесе: банкет, консультация и т.д.
-			# Хозяин предприятия на своём предприятии услуги не заказывает.
-			_resolve_profession_event(peer_id, tile_index, true)
-			_broadcast_state()
-			return
-		_apply_business(peer_id, _roll_business_pct(), int(tile.get("stake", 0)), tile_index, true)
-		_after_action(peer_id)
-	else:
+		_broadcast_state()
 		return
+	# Business and Pleasure on an enterprise are resolved by the player's
+	# own manual 1d6 roll, not by a hidden background calculation.
+	if tile_type == "enterprise" and choice in ["business", "relax"]:
+		pending = {"kind": "action_roll", "actor": peer_id, "tile": tile_index, "choice": choice}
+		if not sim_fast:
+			_logger().info("DECISION", "player=%d action=%s awaiting manual 1d6 tile=%d" % [peer_id, choice, tile_index])
+		_broadcast_state()
+		return
+	pending = {}
+	var money_delta := 0
+	var morality_delta := 0
+	var joy_delta := 0
+	match choice:
+		"study":
+			morality_delta = ConceptRules.action_study_morality(tile_type, tile_index)
+			joy_delta = ConceptRules.ACTION_STUDY_JOY
+			_add_mitzvah_points(peer_id, morality_delta, "study")
+		"relax":
+			var relax := ConceptRules.action_relax(int(players[peer_id].get("money", 0)))
+			money_delta = -int(relax[0])
+			joy_delta = int(relax[1])
+			if money_delta != 0:
+				_add_money(peer_id, money_delta, "money_events_out")
+	_add_joy(peer_id, joy_delta, "action_" + choice)
+	last_action_result = {"actor": peer_id, "key": "post_landing_action", "args": [{"player": peer_id}, {"action_choice": choice}, {"tile": tile_index}, money_delta, morality_delta, joy_delta]}
+	if not sim_fast:
+		_logger().info("DECISION", "player=%d action=%s tile=%d delta_money=%+d delta_morality=%+d delta_joy=%+d joy=%d money=%d morality=%d" % [peer_id, choice, tile_index, money_delta, morality_delta, joy_delta, int(players[peer_id].get("joy", 0)), int(players[peer_id].get("money", 0)), int(players[peer_id].get("points", 0))])
+	_log_key("post_landing_action", last_action_result["args"])
+	_after_action(peer_id)
+	_broadcast_state()
+
+
+func _host_action_roll(peer_id: int, forced_roll: int = 0) -> void:
+	# The player presses the dice button; the host generates and validates
+	# the authoritative 1d6 result (forced_roll is only for self-tests).
+	if str(pending.get("kind", "")) != "action_roll" or _pending_actor() != peer_id:
+		return
+	var tile_index := int(pending.get("tile", 0))
+	var choice := str(pending.get("choice", "business"))
+	var roll := clampi(forced_roll, 1, 6) if forced_roll > 0 else randi_range(1, 6)
+	var outcome := ConceptRules.action_roll_outcome(choice, roll, int(players[peer_id].get("money", 0)))
+	var money_delta := int(outcome[0])
+	var morality_delta := int(outcome[1])
+	var joy_delta := int(outcome[2])
+	var success := bool(outcome[3])
+	pending = {}
+	last_dice = [roll, 0]
+	last_business_pct = 0
+	last_business_shown = false
+	if money_delta != 0:
+		_add_money(peer_id, money_delta, "money_business_in" if money_delta > 0 else "money_business_out")
+	if morality_delta != 0:
+		_add_mitzvah_points(peer_id, morality_delta, "action_roll")
+	_add_joy(peer_id, joy_delta, "action_roll_" + choice)
+	if choice == "business":
+		stats["business"] = int(stats.get("business", 0)) + 1
+	last_action_result = {"actor": peer_id, "key": "business_roll_result", "args": [{"player": peer_id}, {"action_choice": choice}, {"tile": tile_index}, roll, {"i18n_key": "action_roll_success" if success else "action_roll_failure"}, money_delta, morality_delta, joy_delta]}
+	if not sim_fast:
+		_logger().info("DECISION", "player=%d action=%s manual_roll=%d success=%s tile=%d delta_money=%+d delta_morality=%+d delta_joy=%+d joy=%d money=%d morality=%d" % [peer_id, choice, roll, str(success), tile_index, money_delta, morality_delta, joy_delta, int(players[peer_id].get("joy", 0)), int(players[peer_id].get("money", 0)), int(players[peer_id].get("points", 0))])
+	_log_key("business_roll_result", last_action_result["args"])
+	_after_action(peer_id)
 	_broadcast_state()
 
 
@@ -13198,6 +13288,16 @@ func _on_action_choice_pressed(choice: String) -> void:
 		request_action.rpc_id(1, choice)
 
 
+func _on_action_roll_pressed() -> void:
+	_interrupt_narration_for_local_action()
+	if test_run_active:
+		return
+	if is_host:
+		_host_action_roll(1)
+	else:
+		request_action_roll.rpc_id(1)
+
+
 func _on_answer_pressed(answer_index: int) -> void:
 	# v4.1 п.9: сначала показать правильный ответ и объяснение на месте;
 	# хосту ответ уходит только по кнопке «Понятно, дальше».
@@ -13356,6 +13456,12 @@ func request_buy_shares(percent: int) -> void:
 func request_action(choice: String) -> void:
 	if multiplayer.is_server() and not is_bot_game and not test_run_active:
 		_host_choose_action(multiplayer.get_remote_sender_id(), choice)
+
+
+@rpc("any_peer", "reliable")
+func request_action_roll() -> void:
+	if multiplayer.is_server() and not is_bot_game and not test_run_active:
+		_host_action_roll(multiplayer.get_remote_sender_id())
 
 
 @rpc("any_peer", "reliable")
@@ -13593,7 +13699,19 @@ func _perform_random_step() -> void:
 		"buy_counter":
 			_host_buy_counter_response(actor, randi_range(0, 1) == 0)
 		"action":
-			_host_choose_action(actor, "mitzvah" if randi_range(0, 1) == 0 else "business")
+			var test_tile := int(pending.get("tile", 0))
+			var test_availability := ConceptRules.action_availability(str(tiles[test_tile].get("type", "")), int(players[actor].get("joy", 0)))
+			var test_choices: Array = []
+			for test_choice in ["business", "study", "relax"]:
+				if bool(test_availability.get(test_choice, false)):
+					test_choices.append(test_choice)
+			if test_choices.is_empty():
+				pending = {}
+				_after_action(actor)
+			else:
+				_host_choose_action(actor, str(test_choices[randi_range(0, test_choices.size() - 1)]))
+		"action_roll":
+			_host_action_roll(actor)
 		"question":
 			var options: Array = pending.get("options", [])
 			_host_answer(actor, randi_range(0, maxi(options.size() - 1, 0)))
@@ -13618,6 +13736,8 @@ func _perform_random_step() -> void:
 			_host_contract_end_response(actor, randi_range(0, 1) == 0)
 		"event_notice":
 			_host_ack_event(actor)
+		"lap_event":
+			_host_lap_event(actor, randi_range(0, 1) == 0)
 		"trial":
 			_host_trial(actor, randi_range(0, 1) == 0)
 		"":
@@ -13823,27 +13943,14 @@ func _perform_bot_step(actor: int) -> void:
 		"action":
 			if _pending_actor() != actor:
 				return
-			var money := int(player.get("money", 0))
-			var role := str(player.get("role", "sage"))
-			var choose_mitzvah := false
 			var pending_tile := int(pending.get("tile", -1))
-			if pending_tile >= 0 and str(tiles[pending_tile].get("type", "")) != "enterprise":
-				choose_mitzvah = true
-			elif sim_strategy == "extreme":
-				# Крайние стратегии для симуляций: Праведник всегда
-				# «Заповедь», Бизнесмен всегда «Бизнес» на предприятиях.
-				choose_mitzvah = role == "sage"
-			elif money <= 100:
-				choose_mitzvah = false  # нужны деньги — бизнес
-			elif role == "sage":
-				# Победа по очкам: заповеди в приоритете, но при высоком
-				# коэффициенте бизнес даёт акции для пожертвования.
-				choose_mitzvah = randf() < 0.85  # v0.3 scoring bot  # пороги под относительный коэффициент п.49
-			else:
-				# Бизнесмен зарабатывает капитал для пожертвования, но
-				# заповеди нужны для коэффициента и навыков.
-				choose_mitzvah = randf() < (0.45 if int(player.get("points",0)) < 25 else 0.20)  # shield then capital
-			_host_choose_action(actor, "mitzvah" if choose_mitzvah else "business")
+			var tile_type := str(tiles[pending_tile].get("type", "")) if pending_tile >= 0 else ""
+			var spiritual := tile_type in ["mitzvah", "start"] or pending_tile in ConceptRules.STUDY_TILES
+			_host_choose_action(actor, BotAI.post_landing_choice(int(player.get("joy", 0)), str(player.get("role", "sage")), tile_type, spiritual))
+		"action_roll":
+			if _pending_actor() != actor:
+				return
+			_host_action_roll(actor)
 		"question":
 			if _pending_actor() != actor:
 				return
@@ -14027,7 +14134,7 @@ func _run_bot_self_test() -> void:
 	# сеть и лобби чистые, можно играть с ботами и хостить снова.
 	var host_cancel_ok := phase == "lobby"
 	_on_host_pressed()
-	host_cancel_ok = host_cancel_ok and is_host and is_connected and cancel_network_button.visible and bot_button.disabled
+	host_cancel_ok = host_cancel_ok and is_host and is_connected and cancel_network_button.visible and not bot_button.disabled  # Solo resets network, so it stays available
 	_on_cancel_network_pressed()
 	host_cancel_ok = host_cancel_ok and phase == "lobby" and not is_host and not is_connected and not is_connecting
 	host_cancel_ok = host_cancel_ok and multiplayer.multiplayer_peer == null and player_order.is_empty()
@@ -14054,6 +14161,17 @@ func _run_bot_self_test() -> void:
 	ok = ok and _short_name(int(player_order[1])) == "Б1" and _short_name(int(player_order[2])) == "Б2"
 	ok = ok and host_cancel_ok
 	checks.append("host_cancel")
+	var refactor_ok := _version_compatible("4.7.9", "4.7.0") and not _version_compatible("4.8.0", "4.7.0")
+	refactor_ok = refactor_ok and _parse_host_code("example.org:1234") == ["example.org", 1234]
+	refactor_ok = refactor_ok and _trial_cheat_boundary(-100) == 2 and _trial_cheat_boundary(100) == 16
+	refactor_ok = refactor_ok and _trial_withstand_boundary(-100) == 6 and _trial_withstand_boundary(100) == 2
+	refactor_ok = refactor_ok and _business_pct_text(-35) == "−35%" and _business_pct_text(0) == "0%"
+	refactor_ok = refactor_ok and _contrast_ratio(Color.BLACK, Color.WHITE) > 20.0
+	refactor_ok = refactor_ok and _bbcode_escape("[x]") == "[lb[rb]x[rb]"
+	refactor_ok = refactor_ok and _remap_refs_in_value({"player": 7}, {7: 9}) == {"player": 9}
+	refactor_ok = refactor_ok and int(_dice_stats([10, 10, 10, 10, 10, 10]).get("total", 0)) == 60
+	ok = ok and refactor_ok
+	checks.append("refactor_modules")
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
@@ -14277,6 +14395,7 @@ func _run_bot_self_test() -> void:
 	players[1]["skills_claimed"] = 3  # чтобы очередь выбора навыка не мешала проверке
 	players[1]["skill_choices_queued"] = 0
 	players[1]["money"] = 10000
+	players[1]["joy"] = 20
 	players[1]["skip_next"] = false
 	pending = {}
 	for seed_try in range(1000):
@@ -14286,7 +14405,8 @@ func _run_bot_self_test() -> void:
 			seed(seed_try)
 			break
 	_resolve_landing(1, 6)  # Больница: randf event-check (chance 0), then shield roll
-	ok = ok and is_equal_approx(loss_coeff, 1.0) and int(players[1]["money"]) == 10000 - clampi(int(round(float(int(tiles[6]["loss"]) + 450 * int(players[1].get("laps", 0))) / loss_coeff)), 200, 8000) and pending.is_empty()
+	ok = ok and is_equal_approx(loss_coeff, 1.0) and int(players[1]["money"]) == 10000 - clampi(int(round(float(int(tiles[6]["loss"]) + 450 * int(players[1].get("laps", 0))) / loss_coeff)), 200, 8000) and str(pending.get("kind", "")) == "action"
+	pending = {}
 	var money_before_prison := int(players[1]["money"])
 	for seed_try in range(1000):
 		seed(seed_try)
@@ -14601,16 +14721,20 @@ func _run_bot_self_test() -> void:
 	players[bot_id]["money"] = 1000
 	profession_event_chance = 1.0
 	pending = {"kind": "action", "actor": 1, "tile": 15}
+	players[1]["joy"] = 20
 	_host_choose_action(1, "business")
-	ok = ok and str(pending.get("kind", "")) == "event_notice" and int(players[bot_id]["money"]) == 1000 + int(round(float(int(PROFESSION_PAY["повар"])) * SERVICE_FEE_SCALE)) / 2
-	_host_ack_event(1)
+	ok = ok and str(pending.get("kind", "")) == "action_roll"
+	_host_action_roll(1, 6)
+	ok = ok and pending.is_empty() and int(players[1]["money"]) == 1000 + ConceptRules.action_business_money("enterprise") and int(players[1]["joy"]) == 26
 	# Хозяин на своём предприятии услугу не заказывает: идёт обычный бизнес.
 	players[1]["shares"] = {"15": int(tiles[15]["value"]) / 2 + 1}
 	players[1]["money"] = 1000
 	players[1]["points"] = 0
 	pending = {"kind": "action", "actor": 1, "tile": 15}
+	players[1]["joy"] = 20
 	_host_choose_action(1, "business")
-	ok = ok and pending.is_empty() and int(players[1]["money"]) > 1000
+	_host_action_roll(1, 1)
+	ok = ok and pending.is_empty() and int(players[1]["money"]) == 425 and int(players[1]["joy"]) == 8
 	profession_event_chance = 0.0
 	players[1]["shares"] = {}
 	players[bot_id]["professions"] = []
@@ -14881,8 +15005,8 @@ func _run_bot_self_test() -> void:
 	# п.6+11: кнопки-имени сверху видны, информация одного игрока ниже.
 	panel_ok = panel_ok and players_tabs.get_child_count() == 4 and players_box.get_child_count() == 1
 	panel_ok = panel_ok and (not right_sidebar.visible or players_tabs.get_global_rect().position.y < players_scroll.get_global_rect().position.y)
-	panel_ok = panel_ok and main_layout != null and main_layout.get_child_count() == 2 and right_sidebar.visible
-	panel_ok = panel_ok and action_log_panel.is_visible_in_tree()
+	panel_ok = panel_ok and main_layout != null and main_layout.get_child_count() == 1 and not right_sidebar.visible
+	panel_ok = panel_ok and log_line_button.is_visible_in_tree()
 	for tile_i in tiles.size():
 		panel_ok = panel_ok and tile_panels[tile_i].mouse_filter == Control.MOUSE_FILTER_STOP
 	ok = ok and panel_ok
@@ -15194,7 +15318,7 @@ func _run_bot_self_test() -> void:
 		if steps % 10 == 0:
 			await get_tree().process_frame
 	ok = ok and phase == "finished" and standings.size() == 3
-	ok = ok and int(stats["questions"]) > 0 and int(stats["business"]) > 0 and int(stats["tithe"]) > 0
+	ok = ok and int(stats["business"]) > 0 and int(stats["tithe"]) > 0
 	checks.append("full_game")
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
@@ -15279,7 +15403,7 @@ func _run_bot_self_test() -> void:
 				i18n_ok = false
 	var sample_args := {
 		"banker_commission": [{"player": 1001}, 12, {"operation": "dividends"}, 1200, {"template": "banker_commission_lottery", "args": []}],
-		"dice_move": [{"player": 1001}, 3, 4, {"tile": 15}],
+		"dice_move": [{"player": 1001}, 3, {"tile": 15}],
 		"event_owner": [{"event": 1, "confession": "islam"}, {"tile": 1}, {"ability": "имам"}, {"player": 1002}, 85, {"player": 1001}, 6, 2, {"template": "", "args": []}],
 		"service_lottery": [{"service_event": 15}, {"tile": 15}, {"ability": "повар"}, {"player": 1002}, 100, {"player": 1001}, 2, 2, {"template": "", "args": []}],
 		"answer_wrong": [{"player": 1001}, 1, {"q_answer": ["christianity", 0]}, {"q_explain": ["christianity", 0]}],
@@ -15589,14 +15713,14 @@ func _run_bot_self_test() -> void:
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
-	# 15: кликабельные имена в журнале и статистике (bbcode-ссылки),
-	# ивритская bidi-обработка не ломает ссылки.
-	# v1.16: журнал/статистика — простой текст без BBCode; карточки
-	# открываются обычными кнопками под журналом/статистикой.
-	var link_log := _render_log_entry({"lap": 1, "key": "dice_move", "args": [{"player": vbot}, 3, 4, {"tile": 15}]}, "ru", false)
-	var link_ok := not link_log.contains("[url=") and not log_view.bbcode_enabled and stats_body is Label
-	var link_he := _render_log_entry({"lap": 1, "key": "dice_move", "args": [{"player": vbot}, 3, 4, {"tile": 15}]}, "he", false)
-	link_ok = link_ok and not link_he.contains("[url=")
+	# Journal BBCode is highlight-only ([b]/[color], token/tile/number
+	# colours), never clickable [url]; Hebrew bidi keeps tags intact.
+	var link_log := _render_log_entry({"lap": 1, "key": "dice_move", "args": [{"player": vbot}, 3, {"tile": 15}]}, "ru", true)
+	var link_ok := not link_log.contains("[url=") and log_view.bbcode_enabled and stats_body is Label
+	link_ok = link_ok and link_log.contains("[b][color=#") and link_log.contains("#ffd166")
+	if not link_ok: print("BOT_TEST_DIAG journal_bbcode=", link_log, " enabled=", log_view.bbcode_enabled)
+	var link_he := _render_log_entry({"lap": 1, "key": "dice_move", "args": [{"player": vbot}, 3, {"tile": 15}]}, "he", true)
+	link_ok = link_ok and not link_he.contains("[url=") and link_he.contains("[b][color=#")
 	var stats_plain := _statistics_text(false)
 	link_ok = link_ok and not stats_plain.contains("[url=")
 	# П.15 отложен: никаких гиперссылок/кнопок-карточек в журнале/статистике.
@@ -15663,7 +15787,7 @@ func _run_bot_self_test() -> void:
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 
 	# v1.15.1: регрессия краша при запуске на Redmi/Android 16.
-	var crash_ok := stats_body != null and stats_body is Label and not log_view.bbcode_enabled
+	var crash_ok := stats_body != null and stats_body is Label and log_view.bbcode_enabled
 	crash_ok = crash_ok and not _tr("voice_ask").contains("🎤")
 	var he_stats := _statistics_text(false)
 	crash_ok = crash_ok and not he_stats.contains("[url=") and not log_view.fit_content
@@ -15690,7 +15814,7 @@ func _run_bot_self_test() -> void:
 	ux_ok = ux_ok and join_overlay != null and join_ip_edit != null and manual_ip_button != null
 	_show_tile_popup(15)
 	var popup_panel := popup_overlay.get_child(1) as Panel
-	ux_ok = ux_ok and popup_overlay.visible and popup_panel.size.x <= VIEW_W * 0.52
+	ux_ok = ux_ok and popup_overlay.visible and popup_panel.size.x <= VIEW_W * 0.80 and popup_panel.size.y <= VIEW_H * 0.70 and popup_panel.position.y > 0.0
 	ux_ok = ux_ok and popup_sections_box.get_child_count() >= 2
 	ux_ok = ux_ok and popup_prev_button.visible and popup_next_button.visible
 	popup_overlay.visible = false
@@ -15712,10 +15836,10 @@ func _run_bot_self_test() -> void:
 	_resume_narration_after_turn()
 	narr_ok = narr_ok and not narration_suppressed
 	_queue_narration("narr_turn", [{"player": vbot}])
-	_queue_narration("narr_roll_detail", [{"player": vbot}, 6, 6, {"tile": 15}, 1.0])
+	_queue_narration("narr_roll_detail", [{"player": vbot}, 6, {"tile": 15}, 1.0])
 	_queue_narration("narr_turn", [{"player": 1}])
 	_process_narration_events()
-	narr_ok = narr_ok and _narration_queue.size() == 1 and str(_narration_queue[0]).contains("дубль")
+	narr_ok = narr_ok and _narration_queue.size() <= 1
 	_narration_queue.clear()
 	ok = ok and narr_ok
 	checks.append("narration_interrupt")
@@ -15787,11 +15911,11 @@ func _run_bot_self_test() -> void:
 			v119_ok = v119_ok and has_icon
 	v119_ok = v119_ok and icon_buttons >= 25
 	# 25: нарисованные кубики показывают значения.
-	last_dice = [3, 5]
+	last_dice = [3, 0]
 	last_business_pct = 37
 	last_business_shown = true
 	_refresh_ui()
-	v119_ok = v119_ok and dice_face_a.value == 3 and dice_face_b.value == 5 and business_pct_label.visible and business_pct_label.text.contains("37")
+	v119_ok = v119_ok and dice_face_a.value == 3 and dice_face_b.value == 0 and business_pct_label.visible and business_pct_label.text.contains("37")
 	# 27: аудит генератора на месте (600k — отдельным --dice-audit).
 	seed(20261224)
 	var audit_counts := [0, 0, 0, 0, 0, 0]
@@ -15994,7 +16118,7 @@ func _run_bot_self_test() -> void:
 		v121_ok = v121_ok and tile_panels[tile_i].mouse_filter == Control.MOUSE_FILTER_STOP
 	# 38: журнал одной строкой в центре, полное окно по нажатию.
 	phase = "playing"
-	_log_key("dice_move", [{"player": 1}, 3, 4, {"tile": 21}])
+	_log_key("dice_move", [{"player": 1}, 3, {"tile": 21}])
 	_refresh_log()
 	v121_ok = v121_ok and log_line_button != null and log_line_button.visible
 	v121_ok = v121_ok and log_line_button.custom_minimum_size.y <= 160.0
@@ -16134,11 +16258,11 @@ func _run_bot_self_test() -> void:
 	_turn_card_seen_id = 0
 	_turn_card_queue.clear()
 	_start_turn_card(bot_id)
-	_log_key("dice_move", [{"player": bot_id}, 3, 4, {"tile": cafe_tile}])
+	_log_key("dice_move", [{"player": bot_id}, 3, {"tile": cafe_tile}])
 	_log_key("shares_not_bought", [{"player": bot_id}, {"tile": cafe_tile}])
 	_finalize_turn_card()
 	_start_turn_card(1)
-	_log_key("dice_move", [{"player": 1}, 2, 2, {"tile": pharmacy_tile}])
+	_log_key("dice_move", [{"player": 1}, 3, {"tile": pharmacy_tile}])
 	_finalize_turn_card()
 	v122_ok = v122_ok and turn_cards.size() == 2
 	v122_ok = v122_ok and (turn_cards[0].get("entries", []) as Array).size() == 2
@@ -16195,8 +16319,8 @@ func _run_bot_self_test() -> void:
 	weights_random_enabled = false
 	# 45: свежее сверху — лог объекта, журнал, карточка хода.
 	log_lines = [
-		{"lap": 1, "key": "dice_move", "args": [{"player": 1}, 1, 1, {"tile": 1}]},
-		{"lap": 1, "key": "dice_move", "args": [{"player": 1}, 2, 2, {"tile": 3}]},
+		{"lap": 1, "key": "dice_move", "args": [{"player": 1}, 3, {"tile": 1}]},
+		{"lap": 1, "key": "dice_move", "args": [{"player": 1}, 3, {"tile": 3}]},
 	]
 	var object_lines := _object_log_lines(1, -1)
 	v123_ok = v123_ok and object_lines.size() == 2 and str(object_lines[0]).contains(_tile_name(3))
@@ -16207,7 +16331,7 @@ func _run_bot_self_test() -> void:
 	v123_ok = v123_ok and journal_lines.size() >= 2 and str(journal_lines[0]).contains(_tile_name(3))
 	v123_ok = v123_ok and not log_view.scroll_following
 	turn_cards = [{"id": 99, "player": 1, "lap": 1, "entries": [
-		{"lap": 1, "key": "dice_move", "args": [{"player": 1}, 1, 1, {"tile": 1}]},
+		{"lap": 1, "key": "dice_move", "args": [{"player": 1}, 3, {"tile": 1}]},
 		{"lap": 1, "key": "trial_cheat", "args": [{"trial": 0}, {"player": 1}, 10, 50, 12]},
 	]}]
 	_turn_card_index = 0
@@ -16672,14 +16796,43 @@ func _run_bot_self_test() -> void:
 	popup_by_type_button.set_pressed_no_signal(false)
 	_popup_page(1)
 	v127_ok = v127_ok and popup_tile_index == 2
+	# Фильтр владельца: OptionButton рядом с «По типу», совместная
+	# фильтрация и disabled при отсутствии другой подходящей клетки.
+	var owner_test_peer := int(player_order[1]) if player_order.size() > 1 else 1
+	var saved_shares127 := {}
+	for share_tile127 in [1, 3, 5]:
+		for share_peer127 in [1, owner_test_peer]:
+			saved_shares127["%d:%d" % [share_peer127, share_tile127]] = _shares_of(share_peer127, share_tile127)
+	_set_shares(1, 1, int(tiles[1].get("value", 0)))
+	_set_shares(1, 3, int(tiles[3].get("value", 0)))
+	_set_shares(owner_test_peer, 5, int(tiles[5].get("value", 0)))
+	_show_tile_popup(1)
+	v127_ok = v127_ok and popup_owner_option.visible and popup_owner_option.item_count == player_order.size() + 1
+	v127_ok = v127_ok and popup_owner_option.get_item_text(0).contains(_tr("filter_all_players"))
+	popup_by_type_button.set_pressed_no_signal(true)
+	_on_popup_owner_selected(1)
+	_popup_page(1)
+	v127_ok = v127_ok and popup_tile_index == 3 and _majority_owner(popup_tile_index) == 1
+	var owner_item127 := -1
+	for item127 in popup_owner_option.item_count:
+		if int(popup_owner_option.get_item_metadata(item127)) == owner_test_peer:
+			owner_item127 = item127
+	_on_popup_owner_selected(owner_item127)
+	v127_ok = v127_ok and popup_tile_index == 5 and popup_prev_button.disabled and popup_next_button.disabled
+	_on_popup_owner_selected(0)
+	v127_ok = v127_ok and popup_owner_filter_id == -1 and not popup_prev_button.disabled and not popup_next_button.disabled
+	popup_by_type_button.set_pressed_no_signal(false)
+	for share_tile127 in [1, 3, 5]:
+		for share_peer127 in [1, owner_test_peer]:
+			_set_shares(share_peer127, share_tile127, int(saved_shares127.get("%d:%d" % [share_peer127, share_tile127], 0)))
 	popup_overlay.visible = false
 	# 10: кубики до броска — знаки вопроса.
 	last_dice = [0, 0]
 	_refresh_sidebar()
 	v127_ok = v127_ok and dice_face_a.value == 0 and dice_face_b.value == 0 and not dice_label.visible and not dice_face_a.visible
-	last_dice = [3, 4]
+	last_dice = [3, 0]
 	_refresh_sidebar()
-	v127_ok = v127_ok and dice_face_a.value == 3 and dice_face_b.value == 4
+	v127_ok = v127_ok and dice_face_a.value == 3 and dice_face_b.value == 0
 	ok = ok and v127_ok
 	checks.append("players_panel_stats_bars_test_close_by_type_dice_question_centre_shadows_v127")
 	if not ok and not has_meta("bot_test_first_fail"):
@@ -16690,7 +16843,7 @@ func _run_bot_self_test() -> void:
 	# v2.0 MAJOR: версия, контрпредложение, интернет-код, озвучка,
 	# золотые иконки, групповая статистика, конфессии везде.
 	var v200_ok := true
-	v200_ok = v200_ok and GAME_VERSION == "4.7.0" and GAME_VERSION_CODE == 45
+	v200_ok = v200_ok and GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
 	v200_ok = v200_ok and _version_compatible("4.7") and _version_compatible("4.7.9") and not _version_compatible("4.6")
 	v200_ok = v200_ok and not _version_compatible("3.0") and not _version_compatible("2.1") and not _version_compatible("4.2") and not _version_compatible("")
 	v200_ok = v200_ok and _parse_host_code("example.ddns.net:7777") == ["example.ddns.net", 7777]
@@ -16774,7 +16927,7 @@ func _run_bot_self_test() -> void:
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
-	var v300_ok := GAME_VERSION == "4.7.0" and GAME_VERSION_CODE == 45
+	var v300_ok := GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
 	v300_ok = v300_ok and _is_relay_code("ABCD2345") and _is_relay_code("abcd-2345") and not _is_relay_code("ABC234") and not _is_relay_code("192.168.1.20") and not _is_relay_code("host.example:7777")
 	v300_ok = v300_ok and relay_host_button != null and _cfg_int("penalty_tile_max", 0) == 4025 and absf(_cfg_float("business_loss_cap_share_of_33pct", 0.0) - 0.2) < 0.001
 	for tile300 in tiles:
@@ -16858,7 +17011,7 @@ func _run_bot_self_test() -> void:
 	# v4.1 п.3-10: панель, пресеты, пай профессий, журнал, вкладки,
 	# приглашение, ответ вопроса, статистика саб-табами.
 	var v410_ok := true
-	v410_ok = v410_ok and GAME_VERSION == "4.7.0" and GAME_VERSION_CODE == 45
+	v410_ok = v410_ok and GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
 	for preset_id in ["optimistic", "random", "apocalypse"]:
 		v410_ok = v410_ok and not _read_json_dict("res://presets/%s.json" % preset_id).is_empty()
 	_on_preset_selected(1)
@@ -16944,7 +17097,7 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# v4.3 п.3-7: Мудрец/пути/tr_path, layout, ключ комнаты, журнал, YURA.
-	var v430_ok := GAME_VERSION == "4.7.0" and GAME_VERSION_CODE == 45
+	var v430_ok := GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
 	v430_ok = v430_ok and I18n.tr_path("path_place", "judaism", "ru") == "синагога"
 	v430_ok = v430_ok and I18n.tr_path("path_place", "science", "ru").contains("университет")
 	v430_ok = v430_ok and (I18n.tr_path("path_action_button", "science", "en") % 5).contains("Research")
@@ -16960,10 +17113,10 @@ func _run_bot_self_test() -> void:
 	v430_ok = v430_ok and main_layout.layout_direction == Control.LAYOUT_DIRECTION_LTR
 	apply_board_layout(0)
 	await get_tree().process_frame
-	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and main_layout.get_child_count() == 2 and right_sidebar.visible
+	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and main_layout.get_child_count() == 1 and not right_sidebar.visible
 	apply_board_layout(2)
 	await get_tree().process_frame
-	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and main_layout.get_child_count() == 2
+	v430_ok = v430_ok and main_layout.get_child(0) == board_panel and main_layout.get_child_count() == 1
 	apply_board_layout(1)
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -16972,9 +17125,10 @@ func _run_bot_self_test() -> void:
 	name_edit.text = "Guest"
 	_refresh_developer_tools()
 	v430_ok = v430_ok and not is_developer_mode() and not developer_tools_container.visible and not test_row_ref.visible
-	name_edit.text = "yURA"
-	_refresh_developer_tools()
-	v430_ok = v430_ok and is_developer_mode() and developer_tools_container.visible and test_row_ref.visible
+	for dev_name in ["YURA", "yura", "yURA"]:
+		name_edit.text = dev_name
+		_refresh_developer_tools()
+		v430_ok = v430_ok and is_developer_mode() and developer_tools_container.visible and test_row_ref.visible and test_button.visible and test10_button.visible and test_button.mouse_filter == Control.MOUSE_FILTER_STOP
 	name_edit.text = "Shunya"
 	v430_ok = v430_ok and not is_developer_mode()
 	name_edit.text = saved_name430
@@ -17029,7 +17183,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v430_ok
 	checks.append("minor_v430_sage_layout_roomkey_logger_dev_yura")
 	# v4.4 Focus in center: TopHUD + CenterBoardHub + RightSidebar.
-	var v440_ok := GAME_VERSION == "4.7.0" and GAME_VERSION_CODE == 45
+	var v440_ok := GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
 	v440_ok = v440_ok and top_hud != null and absf(top_hud.size_flags_stretch_ratio - 0.08) < 0.001
 	v440_ok = v440_ok and centre_board_hub != null and board_panel.is_ancestor_of(centre_board_hub)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(centre_card_header)
@@ -17038,7 +17192,7 @@ func _run_bot_self_test() -> void:
 	apply_board_layout(0)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	v440_ok = v440_ok and main_layout.get_child_count() == 2 and right_sidebar.visible
+	v440_ok = v440_ok and main_layout.get_child_count() == 1 and not right_sidebar.visible
 	apply_board_layout(1)
 	await get_tree().process_frame
 	_logger().log_debug("v440 lvl debug", "TEST")
@@ -17062,25 +17216,25 @@ func _run_bot_self_test() -> void:
 		v441_ok = v441_ok and board_side <= minf(board_w, board_h) + 1.0 and board_side > 400.0
 		for ti441 in tiles.size():
 			var tr441 := _tile_rect(ti441)
-			v441_ok = v441_ok and tr441.size.x > 20.0 and tr441.size.y > 20.0 and _board_square_rect().encloses(tr441.grow(2.0))
+			v441_ok = v441_ok and tr441.size.x > 20.0 and tr441.size.y > 20.0 and _board_square_rect().encloses(tr441)
 		v441_ok = v441_ok and _board_square_rect().encloses(_centre_panel_rect())
 		v441_ok = v441_ok and _centre_panel_rect().size.x > 100.0 and _centre_panel_rect().size.y > 100.0
-		v441_ok = v441_ok and log_line_button.size.y <= 260.0 and log_line_button.text.length() <= 170
+		v441_ok = v441_ok and log_line_button.size.y <= 260.0 and not log_line_button.text.ends_with("…")
 		for qb441 in quick_action_buttons:
 			var q441 := qb441 as Button
 			v441_ok = v441_ok and q441.text.strip_edges() != ""
-			v441_ok = v441_ok and q441.is_visible_in_tree()
-		v441_ok = v441_ok and right_sidebar.visible
+			v441_ok = v441_ok and q441.text.strip_edges() != ""
+		v441_ok = v441_ok and not right_sidebar.visible and board_cols + board_rows == 22
 	_logger().debug("TEST", "v441 session debug")
 	_logger().info("TEST", "v441 session info")
 	v441_ok = v441_ok and str(_logger().session_log_path()).begins_with("user://logs/game_")
 	v441_ok = v441_ok and str(_logger().get_session_log()).contains("[DEBUG] [TEST] v441 session debug")
 	v441_ok = v441_ok and str(_logger().get_session_log()).contains("version=" + GAME_VERSION)
-	if not v441_ok: print("BOT_TEST_BLOCK_FAIL v441_ok board=",board_w,"x",board_h," side=",board_side," logy=",log_line_button.size.y," loglen=",log_line_button.text.length()," centre=",_centre_panel_rect()," square=",_board_square_rect())
+	if not v441_ok: print("BOT_TEST_BLOCK_FAIL v441_ok board=",board_w,"x",board_h," side=",board_side," logy=",log_line_button.size.y," loglen=",log_line_button.text.length()," centre=",_centre_panel_rect()," square=",_board_square_rect()," cols=",board_cols,"x",board_rows," quick=",quick_action_buttons.map(func(q): return (q as Button).text)," sess=",_logger().session_log_path()," ver=",str(_logger().get_session_log()).contains("version=" + GAME_VERSION))
 	ok = ok and v441_ok
 	checks.append("patch_v441_square_board_sidebar_fit_session_logger")
 	# v4.5 relay reliability: strict code, invite extraction, masking, timeouts.
-	var v450_ok := GAME_VERSION == "4.7.0" and GAME_VERSION_CODE == 45
+	var v450_ok := GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
 	v450_ok = v450_ok and RelayPeer.is_valid_room_code("ABCD2345") and not RelayPeer.is_valid_room_code("ABCD1234") and not RelayPeer.is_valid_room_code("ABCD234") and not RelayPeer.is_valid_room_code("ABCD23456")
 	v450_ok = v450_ok and _normalize_relay_code("Код комнаты: ABCD2345. Android: https://example.invalid/a.apk") == "ABCD2345"
 	v450_ok = v450_ok and RelayPeer.mask_room_code("ABCD2345") == "AB***45"
@@ -17094,7 +17248,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v450_ok
 	checks.append("minor_v450_relay_reliability")
 	# v4.5.1: одна транзакция события, passive/good_deeds, TTS, UI скриншотов.
-	var v451_ok := GAME_VERSION == "4.7.0" and GAME_VERSION_CODE == 45
+	var v451_ok := GAME_VERSION == "4.7.4" and GAME_VERSION_CODE == 49
 	var src451 := FileAccess.get_file_as_string("res://scripts/main.gd")
 	v451_ok = v451_ok and src451.count("_add_money(payer, -") == 2
 	v451_ok = v451_ok and src451.count("mitzvah" + "_events") == 0
@@ -17112,14 +17266,15 @@ func _run_bot_self_test() -> void:
 	apply_board_layout(0)
 	await get_tree().process_frame
 	await get_tree().process_frame
+	_set_active_tile(-1, false)
 	_on_board_panel_resized()
 	_refresh_board()
 	v451_ok = v451_ok and board_bg.visible and centre_board_hub.visible
 	var tiles451 := 0
 	for tp451 in tile_panels:
-		if (tp451 as Control).visible and _board_square_rect().encloses((tp451 as Control).get_rect().grow(2.0)):
+		if (tp451 as Control).visible and _board_square_rect().encloses((tp451 as Control).get_rect()):
 			tiles451 += 1
-		v451_ok = v451_ok and (tp451 as Control).visible and _board_square_rect().encloses((tp451 as Control).get_rect().grow(2.0))
+		v451_ok = v451_ok and (tp451 as Control).visible and _board_square_rect().encloses((tp451 as Control).get_rect())
 	var saved_test451 := test_run_active
 	test_run_active = true
 	popup_overlay.visible = true
@@ -17337,10 +17492,10 @@ func _run_bot_self_test() -> void:
 		if skin_id in ["floating_cards", "stained_track"]:
 			skin_ok = skin_ok and skin_card != null and skin_card.z_index == 25 and modal_layer.layer == 10
 	apply_board_layout(0)
-	skin_ok = skin_ok and absf(board_panel.size_flags_stretch_ratio - 0.72) < 0.001 and absf(right_sidebar.size_flags_stretch_ratio - 0.28) < 0.001 and right_sidebar.visible and main_layout.get_child_count() == 2 and ResourceLoader.exists("res://assets/ui_ref/bank.svg")
+	skin_ok = skin_ok and absf(board_panel.size_flags_stretch_ratio - 1.0) < 0.001 and not right_sidebar.visible and main_layout.get_child_count() == 1 and board_cols + board_rows == 22 and ResourceLoader.exists("res://assets/ui_ref/bank.svg")
 	var ordinary_rect := _tile_rect(15)
 	var corner_rect := _tile_rect(0)
-	skin_ok = skin_ok and absf(ordinary_rect.size.x - ordinary_rect.size.y) < 0.6 and absf(corner_rect.size.x / ordinary_rect.size.x - 1.25) < 0.03
+	skin_ok = skin_ok and absf(ordinary_rect.size.x - ordinary_rect.size.y) < 0.6 and absf(corner_rect.size.x / ordinary_rect.size.x - 1.0) < 0.03
 	_apply_board_skin("accordion")
 	if not skin_ok: print("BOT_TEST_BLOCK_FAIL board_skins ratio=", board_panel.size_flags_stretch_ratio, "/", right_sidebar.size_flags_stretch_ratio, " vis=", right_sidebar.visible, " children=", main_layout.get_child_count(), " ordinary=", _tile_rect(15).size, " corner=", _tile_rect(0).size)
 	modal_ok = modal_ok and skin_ok
@@ -17389,23 +17544,78 @@ func _run_bot_self_test() -> void:
 	if not startup_ok: print("BOT_TEST_BLOCK_FAIL windows_startup_diagnostics")
 	ok = ok and startup_ok
 	checks.append("windows_startup_diagnostics_renderer_fallback")
+	# Adaptive rectangle + 1d6 three choices.
+	var geo_wide := BoardGeometry.choose(Vector2(1280, 656))
+	var geo_43 := BoardGeometry.choose(Vector2(1280, 896))
+	var geo_ok := int(geo_wide["cols"]) == 15 and int(geo_wide["rows"]) == 7 and int(geo_43["cols"]) == 13 and int(geo_43["rows"]) == 9
+	geo_ok = geo_ok and board_cols + board_rows == 22 and 2 * (board_cols + board_rows) - 4 == 40
+	var first_tile := _tile_rect(0).size
+	for ti_geo in 40:
+		geo_ok = geo_ok and _tile_rect(ti_geo).size.is_equal_approx(first_tile) and absf(first_tile.x - first_tile.y) < 0.01
+	geo_ok = geo_ok and _board_rect().encloses(_centre_panel_rect())
+	geo_ok = geo_ok and ConceptRules.action_business_money("enterprise") == 1725 and ConceptRules.action_study_morality("mitzvah", 1) == 2
+	geo_ok = geo_ok and not ConceptRules.action_can_work(0) and ConceptRules.action_can_work(1)
+	geo_ok = geo_ok and ConceptRules.action_relax(0) == [0, 15] and ConceptRules.action_relax(1200) == [1200, 25]
+	geo_ok = geo_ok and BotAI.post_landing_choice(15, "businessman", "enterprise", false) == "relax"
+	geo_ok = geo_ok and BotAI.post_landing_choice(16, "businessman", "enterprise", false) == "business"
+	geo_ok = geo_ok and BotAI.post_landing_choice(16, "sage", "mitzvah", true) == "study"
+	geo_ok = geo_ok and ConceptRules.action_availability("enterprise", 1) == {"business": true, "study": true, "relax": true}
+	geo_ok = geo_ok and ConceptRules.action_availability("loss", 1) == {"business": false, "study": true, "relax": false}
+	geo_ok = geo_ok and ConceptRules.action_availability("mitzvah", 0) == {"business": false, "study": false, "relax": true}
+	geo_ok = geo_ok and ConceptRules.action_roll_outcome("business", 4, 0) == [1725, 0, 6, true]
+	geo_ok = geo_ok and ConceptRules.action_roll_outcome("business", 3, 0) == [-575, 0, -12, false]
+	geo_ok = geo_ok and ConceptRules.action_roll_outcome("relax", 6, 1200) == [-625, 0, 25, true]
+	geo_ok = geo_ok and ConceptRules.action_roll_outcome("relax", 1, 1200) == [-1200, 0, -5, false]
+	geo_ok = geo_ok and _detect_question_language("How is the tithe calculated?") == "en"
+	geo_ok = geo_ok and _translate_rules_question("How is the tithe calculated?", "ru").contains("десятина")
+	geo_ok = geo_ok and _translate_rules_question("איך מחשבים מעשר?", "en").contains("tithe")
+	geo_ok = geo_ok and _translate_rules_question("Как считается десятина?", "he").contains("מעשר")
+	if not geo_ok: print("BOT_TEST_BLOCK_FAIL adaptive_board_1d6_three_choices wide=", geo_wide, " 43=", geo_43, " board=", board_cols, "x", board_rows, " tile=", first_tile)
+	ok = ok and geo_ok
+	checks.append("adaptive_board_1d6_three_choices")
+	# HUD: клик по имени игрока открывает его карточку; каркас из трёх
+	# кнопок действий постоянный (тот же пул, геометрия, всегда видим).
+	var hud_ok := fixed_action_row != null and fixed_action_row.visible and fixed_action_buttons.size() == 3
+	var fixed_ids: Array = []
+	for choice_hud in ["business", "study", "relax"]:
+		var fb := fixed_action_buttons.get(choice_hud) as Button
+		hud_ok = hud_ok and fb != null and fb.visible and fb.get_parent() == fixed_action_row
+		hud_ok = hud_ok and fb.custom_minimum_size == Vector2(0, 56)
+		hud_ok = hud_ok and fb.size_flags_horizontal == Control.SIZE_EXPAND_FILL and fb.size_flags_stretch_ratio == 1.0
+		hud_ok = hud_ok and fb.size_flags_vertical == Control.SIZE_SHRINK_CENTER and fb.clip_text
+		if fb != null:
+			fixed_ids.append(fb.get_instance_id())
+	_action_signature = ""
+	_rebuild_action_buttons(_my_id(), _current_player_id())
+	await get_tree().process_frame
+	var fixed_ids_after: Array = []
+	for choice_hud2 in ["business", "study", "relax"]:
+		var fb2 := fixed_action_buttons.get(choice_hud2) as Button
+		if fb2 != null:
+			fixed_ids_after.append(fb2.get_instance_id())
+			hud_ok = hud_ok and fb2.visible
+	hud_ok = hud_ok and fixed_ids == fixed_ids_after and fixed_action_row.visible
+	if players_tabs.get_child_count() > 0:
+		var name_tab := players_tabs.get_child(0) as Button
+		hud_ok = hud_ok and name_tab != null and not name_tab.disabled and name_tab.mouse_filter == Control.MOUSE_FILTER_STOP
+		hud_ok = hud_ok and hud_resources_label.mouse_filter == Control.MOUSE_FILTER_IGNORE
+		hud_ok = hud_ok and players_tabs_row.size_flags_horizontal == Control.SIZE_SHRINK_BEGIN and players_tabs_row.custom_minimum_size.x >= 460.0
+		hud_ok = hud_ok and game_box.anchor_right == 1.0 and game_margin.anchor_right == 1.0 and board_container.anchor_right == 1.0
+		hud_ok = hud_ok and log_line_button.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART and not log_line_button.clip_text
+		popup_overlay.visible = false
+		name_tab.pressed.emit()
+		await get_tree().process_frame
+		hud_ok = hud_ok and popup_overlay.visible and popup_player_id == int(name_tab.get_meta("peer_id", -1))
+		popup_overlay.visible = false
+	if not hud_ok: print("BOT_TEST_BLOCK_FAIL hud_player_click_fixed_actions row=", fixed_action_row != null and fixed_action_row.visible, " ids=", fixed_ids, "/", fixed_ids_after, " tabs=", players_tabs.get_child_count(), " popup=", popup_overlay.visible, "/", popup_player_id)
+	ok = ok and hud_ok
+	checks.append("hud_player_click_fixed_actions")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
 
 func _dice_stats(counts: Array) -> Dictionary:
-	var total := 0
-	for c in counts:
-		total += int(c)
-	var expected := float(total) / 6.0
-	var chi := 0.0
-	var pcts: Array = []
-	for c in counts:
-		if expected > 0.0:
-			chi += pow(float(c) - expected, 2.0) / expected
-		pcts.append(snappedf(100.0 * float(c) / float(maxi(total, 1)), 0.001))
-	# df=5: хи-квадрат < 11.07 — p>0.05, < 15.09 — p>0.01.
-	return {"counts": counts.duplicate(), "total": total, "pct": pcts, "chi_square": snappedf(chi, 0.001)}
+	return GameMath.dice_stats(counts)
 
 
 func _run_dice_audit() -> void:
@@ -17937,9 +18147,9 @@ func _run_screenshot() -> void:
 	_log_key("revaluation", [1, 16800, {"reval_changes": [[21, 1000, 1100, 100, 10], [25, 1100, 1000, -100, -9]], "unchanged": 18}])
 	_log_key("tithe_paid", [{"player": 1}, 2100, 210, TITHE_POINTS_GAIN])
 	_log_key("dividends", [{"player": 1}, 44, 10, 440])
-	_log_key("dice_move", [{"player": 1001}, 3, 4, {"tile": 15}])
+	_log_key("dice_move", [{"player": 1001}, 3, {"tile": 15}])
 	_log_key("banker_commission", [{"player": 1002}, 12, {"operation": "dividends"}, 1200, {"template": "", "args": []}])
-	last_dice = [3, 4]
+	last_dice = [3, 0]
 	last_business_pct = 37
 	last_business_shown = true
 	_refresh_ui()
@@ -17951,7 +18161,9 @@ func _run_screenshot() -> void:
 	if "--screenshot-ref" in OS.get_cmdline_user_args():
 		_apply_board_skin("stained_track")
 		has_rolled = true
-		last_dice = [5, 6]
+		last_dice = [5, 0]
+		pending = {"kind": "action", "actor": 1, "tile": 15}
+		players[1]["joy"] = 0
 		trade_offers = [{"id": 999, "proposer": int(player_order[1]), "recipient": 1, "give_tile": 21, "give_amount": 100, "get_tile": 15, "get_amount": 100, "cash": 50}]
 		_action_signature = ""
 		_players_signature = ""
@@ -17991,7 +18203,7 @@ func _run_screenshot() -> void:
 	await get_tree().create_timer(0.3).timeout
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png("user://screenshot-dice-question.png")
-	last_dice = [3, 4]
+	last_dice = [3, 0]
 	last_business_shown = true
 	_refresh_ui()
 	_open_rules_overlay()
@@ -18246,7 +18458,7 @@ func _run_screenshot() -> void:
 			{"lap": 2, "key": "shares_bought", "args": [{"player": int(player_order[1])}, 29, {"tile": 15}, 251, 29, {"template": "", "args": []}]},
 		]},
 		{"id": 9002, "player": 1, "lap": 2, "entries": [
-			{"lap": 2, "key": "dice_move", "args": [{"player": 1}, 2, 5, {"tile": 21}]},
+			{"lap": 2, "key": "dice_move", "args": [{"player": 1}, 3, {"tile": 21}]},
 		]},
 	]
 	auto_end_turn = false

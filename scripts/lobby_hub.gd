@@ -35,6 +35,7 @@ var hero_name_edit: LineEdit
 var role_sage_button: Button
 var role_biz_button: Button
 var difficulty_option: OptionButton
+var confession_option: OptionButton
 var participants_box: VBoxContainer
 var lan_box: VBoxContainer
 var network_accordion: VBoxContainer
@@ -105,6 +106,7 @@ func _button(text: String, kind: String = "", cta: bool = false, exit_style: boo
 	b.text = text
 	b.clip_text = true
 	b.custom_minimum_size = Vector2(0, 50)
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	b.add_theme_font_size_override("font_size", 18)
 	b.add_theme_color_override("font_color", TEXT)
 	b.add_theme_color_override("font_hover_color", TEXT)
@@ -131,6 +133,7 @@ func _card() -> VBoxContainer:
 	panel.add_theme_stylebox_override("panel", _style(CARD, GOLD_FRAME, 1, 12))
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel.custom_minimum_size = Vector2(0, 500)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
 	panel.add_child(box)
@@ -140,12 +143,16 @@ func _card() -> VBoxContainer:
 func _build_header() -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
+	row.custom_minimum_size = Vector2(0, 56)
 	back_button = _button(_tr("lobby_back_modes"), "back", false, false, "назад back חזרה")
 	back_button.custom_minimum_size = Vector2(190, 48)
 	back_button.pressed.connect(func() -> void: show_screen("home"))
 	row.add_child(back_button)
-	var title := _label(_tr("app_title"), 26, TEXT)
+	var title := _label(_tr("app_title"), 21, TEXT)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	title.clip_text = true
+	title.custom_minimum_size = Vector2(250, 48)
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(title)
 	profile_chip = _button("", "profile", false, false, "профиль profile פרופיל")
@@ -176,9 +183,34 @@ func _refresh_profile_chip() -> void:
 	if profile_chip == null:
 		return
 	var role := _tr("righteous") if str(main.get("my_role")) != "businessman" else _tr("businessman")
-	profile_chip.text = "%s · %s" % [_player_name(), role]
+	var confession_keys := ["confession_judaism_desc", "confession_islam_desc", "confession_christianity_desc", "confession_atheism_desc"]
+	var confessions := ["judaism", "islam", "christianity", "science"]
+	var confession_index := maxi(confessions.find(str(main.get("my_confession"))), 0)
+	profile_chip.text = "%s · %s · %s" % [_player_name(), role, _tr(str(confession_keys[confession_index])).split(" — ")[0]]
+
+
+func _make_confession_selector() -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	box.add_child(_label(_tr("your_confession"), 17, MUTED))
+	confession_option = OptionButton.new()
+	for key in ["confession_judaism_desc", "confession_islam_desc", "confession_christianity_desc", "confession_atheism_desc"]:
+		confession_option.add_item(_tr(key))
+	var confessions := ["judaism", "islam", "christianity", "science"]
+	confession_option.selected = maxi(confessions.find(str(main.get("my_confession"))), 0)
+	confession_option.custom_minimum_size = Vector2(0, 50)
+	confession_option.add_theme_font_size_override("font_size", 17)
+	confession_option.item_selected.connect(func(index: int) -> void:
+		main.call("_select_confession", index)
+		_refresh_profile_chip())
+	box.add_child(confession_option)
+	return box
 
 func show_screen(next: String) -> void:
+	if next == "home" and str(main.get("phase")) == "lobby":
+		# Returning to mode cards is a mode switch: cancel ENet/MQTT
+		# waiting state so Solo/bots can always start.
+		main.call("_reset_network_for_singleplayer")
 	screen = next
 	for child in body.get_children():
 		child.queue_free()
@@ -199,6 +231,7 @@ func _build_home() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 14)
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_child(row)
 	# Solo card
 	var solo := _card()
@@ -206,6 +239,7 @@ func _build_home() -> void:
 	solo.add_child(_icon("solo", 72.0))
 	solo.add_child(_label(_tr("lobby_solo"), 24))
 	solo.add_child(_label(_tr("lobby_solo_desc"), 16, MUTED))
+	solo.add_child(_make_confession_selector())
 	var stepper := HBoxContainer.new()
 	stepper.alignment = BoxContainer.ALIGNMENT_CENTER
 	stepper.add_theme_constant_override("separation", 12)
@@ -302,6 +336,7 @@ func _hero_column() -> VBoxContainer:
 		if edit != null:
 			edit.text = t
 		main.call("_remember_name", t)
+		main.call("_refresh_developer_tools")
 		_refresh_profile_chip())
 	col.add_child(hero_name_edit)
 	var roles := HBoxContainer.new()
@@ -319,6 +354,7 @@ func _hero_column() -> VBoxContainer:
 	role_biz_button.pressed.connect(func() -> void: _select_role(1))
 	roles.add_child(role_biz_button)
 	col.add_child(roles)
+	col.add_child(_make_confession_selector())
 	col.add_child(_label(_tr("lobby_ai_difficulty"), 17, MUTED))
 	difficulty_option = OptionButton.new()
 	for key in ["lobby_diff_easy", "lobby_diff_medium", "lobby_diff_hard"]:
@@ -373,6 +409,7 @@ func _build_hub(host_mode: bool) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 14)
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_child(row)
 	var hero := _hero_column()
 	row.add_child(hero.get_meta("panel"))

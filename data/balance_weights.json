@@ -61,5 +61,53 @@
   },
   "lap_events": {
     "trigger_probability": 0.7
+  },
+  "post_landing_actions": {
+    "business": {
+      "money": 1150,
+      "enterprise_tile_bonus": 575,
+      "joy": -12
+    },
+    "study": {
+      "morality": 1,
+      "spiritual_tile_bonus": 1,
+      "joy": -10
+    },
+    "relax": {
+      "cost": 1200,
+      "joy": 25,
+      "free_joy_when_insufficient_money": 15
+    },
+    "burnout_block_joy_lte": 0,
+    "bot_relax_joy_lte": 15,
+    "manual_roll": {
+      "enterprise_choices": [
+        "business",
+        "relax"
+      ],
+      "success_roll": "4-6",
+      "failure_roll": "1-3",
+      "business_success": {
+        "money": 1725,
+        "joy": 6
+      },
+      "business_failure": {
+        "money": -575,
+        "joy": -12
+      },
+      "pleasure_success": {
+        "cost": 1200,
+        "business_bonus": 575,
+        "net_money": -625,
+        "joy": 25
+      },
+      "pleasure_failure": {
+        "cost": 1200,
+        "net_money": -1200,
+        "joy": -5
+      },
+      "pleasure_free_success_joy": 15,
+      "pleasure_free_failure_joy": 5
+    }
   }
 }
