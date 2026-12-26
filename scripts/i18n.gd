@@ -278,6 +278,7 @@ const STRINGS := {
 	"joy_block_leisure": ["Кайф ниже нуля: отдых недоступен, сначала доброе дело или новый круг.", "הסיפוק שלילי: מנוחה חסומה, קודם מעשה טוב או סיבוב חדש.", "Joy below zero: leisure blocked, do a good deed or finish the lap first."],
 	"joy_block_study": ["Кайф ниже нуля: не получается сосредоточиться на учёбе.", "הסיפוק שלילי: אי אפשר להתרכז בלימוד.", "Joy below zero: cannot concentrate on study."],
 	"joy_blocked": ["%s не может: кайф ниже нуля, клетка %s заблокирована.", "%s לא יכול: הסיפוק שלילי, המשבצת %s חסומה.", "%s cannot: joy below zero, tile %s is blocked."],
+	"shield_blocked": ["Духовный щит: %s выбросил %s (порог %s), штраф на клетке %s отменён.", "מגן רוחני: %s הטיל %s (סף %s), הקנס במשבצת %s בוטל.", "Spiritual shield: %s rolled %s (threshold %s), penalty on tile %s cancelled."],
 	"joy_short": ["кайф", "סיפוק", "joy"],
 	"joy_change": ["%s: кайф %+s (теперь %s).", "%s: סיפוק %+s (כעת %s).", "%s: joy %+s (now %s)."],
 	"lap_word": ["круг", "סיבוב", "lap"],

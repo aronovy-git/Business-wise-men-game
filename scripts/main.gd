@@ -10975,6 +10975,8 @@ func _add_points(peer_id: int, delta: int, source: String = "") -> void:
 	# п.50: при «Всё схвачено» очки праведности не растут (цена режима).
 	if delta > 0 and _card_active(peer_id, "all_fixed"):
 		delta = 0
+	if delta > 0:
+		delta = int(round(float(delta) * 0.15)) # concept: ~50-60 morality in 10 laps
 	var before := int(players[peer_id].get("points", 0))
 	var points := before + delta
 	players[peer_id]["points"] = clampi(points, -50, 9999)
@@ -11463,6 +11465,11 @@ func _resolve_loss_tile(peer_id: int, tile_index: int) -> Dictionary:
 		_stat_t(tile_index, "landings", 1)
 		_log_key("loss_cancelled_lawyer", [{"tile": tile_index}, {"player": peer_id}])
 		return {"loss": 0, "paid": 0, "cut": 0, "recipient": BANK_EMPLOYER, "reason": "lawyer"}
+	var shield_roll := randi_range(1, 6)
+	if ConceptRules.shield_blocks(int(players[peer_id].get("points", 0)), shield_roll):
+		_stat_t(tile_index, "landings", 1)
+		_log_key("shield_blocked", [{"player": peer_id}, shield_roll, ConceptRules.shield_threshold(int(players[peer_id].get("points", 0))), {"tile": tile_index}])
+		return {"loss": 0, "paid": 0, "cut": 0, "recipient": MUNICIPALITY, "reason": "shield", "shield_roll": shield_roll}
 	var coeff := _player_coefficient(peer_id)
 	var rolled_loss_base := _rand_money(int(tile.get("loss", 0)))
 	var loss := clampi(int(round(float(rolled_loss_base) / coeff)), _cfg_int("penalty_tile_min", 10), _cfg_int("penalty_tile_max", 25))
