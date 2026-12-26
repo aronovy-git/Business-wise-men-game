@@ -116,7 +116,7 @@ func _add(level: int, message: String, tag: String) -> void:
 	var line := "[%s] [%s] [%s] %s" % [stamp, LEVEL_NAMES[level], tag, message]
 	_session_lines.append(line)
 	while _session_lines.size() > SESSION_BUFFER_MAX:
-		_session_lines.pop_front()
+		_session_lines.remove_at(1)  # keep header with version/session
 	if _session_file != null:
 		_session_file.store_line(line)
 		_session_file.flush()

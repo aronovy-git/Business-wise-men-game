@@ -60,8 +60,12 @@ public class SpeechRecognizerPlugin extends GodotPlugin {
 
     @UsedByGodot
     public boolean isAvailable() {
-        Activity activity = getActivity();
-        return activity != null && SpeechRecognizer.isRecognitionAvailable(activity);
+        try {
+            Activity activity = getActivity();
+            return activity != null && SpeechRecognizer.isRecognitionAvailable(activity);
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     @UsedByGodot
@@ -72,6 +76,7 @@ public class SpeechRecognizerPlugin extends GodotPlugin {
             return;
         }
         activity.runOnUiThread(() -> {
+          try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                     && activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED) {
@@ -87,6 +92,9 @@ public class SpeechRecognizerPlugin extends GodotPlugin {
                 return;
             }
             startListeningOnUiThread(activity, languageTag);
+          } catch (Throwable t) {
+            emitSignal("speech_error", SpeechRecognizer.ERROR_CLIENT, String.valueOf(t.getMessage()));
+          }
         });
     }
 
@@ -97,13 +105,14 @@ public class SpeechRecognizerPlugin extends GodotPlugin {
             return;
         }
         activity.runOnUiThread(() -> {
-            if (recognizer != null) {
-                recognizer.stopListening();
-            }
+            try {
+                if (recognizer != null) recognizer.stopListening();
+            } catch (Throwable ignored) { }
         });
     }
 
     private void startListeningOnUiThread(Activity activity, String languageTag) {
+      try {
         if (!SpeechRecognizer.isRecognitionAvailable(activity)) {
             emitSignal("speech_error", SpeechRecognizer.ERROR_CLIENT,
                     "Speech recognition is not available on this device");
@@ -145,14 +154,21 @@ public class SpeechRecognizerPlugin extends GodotPlugin {
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
         recognizer.startListening(intent);
+      } catch (Throwable t) {
+        emitSignal("speech_error", SpeechRecognizer.ERROR_CLIENT, String.valueOf(t.getMessage()));
+      }
     }
 
     @Override
     public void onMainDestroy() {
-        if (recognizer != null) {
-            recognizer.destroy();
+        Activity activity = getActivity();
+        Runnable cleanup = () -> {
+            try {
+                if (recognizer != null) recognizer.destroy();
+            } catch (Throwable ignored) { }
             recognizer = null;
-        }
+        };
+        if (activity != null) activity.runOnUiThread(cleanup); else cleanup.run();
         super.onMainDestroy();
     }
 }
