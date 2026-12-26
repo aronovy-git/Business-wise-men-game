@@ -21,6 +21,13 @@ const AdaptiveTabRow := preload("res://scripts/adaptive_tab_row.gd")
 const VoiceCommandControllerScript := preload("res://scripts/voice_command_controller.gd")
 const LobbyHubScript := preload("res://scripts/lobby_hub.gd")
 const StartupDiagnosticsScript := preload("res://scripts/startup_diagnostics.gd")
+const JsonConfig := preload("res://scripts/json_config.gd")
+const VersionUtils := preload("res://scripts/version_utils.gd")
+const ColorUtils := preload("res://scripts/color_utils.gd")
+const LogHighlight := preload("res://scripts/log_highlight.gd")
+const GameMath := preload("res://scripts/game_math.gd")
+const HostCode := preload("res://scripts/host_code.gd")
+const SaveRefs := preload("res://scripts/save_refs.gd")
 const GAME_VERSION := "4.7.3"
 const GAME_VERSION_CODE := 48
 # п.47: адрес маленького файла последней версии (JSON или текст вида
@@ -666,63 +673,19 @@ func _read_json_dict(path: String) -> Dictionary:
 
 
 func _read_json_dict_checked(path: String) -> Dictionary:
-	# Broken syntax must never crash: {ok, data, error}.
-	if not FileAccess.file_exists(path):
-		return {"ok": false, "data": {}, "error": "missing"}
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		return {"ok": false, "data": {}, "error": "unreadable"}
-	var text := f.get_as_text()
-	f.close()
-	var json := JSON.new()
-	if json.parse(text) != OK:
-		return {"ok": false, "data": {}, "error": "line %d: %s" % [json.get_error_line(), json.get_error_message()]}
-	if not (json.data is Dictionary):
-		return {"ok": false, "data": {}, "error": "root is not an object"}
-	return {"ok": true, "data": json.data, "error": ""}
+	return JsonConfig.read_dict_checked(path)
 
 
 func _flatten_game_model(model: Dictionary) -> Dictionary:
-	# v4.0: вложенная модель game_model.json -> плоские веса движка.
-	var out := {}
-	if model.is_empty():
-		return out
-	var start: Dictionary = model.get("morality", {}).get("equal_start", {})
-	out["start_budget"] = int(start.get("total_budget", START_BUDGET))
-	out["coins_per_morality"] = int(start.get("coins_per_morality", COINS_PER_MORALITY))
-	var types: Dictionary = model.get("tile_types", {})
-	var mitz: Dictionary = types.get("mitzvah", {})
-	var biz: Dictionary = types.get("business", {})
-	var pen: Dictionary = types.get("penalty", {})
-	out["event_chance"] = float(mitz.get("event_chance", EVENT_CHANCE))
-	out["event_points"] = int(mitz.get("event", {}).get("actor_morality", {}).get("base", EVENT_POINTS))
-	out["mitzvah_only_points"] = int(mitz.get("question", {}).get("correct_morality", {}).get("base", MITZVAH_ONLY_POINTS))
-	out["mitzvah_points"] = int(biz.get("question", {}).get("correct_morality", {}).get("base", MITZVAH_POINTS))
-	out["mitzvah_consolation"] = int(mitz.get("question", {}).get("wrong_morality", {}).get("base", MITZVAH_CONSOLATION))
-	var svc: Dictionary = biz.get("service_event", {})
-	out["profession_event_chance"] = float(svc.get("chance", PROFESSION_EVENT_CHANCE))
-	out["profession_event_points"] = int(svc.get("payer_morality", {}).get("base", PROFESSION_EVENT_POINTS))
-	out["service_fee_scale"] = float(svc.get("fee_scale_of_base", SERVICE_FEE_SCALE))
-	var clamp_arr: Array = pen.get("penalty_clamp", [10, 25])
-	out["penalty_tile_min"] = int(clamp_arr[0]) if clamp_arr.size() > 0 else 10
-	out["penalty_tile_max"] = int(clamp_arr[1]) if clamp_arr.size() > 1 else 25
-	out["skill_insurance_refund"] = float(pen.get("skill_insurance_refund", 0.5))
-	var b: Dictionary = biz.get("business", {})
-	out["business_loss_cap_share_of_33pct"] = float(b.get("loss_cap_share_of_33pct_value", 0.2))
-	out["business_cash_share"] = float(b.get("non_owner_profit_cash_share", BUSINESS_CASH_SHARE))
-	var div: Dictionary = model.get("shares", {}).get("dividends", {})
-	var div_range: Array = div.get("rate_range", [0.10, 0.15])
-	out["dividend_rate_min"] = float(div_range[0]); out["dividend_rate_max"] = float(div_range[1])
-	out["dividend_majority_bonus"] = float(div.get("majority_bonus_rate", 0.02))
-	var tithe: Dictionary = model.get("tithe", {})
-	out["tithe_points_gain"] = int(tithe.get("pay_morality", {}).get("base", TITHE_POINTS_GAIN))
-	out["tithe_points_loss"] = absi(int(tithe.get("skip_morality", {}).get("base", -TITHE_POINTS_LOSS)))
-	out["tithe_next_lap_bonus"] = float(tithe.get("pay_next_lap_profit_bonus", 0.05))
-	var contract: Dictionary = model.get("contract", {})
-	out["contract_penalty_min"] = int(contract.get("early_exit_penalty", {}).get("min", 60))
-	out["contract_penalty_max"] = int(contract.get("early_exit_penalty", {}).get("max", 100))
-	out["_game_model"] = model
-	return out
+	return JsonConfig.flatten_game_model(model, {
+		"start_budget": START_BUDGET, "coins_per_morality": COINS_PER_MORALITY,
+		"event_chance": EVENT_CHANCE, "event_points": EVENT_POINTS,
+		"mitzvah_only_points": MITZVAH_ONLY_POINTS, "mitzvah_points": MITZVAH_POINTS,
+		"mitzvah_consolation": MITZVAH_CONSOLATION,
+		"profession_event_chance": PROFESSION_EVENT_CHANCE,
+		"profession_event_points": PROFESSION_EVENT_POINTS,
+		"service_fee_scale": SERVICE_FEE_SCALE, "business_cash_share": BUSINESS_CASH_SHARE,
+		"tithe_points_gain": TITHE_POINTS_GAIN, "tithe_points_loss": TITHE_POINTS_LOSS})
 
 
 func _load_balance_config() -> void:
@@ -1055,30 +1018,11 @@ func _process(delta: float) -> void:
 # офлайн-игра не страдает. Родитель обновляет файл при каждой сборке.
 
 func _parse_version_info(body: String) -> Dictionary:
-	var text := body.strip_edges()
-	if text == "":
-		return {}
-	var parsed = JSON.parse_string(text)
-	if parsed is Dictionary:
-		return {"version": str(parsed.get("version", "")), "version_code": int(parsed.get("version_code", 0)), "url": str(parsed.get("url", ""))}
-	var parts := text.split(" ", false)
-	if parts.size() >= 2:
-		return {"version": str(parts[0]), "version_code": 0, "url": str(parts[1])}
-	return {}
+	return VersionUtils.parse_version_info(body)
 
 
 func _version_is_newer(info: Dictionary) -> bool:
-	var code := int(info.get("version_code", 0))
-	if code > 0:
-		return code > GAME_VERSION_CODE
-	var remote := str(info.get("version", "")).split(".")
-	var local := GAME_VERSION.split(".")
-	for i in maxi(remote.size(), local.size()):
-		var r := int(remote[i]) if i < remote.size() else 0
-		var l := int(local[i]) if i < local.size() else 0
-		if r != l:
-			return r > l
-	return false
+	return VersionUtils.version_is_newer(info, GAME_VERSION, GAME_VERSION_CODE)
 
 
 func _check_for_update(manual: bool) -> void:
@@ -1260,7 +1204,7 @@ func _roll_business_pct() -> int:
 	return randi_range(_cfg_int("business_pct_min", -35), _cfg_int("business_pct_max", 110))
 
 func _business_pct_text(pct: int) -> String:
-	return "%s%d%%" % ["+" if pct > 0 else ("−" if pct < 0 else ""), absi(pct)]
+	return GameMath.business_pct_text(pct)
 
 func _record_business_pct(pct: int) -> void:
 	last_business_pct = pct
@@ -1283,12 +1227,10 @@ func _record_business_pct(pct: int) -> void:
 # рейтинг +100 → обман −9…−18, стойкость +1…+2.
 
 func _trial_cheat_boundary(rating: int) -> int:
-	var t := clampf(float(rating + 100) / 200.0, 0.0, 1.0)
-	return int(round(lerpf(2.0, 16.0, t)))
+	return GameMath.trial_cheat_boundary(rating)
 
 func _trial_withstand_boundary(rating: int) -> int:
-	var t := clampf(float(rating + 100) / 200.0, 0.0, 1.0)
-	return int(round(lerpf(6.0, 2.0, t)))
+	return GameMath.trial_withstand_boundary(rating)
 
 func _roll_trial_cheat_points(peer_id: int) -> int:
 	if not weights_random_enabled:
@@ -1934,10 +1876,7 @@ func _on_language_selected(index: int) -> void:
 
 
 func _adjust(colour: Color) -> Color:
-	var r := clampf((colour.r * brightness - 0.5) * contrast + 0.5, 0.0, 1.0)
-	var g := clampf((colour.g * brightness - 0.5) * contrast + 0.5, 0.0, 1.0)
-	var b := clampf((colour.b * brightness - 0.5) * contrast + 0.5, 0.0, 1.0)
-	return Color(r, g, b, colour.a)
+	return ColorUtils.adjust(colour, brightness, contrast)
 
 
 func _all_themes() -> Dictionary:
@@ -2080,50 +2019,23 @@ func _heading_font() -> Font:
 # Относительная яркость по WCAG (Color.get_luminance() считает иначе,
 # поэтому для проверки контраста текста нужна именно эта формула).
 func _relative_luminance(colour: Color) -> float:
-	var channels := [colour.r, colour.g, colour.b]
-	var linear: Array[float] = []
-	for channel in channels:
-		linear.append(channel / 12.92 if channel <= 0.03928 else pow((channel + 0.055) / 1.055, 2.4))
-	return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+	return ColorUtils.relative_luminance(colour)
 
 
 func _readable_on(bg: Color) -> Color:
-	# п.25: текст всегда с максимальным контрастом к фону (чёрный или
-	# белый — что читается лучше по WCAG), светлое на светлом невозможно.
-	return Color.BLACK if _contrast_ratio(Color.BLACK, bg) >= _contrast_ratio(Color.WHITE, bg) else Color.WHITE
+	return ColorUtils.readable_on(bg)
 
 
 func _contrast_ratio(a: Color, b: Color) -> float:
-	var la := _relative_luminance(a)
-	var lb := _relative_luminance(b)
-	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+	return ColorUtils.contrast_ratio(a, b)
 
 
 func _contrast_safe(colour: Color, bg: Color, minimum: float = 4.5) -> Color:
-	# п.6: цвет текста доводится до читаемого контраста к фону:
-	# на тёмном фоне осветляется, на светлом затемняется, оттенок сохраняется.
-	var result := colour
-	var step := 0.08
-	while _contrast_ratio(result, bg) < minimum and step <= 1.0:
-		result = colour.lightened(step) if _relative_luminance(bg) < 0.18 else colour.darkened(step)
-		step += 0.08
-	if _contrast_ratio(result, bg) < minimum:
-		result = _readable_on(bg)
-	return result
+	return ColorUtils.contrast_safe(colour, bg, minimum)
 
 
 func _player_colour(colour_index: int) -> Color:
-	var palette: Array
-	if theme_name == "colorblind":
-		# Палитра Окабе–Ито, различимая при дальтонизме.
-		palette = [Color("#0072b2"), Color("#e69f00"), Color("#009e73"), Color("#cc79a7"), Color("#d55e00"), Color("#56b4e9"), Color("#f0e442"), Color("#000000")]
-	elif theme_name == "blue":
-		# На тёмно-синем поле синяя фишка потерялась бы: коралл, мята,
-		# янтарь и лаванда — все различимы и между собой, и на клетках.
-		palette = [Color("#ff6b6b"), Color("#38e1c6"), Color("#ffd166"), Color("#c792ea"), Color("#7ee787"), Color("#ffa657"), Color("#79c0ff"), Color("#f2f2f2")]
-	else:
-		palette = [Color("#e45757"), Color("#4a90d9"), Color("#43a047"), Color("#fb8c00"), Color("#8e44ad"), Color("#00838f"), Color("#c2185b"), Color("#5d4037")]
-	return _adjust(palette[clampi(colour_index, 0, palette.size() - 1)])
+	return ColorUtils.player_colour(colour_index, theme_name, brightness, contrast)
 
 
 func _panel_style(bg: Color, border: Color, border_width: int = 1, radius: int = 8, margin_left: float = 14.0, margin_right: float = 14.0, margin_top: float = 7.0, margin_bottom: float = 7.0) -> StyleBoxFlat:
@@ -5916,11 +5828,11 @@ func _open_stats_overlay() -> void:
 
 
 func _bbcode_escape(text: String) -> String:
-	return text.replace("[", "[lb]").replace("]", "[rb]")
+	return LogHighlight.bbcode_escape(text)
 
 
 func _bbcode_bold_colour(text: String, colour: String) -> String:
-	return "[b][color=%s]%s[/color][/b]" % [colour, _bbcode_escape(text)]
+	return LogHighlight.bbcode_bold_colour(text, colour)
 
 
 func _player_link(peer_id: int, text: String) -> String:
@@ -5940,40 +5852,7 @@ func _tile_link(tile_index: int, text: String) -> String:
 
 
 func _highlight_log_numbers(text: String) -> String:
-	# Colour numbers outside existing BBCode highlights. Explicit gains are
-	# green, explicit losses red, unsigned/neutral values yellow. Tracking
-	# colour depth avoids recolouring bot numbers inside player names and
-	# numbers in nested donation/revaluation fragments. Placeholders have
-	# already been substituted, so %s/%d cannot be damaged here.
-	var regex := RegEx.new()
-	if regex.compile("\\[[^\\]]+\\]|\u2066?[+\\-−]?\\d+(?:[ .,]\\d+)?%?\u2069?") != OK:
-		return text
-	var result := ""
-	var cursor := 0
-	var colour_depth := 0
-	for found in regex.search_all(text):
-		var token := found.get_string()
-		result += text.substr(cursor, found.get_start() - cursor)
-		if token.begins_with("[color="):
-			colour_depth += 1
-			result += token
-		elif token == "[/color]":
-			colour_depth = maxi(0, colour_depth - 1)
-			result += token
-		elif token.begins_with("["):
-			result += token
-		elif colour_depth > 0:
-			result += token
-		else:
-			var colour := "#ffd166"
-			if token.contains("+"):
-				colour = "#43d17c"
-			elif token.contains("-") or token.contains("−"):
-				colour = "#ff6b6b"
-			result += "[b][color=%s]%s[/color][/b]" % [colour, token]
-		cursor = found.get_end()
-	result += text.substr(cursor)
-	return result
+	return LogHighlight.highlight_log_numbers(text)
 
 
 func _on_link_meta(meta: Variant) -> void:
@@ -6226,23 +6105,7 @@ func _read_save_slot(slot: int) -> Dictionary:
 
 
 func _remap_refs_in_value(value: Variant, id_map: Dictionary) -> Variant:
-	# Переписывает ссылки на игроков {player/employer: id} в журнале,
-	# карточках ходов и озвучке после замены id при загрузке.
-	if value is Dictionary:
-		var out := {}
-		for key in value.keys():
-			var v: Variant = value[key]
-			if str(key) in ["player", "employer"] and (v is int or v is float) and id_map.has(int(v)):
-				out[key] = int(id_map[int(v)])
-			else:
-				out[key] = _remap_refs_in_value(v, id_map)
-		return out
-	if value is Array:
-		var out_arr: Array = []
-		for item in value:
-			out_arr.append(_remap_refs_in_value(item, id_map))
-		return out_arr
-	return value
+	return SaveRefs.remap_refs_in_value(value, id_map)
 
 
 func _load_game_from_slot(slot: int) -> bool:
@@ -7704,7 +7567,7 @@ func _relative_z(peer_id: int) -> float:
 
 
 func _coefficient_from_z(z: float) -> float:
-	return clampf(1.0 + 0.10 * z, 0.7, 1.3)  # calibrated: 0.25/2.0 gave sage capital snowball  # наклон калиброван симуляциями п.49: 0.4 давал петлю лидерства
+	return GameMath.coefficient_from_z(z)
 
 
 func _player_coefficient(peer_id: int) -> float:
@@ -10206,47 +10069,19 @@ func _on_lobby_bot_count_selected(index: int) -> void:
 
 
 func _version_parts(version: String) -> Array:
-	var parts: Array = []
-	for piece in version.strip_edges().split("."):
-		parts.append(int(piece))
-	while parts.size() < 3:
-		parts.append(0)
-	return parts
+	return VersionUtils.version_parts(version)
 
 
 func _version_compatible(client_version: String, host_version: String = GAME_VERSION) -> bool:
-	# п.1 v2.0: MAJOR и MINOR должны совпадать; PATCH может отличаться.
-	if client_version.strip_edges() == "":
-		return false
-	var client := _version_parts(client_version)
-	var host := _version_parts(host_version)
-	return int(client[0]) == int(host[0]) and int(client[1]) == int(host[1])
+	return VersionUtils.version_compatible(client_version, host_version)
 
 
 func _parse_host_code(text: String) -> Array:
-	# Код хоста: "адрес", "адрес:порт", "ddns.example:7777" или URL-подобный ввод.
-	var value := text.strip_edges()
-	if value.begins_with("udp://"):
-		value = value.substr(6)
-	elif value.begins_with("http://"):
-		value = value.substr(7)
-	elif value.begins_with("https://"):
-		value = value.substr(8)
-	value = value.split("/")[0].strip_edges()
-	var port := PORT
-	var colon := value.rfind(":")
-	if colon > 0:
-		var port_text := value.substr(colon + 1)
-		if port_text.is_valid_int():
-			var parsed_port := int(port_text)
-			if parsed_port > 0 and parsed_port <= 65535:
-				port = parsed_port
-				value = value.substr(0, colon)
-	return [value.strip_edges(), port]
+	return HostCode.parse_host_code(text, PORT)
 
 
 func _host_code_text(address: String) -> String:
-	return "%s:%d" % [address, PORT]
+	return HostCode.host_code_text(address, PORT)
 
 
 func _try_upnp_port_forward() -> void:
@@ -10332,41 +10167,15 @@ func _mask_codes_in_text(text: String) -> String:
 
 
 func _make_relay_room_code() -> String:
-	var alphabet := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-	var code := ""
-	for i in 8:
-		code += alphabet[randi_range(0, alphabet.length() - 1)]
-	return code
+	return HostCode.make_relay_room_code()
 
 
 func _normalize_relay_code(text: String) -> String:
-	# v4.5: strict code = exactly 8 chars from the generator alphabet
-	# (no I/L/O/0/1). Pasted invite text: extract the standalone code token.
-	var upper := text.strip_edges().to_upper()
-	var compact := ""
-	for ch in upper:
-		if RelayPeer.ROOM_CODE_ALPHABET.contains(ch):
-			compact += ch
-		elif ch in [" ", "-", "\n", "\r", "\t"]:
-			continue
-		else:
-			compact = ""
-			break
-	if RelayPeer.is_valid_room_code(compact):
-		return compact
-	var regex := RegEx.new()
-	if regex.compile("(?<![A-Z0-9])[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}(?![A-Z0-9])") == OK:
-		for m in regex.search_all(upper):
-			var candidate := m.get_string()
-			if RelayPeer.is_valid_room_code(candidate):
-				return candidate
-	return ""
+	return HostCode.normalize_relay_code(text)
 
 
 func _is_relay_code(text: String) -> bool:
-	if text.strip_edges().contains(".") and _normalize_relay_code(text) == "":
-		return false
-	return RelayPeer.is_valid_room_code(_normalize_relay_code(text))
+	return HostCode.is_relay_code(text)
 
 
 func _handle_relay_room_collision() -> bool:
@@ -14305,6 +14114,17 @@ func _run_bot_self_test() -> void:
 	ok = ok and _short_name(int(player_order[1])) == "Б1" and _short_name(int(player_order[2])) == "Б2"
 	ok = ok and host_cancel_ok
 	checks.append("host_cancel")
+	var refactor_ok := _version_compatible("4.7.9", "4.7.0") and not _version_compatible("4.8.0", "4.7.0")
+	refactor_ok = refactor_ok and _parse_host_code("example.org:1234") == ["example.org", 1234]
+	refactor_ok = refactor_ok and _trial_cheat_boundary(-100) == 2 and _trial_cheat_boundary(100) == 16
+	refactor_ok = refactor_ok and _trial_withstand_boundary(-100) == 6 and _trial_withstand_boundary(100) == 2
+	refactor_ok = refactor_ok and _business_pct_text(-35) == "−35%" and _business_pct_text(0) == "0%"
+	refactor_ok = refactor_ok and _contrast_ratio(Color.BLACK, Color.WHITE) > 20.0
+	refactor_ok = refactor_ok and _bbcode_escape("[x]") == "[lb[rb]x[rb]"
+	refactor_ok = refactor_ok and _remap_refs_in_value({"player": 7}, {7: 9}) == {"player": 9}
+	refactor_ok = refactor_ok and int(_dice_stats([10, 10, 10, 10, 10, 10]).get("total", 0)) == 60
+	ok = ok and refactor_ok
+	checks.append("refactor_modules")
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
@@ -17746,18 +17566,7 @@ func _run_bot_self_test() -> void:
 
 
 func _dice_stats(counts: Array) -> Dictionary:
-	var total := 0
-	for c in counts:
-		total += int(c)
-	var expected := float(total) / 6.0
-	var chi := 0.0
-	var pcts: Array = []
-	for c in counts:
-		if expected > 0.0:
-			chi += pow(float(c) - expected, 2.0) / expected
-		pcts.append(snappedf(100.0 * float(c) / float(maxi(total, 1)), 0.001))
-	# df=5: хи-квадрат < 11.07 — p>0.05, < 15.09 — p>0.01.
-	return {"counts": counts.duplicate(), "total": total, "pct": pcts, "chi_square": snappedf(chi, 0.001)}
+	return GameMath.dice_stats(counts)
 
 
 func _run_dice_audit() -> void:
