@@ -1,0 +1,84 @@
+name: auto-merge-all
+
+# Method 1: one manual dispatch merges every open PR, oldest first.
+# Drafts are marked ready, stacked PRs are retargeted to main as their
+# base merges, and each PR is merged with `gh pr merge --auto --squash`.
+# If auto-merge is unavailable (no branch protection / auto-merge off in
+# repo settings), falls back to a direct squash merge of the same PR.
+# NOTE: merges made with GITHUB_TOKEN do not trigger other workflows
+# (e.g. gdlint on push to main will not run for these merge commits).
+
+on:
+  workflow_dispatch:
+    inputs:
+      merge_method:
+        description: Merge method
+        type: choice
+        options: [squash, merge, rebase]
+        default: squash
+        required: true
+      dry_run:
+        description: Only list open PRs, merge nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: auto-merge-all
+  cancel-in-progress: false
+
+jobs:
+  auto-merge-all:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MERGE_METHOD: ${{ inputs.merge_method }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Merge all open PRs (oldest first)
+        shell: bash
+        run: |
+          set -uo pipefail
+          method_flag="--${MERGE_METHOD:-squash}"
+          prs=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 200 \
+            --json number,isDraft,baseRefName,title \
+            --jq 'sort_by(.number)[] | "\(.number)\t\(.isDraft)\t\(.baseRefName)\t\(.title)"')
+          if [ -z "$prs" ]; then
+            echo "No open PRs. Nothing to do."
+            exit 0
+          fi
+          echo "Open PRs (oldest first):"
+          echo "$prs"
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: merging nothing."
+            exit 0
+          fi
+          failed=""
+          while IFS=$'\t' read -r num draft base title; do
+            [ -z "$num" ] && continue
+            echo "::group::PR #$num ($title)"
+            # Stacked PR: its base branch may already be merged/deleted.
+            if [ "$base" != "main" ]; then
+              gh pr edit "$num" --repo "$GITHUB_REPOSITORY" --base main || true
+            fi
+            if [ "$draft" = "true" ]; then
+              gh pr ready "$num" --repo "$GITHUB_REPOSITORY" || true
+            fi
+            if gh pr merge "$num" --repo "$GITHUB_REPOSITORY" --auto "$method_flag" --delete-branch; then
+              echo "PR #$num: auto-merge enabled/done."
+            elif gh pr merge "$num" --repo "$GITHUB_REPOSITORY" "$method_flag" --delete-branch; then
+              echo "PR #$num: merged directly (auto-merge unavailable)."
+            else
+              echo "::warning::PR #$num could not be merged (conflicts or checks)."
+              failed="$failed $num"
+            fi
+            echo "::endgroup::"
+          done <<< "$prs"
+          if [ -n "$failed" ]; then
+            echo "::error::Failed PRs:$failed"
+            exit 1
+          fi
+          echo "All open PRs processed."
