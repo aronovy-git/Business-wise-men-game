@@ -63,12 +63,17 @@ static func accepts_contract_end(is_worker: bool, worker_money: int, contract_la
 	return worker_money >= 500 or contract_laps_left <= 1 or randf() < 0.25
 
 
-static func post_landing_choice(joy: int, role: String, tile_type: String, spiritual_tile: bool) -> String:
-	# Burnout prevention first; then matching tile bonus, else role.
+static func post_landing_choice(joy: int, _role: String, tile_type: String, spiritual_tile: bool) -> String:
+	# Respect the same tile-type availability as the human UI: on a loss
+	# tile Business and Pleasure are grayed out, only Study remains (the
+	# host resolves loss + burnout without a soft-lock).
+	if tile_type == "loss":
+		return "study"
+	# Burnout prevention first; then matching tile bonus.
 	if joy <= 15:
 		return "relax"
 	if tile_type == "enterprise":
 		return "business"
 	if spiritual_tile:
 		return "study"
-	return "business" if role == "businessman" else "study"
+	return "relax"

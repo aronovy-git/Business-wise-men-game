@@ -739,8 +739,6 @@ func _cfg_int(key: String, fallback: int) -> int:
 
 func _apply_balance_config_to_tiles() -> void:
 	var scale := _cfg_float("penalty_tile_scale", 1.0)
-	var lo := _cfg_int("penalty_tile_min", 10)
-	var hi := _cfg_int("penalty_tile_max", 25)
 	var model: Dictionary = balance_config.get("_game_model", {})
 	var model_tiles: Array = model.get("tiles", [])
 	for i in mini(tiles.size(), model_tiles.size()):
@@ -2012,8 +2010,19 @@ func _tile_type_colour(tile: Dictionary) -> Color:
 
 func _heading_font() -> Font:
 	# Манускриптные заголовки: антиква/serif во всех темах поля.
+	# Font binaries are not in the repository (only .import files), so a
+	# clean clone must not spam failed loads or return null: fall back to
+	# a system serif. FileAccess check first, ResourceLoader.exists()
+	# is true for the orphaned .import alone.
 	var path := "res://fonts/NotoSerifHebrew-Bold.ttf" if language == "he" else "res://fonts/DejaVuSerif-Bold.ttf"
-	return load(path) as Font if ResourceLoader.exists(path) else null
+	if FileAccess.file_exists(path):
+		var loaded := load(path) as Font
+		if loaded != null:
+			return loaded
+	var fallback := SystemFont.new()
+	fallback.font_names = PackedStringArray(["DejaVu Serif", "Noto Serif", "serif"])
+	fallback.font_weight = 700
+	return fallback
 
 
 # Относительная яркость по WCAG (Color.get_luminance() считает иначе,
@@ -7403,7 +7412,6 @@ func _ability_fee(base_pay: int, recipient: int, ability: String) -> int:
 
 
 func _performer_points(recipient: int, ability: String) -> int:
-	var level := _ability_level(recipient, ability) if recipient > 0 else 1
 	var pts := 1  # calibrated performer morality
 	if ability in LEADER_SKILLS and recipient > 0:
 		pts = _spiritual_gain(recipient, pts)  # п.5
@@ -13783,7 +13791,6 @@ func _bot_maybe_donate(actor: int) -> bool:
 				next_prof_threshold = mini(next_prof_threshold, _ability_threshold(str(ability), "profession"))
 		if next_prof_threshold < 999999:
 			reserve = maxi(reserve, clampi(next_prof_threshold - _share_value(actor) + 500, 900, 2200))
-	var donated := false
 	# Ради порога навыка: не хватает немного очков, а денег много.
 	var next_skill_threshold := 999999
 	for ability in _all_choices(actor, "spiritual"):
@@ -14887,8 +14894,6 @@ func _run_bot_self_test() -> void:
 	# Схитрить: половина убытка и −10 очк.
 	players[1]["money"] = 1000
 	players[1]["points"] = 20
-	var trial_coeff := _player_coefficient(1)
-	var trial_expected_loss := int(round(200.0 * 0.6 * 0.4 * trial_coeff))
 	_apply_business(1, -60, 200, 21, true)
 	ok = ok and str(pending.get("kind", "")) == "trial" and int(pending.get("loss", 0)) > 0
 	_host_trial(1, false)
