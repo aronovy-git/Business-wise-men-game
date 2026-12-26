@@ -19,6 +19,7 @@ const LapEventManager := preload("res://scripts/lap_event_manager.gd")
 const AdaptiveTabRow := preload("res://scripts/adaptive_tab_row.gd")
 const VoiceCommandControllerScript := preload("res://scripts/voice_command_controller.gd")
 const LobbyHubScript := preload("res://scripts/lobby_hub.gd")
+const StartupDiagnosticsScript := preload("res://scripts/startup_diagnostics.gd")
 const GAME_VERSION := "4.7.0"
 const GAME_VERSION_CODE := 45
 # п.47: адрес маленького файла последней версии (JSON или текст вида
@@ -897,6 +898,10 @@ func _on_invite_whatsapp_pressed() -> void:
 	OS.shell_open("https://wa.me/?text=" + text.uri_encode())
 
 
+func _startup_diagnostics() -> Node:
+	return get_node_or_null("/root/StartupDiagnostics")
+
+
 func _ready() -> void:
 	randomize()
 	_energy_wake()
@@ -914,6 +919,7 @@ func _ready() -> void:
 	# журнал/статистика простым текстом, карточки — обычными кнопками.
 	safe_mode = _startup_breadcrumb_prev.begins_with("in_game") or _startup_breadcrumb_prev.begins_with("open_")
 	_write_breadcrumb("ready_start")
+	_startup_diagnostics().mark_stage("main_ready_start")
 	tiles = BoardData.get_tiles()
 	_load_settings()
 	_load_balance_config()
@@ -933,12 +939,14 @@ func _ready() -> void:
 	_apply_theme()
 	_refresh_ui()
 	_write_breadcrumb("ready_done")
+	_startup_diagnostics().mark_stage("main_ready_done")
 	# v1.17 п.18: техническая строка breadcrumb — только в настройках,
 	# не в лобби.
 	# Первый отрисованный кадр = запуск реально дошёл до экрана.
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_write_breadcrumb("first_frame")
+	_startup_diagnostics().mark_success()
 	_setup_self_test()
 	if test_mode == "":
 		_check_for_update(false)  # п.47: тихо, офлайн не мешает игре
@@ -17272,6 +17280,10 @@ func _run_bot_self_test() -> void:
 	if not android_ui_ok: print("BOT_TEST_BLOCK_FAIL android_ui_dice_trade_buttons dicevis=", dice_label.visible, "/", dice_face_a.visible, " tradez=", trade_banner.z_index, "/", trade_banner.z_as_relative, " hubz=", centre_board_hub.z_index, " testparent=", test_row_ref.get_parent().name if test_row_ref.get_parent() != null else "null", " tile=", tile_panels[15].size, " base=", base_rect.size, " token1=", token_nodes.has(1), " result_ok=", result_ok)
 	ok = ok and android_ui_ok
 	checks.append("android_ui_dice_trade_buttons")
+	var startup_ok := StartupDiagnosticsScript.renderer_modes().has("angle") and StartupDiagnosticsScript.next_fallback_mode("opengl") == "angle" and StartupDiagnosticsScript.next_fallback_mode("vulkan") == "d3d12" and StartupDiagnosticsScript.next_fallback_mode("d3d12") == ""
+	if not startup_ok: print("BOT_TEST_BLOCK_FAIL windows_startup_diagnostics")
+	ok = ok and startup_ok
+	checks.append("windows_startup_diagnostics_renderer_fallback")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
