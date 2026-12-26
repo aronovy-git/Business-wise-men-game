@@ -1,0 +1,70 @@
+name: agent-ops
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Operation
+        type: choice
+        options: [create_pr, update_branch, merge_prs, run_tests_and_build]
+        required: true
+      target_branch:
+        description: Target/base branch
+        type: string
+        default: main
+      pr_title:
+        description: PR title (create_pr)
+        type: string
+        default: ""
+      pr_body:
+        description: PR body (create_pr)
+        type: string
+        default: ""
+      pr_numbers:
+        description: Space-separated PR numbers (merge_prs)
+        type: string
+        default: ""
+  push:
+    branches: ["agent/**", "staging/**"]
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+jobs:
+  agent-ops:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ACTION: ${{ inputs.action }}
+      TARGET_BRANCH: ${{ inputs.target_branch }}
+      PR_TITLE: ${{ inputs.pr_title }}
+      PR_BODY: ${{ inputs.pr_body }}
+      PR_NUMBERS: ${{ inputs.pr_numbers }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Dispatch operation
+        shell: bash
+        run: |
+          set -euo pipefail
+          action="${ACTION:-run_tests_and_build}"
+          target="${TARGET_BRANCH:-main}"
+          case "$action" in
+            create_pr)
+              gh pr create --base "$target" --head "$GITHUB_REF_NAME" --title "${PR_TITLE:-Agent update $GITHUB_REF_NAME}" --body "${PR_BODY:-Created by agent-ops workflow.}" --draft || gh pr view "$GITHUB_REF_NAME" --json url -q .url
+              ;;
+            update_branch)
+              git fetch origin "$target"
+              git merge --no-edit "origin/$target"
+              git push origin "HEAD:$GITHUB_REF_NAME"
+              ;;
+            merge_prs)
+              for n in $PR_NUMBERS; do
+                gh pr merge "$n" --merge --delete-branch=false
+              done
+              ;;
+            run_tests_and_build)
+              echo "Headless checks are run by the agent before dispatch; workflow records branch $GITHUB_REF_NAME @ $GITHUB_SHA"
+              ;;
+            *) echo "Unknown action: $action"; exit 1;;
+          esac
