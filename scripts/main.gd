@@ -332,7 +332,9 @@ var centre_board_hub: PanelContainer = null  # v4.4 CenterBoardHub inside board
 var hud_resources_label: Label = null
 var hud_stat_labels: Array = []  # 4 HUD pills: wallet/shares/wisdom/joy
 var hud_counter_buttons: Array = []  # right counters: collection/upgrades
+var hud_capital_label: Label = null
 var centre_card_plate: PanelContainer = null
+var centre_tile_info_label: Label = null
 var sidebar_journal_label: Label = null
 var sidebar_quick_label: Label = null
 var sidebar_professions_label: Label = null
@@ -2242,8 +2244,8 @@ func _style_button(button: Button) -> void:
 				(child as TileIcon).modulate = Color.WHITE
 	if bool(button.get_meta("square_dice", false)):
 		var dice_bg := _board_palette("button_primary")
-		button.custom_minimum_size = Vector2(72, 72)
-		button.set("custom_maximum_size", Vector2(72, 72))
+		button.custom_minimum_size = Vector2(104, 104)
+		button.set("custom_maximum_size", Vector2(104, 104))
 		button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		button.alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2252,7 +2254,7 @@ func _style_button(button: Button) -> void:
 		for state in ["normal", "hover", "pressed", "focus", "disabled"]:
 			var state_bg := dice_bg.lightened(0.10) if state == "hover" else (dice_bg.darkened(0.14) if state == "pressed" else dice_bg)
 			var dice_style := _volumetric_style(state_bg, _board_palette("glow_color") if state in ["hover", "focus"] else _board_palette("trim_gold_color"))
-			dice_style.set_corner_radius_all(14)
+			dice_style.set_corner_radius_all(8)
 			dice_style.content_margin_left = 4.0
 			dice_style.content_margin_right = 4.0
 			dice_style.content_margin_top = 4.0
@@ -2268,10 +2270,10 @@ func _style_button(button: Button) -> void:
 				dice_icon.anchor_right = 0.5
 				dice_icon.anchor_top = 0.0
 				dice_icon.anchor_bottom = 0.0
-				dice_icon.offset_left = -31.0
-				dice_icon.offset_right = 31.0
-				dice_icon.offset_top = 5.0
-				dice_icon.offset_bottom = 67.0
+				dice_icon.offset_left = -44.0
+				dice_icon.offset_right = 44.0
+				dice_icon.offset_top = 8.0
+				dice_icon.offset_bottom = 96.0
 		return
 	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if button.has_meta("icon_kind"):
@@ -2302,7 +2304,7 @@ func _central_action_style(bg: Color) -> StyleBoxFlat:
 	style.bg_color = bg
 	style.border_color = _board_palette("trim_gold_color")
 	style.set_border_width_all(2)
-	style.set_corner_radius_all(10)
+	style.set_corner_radius_all(8)
 	style.shadow_color = Color(0, 0, 0, 0.45)
 	style.shadow_size = 4
 	style.shadow_offset = Vector2(0, 2)
@@ -2322,7 +2324,7 @@ func _volumetric_style(bg: Color, border: Color = Color(0, 0, 0, 0)) -> StyleBox
 	style.bg_color = bg
 	style.border_color = border
 	style.set_border_width_all(2)
-	style.set_corner_radius_all(12)
+	style.set_corner_radius_all(8)
 	style.corner_detail = 10
 	style.anti_aliasing = true
 	style.shadow_color = Color(0, 0, 0, 0.5)
@@ -2368,7 +2370,7 @@ func _style_manuscript_label(label: Label, on_parchment: bool = true) -> void:
 
 func _top_tab_side() -> float:
 	var panel_h := top_hud.size.y if top_hud != null and top_hud.size.y > 20.0 else 56.0
-	return clampf(panel_h - 8.0, 44.0, 56.0)
+	return clampf(panel_h - 12.0, 38.0, 44.0)
 
 func _sync_top_tabs(active: Button = null) -> void:
 	# Только состояние/размер существующего пула: без queue_free/recreate.
@@ -2962,6 +2964,14 @@ func _on_board_panel_resized() -> void:
 	_sync_tokens()
 
 
+func _corner_tile_indices() -> Array:
+	# Geometric corners of the adaptive perimeter (Start bottom-right).
+	var g := _board_geometry()
+	var cols := int(g["cols"])
+	var rows := int(g["rows"])
+	return [0, cols - 1, cols + rows - 2, cols + rows + cols - 3]
+
+
 func _layout_board_tiles() -> void:
 	if board_bg != null:
 		board_bg.position = Vector2.ZERO
@@ -2979,8 +2989,14 @@ func _layout_board_tiles() -> void:
 		centre_board_hub.custom_minimum_size = Vector2.ZERO
 		if centre_board_hub.get_child_count() > 0:
 			(centre_board_hub.get_child(0) as Control).size = hub_rect.size
+	var corner_indices := _corner_tile_indices()
 	for i in tile_panels.size():
 		var rect := _tile_rect(i)
+		if i in corner_indices:
+			var corner_grow := rect.size * 0.06
+			rect = Rect2(rect.position - corner_grow, rect.size + corner_grow * 2.0)
+			rect.position.x = clampf(rect.position.x, 1.0, maxf(board_w - rect.size.x - 1.0, 1.0))
+			rect.position.y = clampf(rect.position.y, 1.0, maxf(board_h - rect.size.y - 1.0, 1.0))
 		var amount := clampf(float(_tile_expand_amounts.get(i, 1.0 if i == active_tile_index else 0.0)), 0.0, 1.0)
 		if amount > 0.01:
 			# Активная клетка 1.15x: слегка выступает внутрь, но не перекрывает хаб/предложение.
@@ -3050,15 +3066,17 @@ func _layout_board_tiles() -> void:
 				icon.position = Vector2((rect.size.x - icon_size2) * 0.5, rect.size.y * 0.36)
 				icon.size = Vector2(icon_size2, icon_size2)
 				icon.modulate.a = 1.0
-				label.visible = i in [0, 10, 20, 30] and not (board_skin == "stained_track" and i == active_tile_index)
+				label.visible = (i in corner_indices or i == active_tile_index) and not (board_skin == "stained_track" and i == active_tile_index)
 				label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 				label.offset_left = 2.0
 				label.offset_right = -2.0
 				label.offset_top = rect.size.y - 24.0
 				label.offset_bottom = -2.0
-				label.autowrap_mode = TextServer.AUTOWRAP_OFF
-				label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+				label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				label.clip_text = false
+				label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+				label.custom_minimum_size = Vector2(rect.size.x - 4.0, 24.0) if i == active_tile_index else Vector2.ZERO
 				label.add_theme_font_size_override("font_size", 12)
 		if i < tile_detail_labels.size():
 			var detail: Label = tile_detail_labels[i]
@@ -3733,7 +3751,7 @@ func _build_game() -> void:
 	game_box.add_child(game_margin)
 	var root_vbox := VBoxContainer.new()
 	root_vbox.name = "GameRootVBox"
-	root_vbox.add_theme_constant_override("separation", 0)
+	root_vbox.add_theme_constant_override("separation", 10)
 	game_margin.add_child(root_vbox)
 	top_hud = PanelContainer.new()
 	top_hud.name = "TopHUDBar"
@@ -3745,7 +3763,7 @@ func _build_game() -> void:
 	main_layout = HBoxContainer.new()
 	main_layout.name = "MainLayout"
 	main_layout.layout_direction = Control.LAYOUT_DIRECTION_LTR
-	main_layout.add_theme_constant_override("separation", 0)
+	main_layout.add_theme_constant_override("separation", 10)
 	main_layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	main_layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	main_layout.size_flags_stretch_ratio = 0.92
@@ -3780,13 +3798,14 @@ func _build_game() -> void:
 	centre_board_hub = PanelContainer.new()
 	centre_board_hub.name = "CenterBoardHub"
 	centre_board_hub.clip_contents = true
+	centre_board_hub.add_theme_stylebox_override("panel", _panel_style(Color.html("#1E2B2D"), Color.html("#8A7A4A"), 2, 14, 12.0, 12.0, 10.0, 10.0))
 	centre_board_hub.z_index = 35  # хаб/журнал/предложение выше клеток периметра (z<=25)
 	board_container.add_child(centre_board_hub)  # Control parent: PanelContainer would stretch hub full-board
 	var centre_box := VBoxContainer.new()
 	centre_box.name = "CenterBoardHubBox"
 	centre_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	centre_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	centre_box.add_theme_constant_override("separation", 6)
+	centre_box.add_theme_constant_override("separation", 10)
 	centre_box.alignment = BoxContainer.ALIGNMENT_BEGIN
 	centre_board_hub.add_child(centre_box)
 	var sidebar_box := VBoxContainer.new()
@@ -3803,7 +3822,7 @@ func _build_game() -> void:
 	# кнопки фиксированной ширины и не уезжают за край/не раздувают центр.
 	var top_row := HBoxContainer.new()
 	top_row.name = "TopHUDRow"
-	top_row.add_theme_constant_override("separation", 6)
+	top_row.add_theme_constant_override("separation", 10)
 	top_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_row.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	top_row.mouse_filter = Control.MOUSE_FILTER_PASS  # контейнер не перехватывает клики по именам игроков
@@ -3816,7 +3835,7 @@ func _build_game() -> void:
 	players_tabs = players_tabs_row.box
 	players_tabs.name = "PlayerTabs"
 	players_tabs.mouse_filter = Control.MOUSE_FILTER_PASS
-	players_tabs.add_theme_constant_override("separation", 4)
+	players_tabs.add_theme_constant_override("separation", 8)
 	top_row.add_child(players_tabs_row)
 	hud_resources_label = _make_label("", 13)
 	hud_resources_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -3827,26 +3846,50 @@ func _build_game() -> void:
 	hud_resources_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hud_resources_label.visible = false  # replaced by 4 stat pills; kept for compat/tests
 	top_row.add_child(hud_resources_label)
+	var hud_centre := VBoxContainer.new()
+	hud_centre.name = "HUDCentreStats"
+	hud_centre.add_theme_constant_override("separation", 2)
+	hud_centre.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hud_centre.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top_row.add_child(hud_centre)
 	var hud_pills := HBoxContainer.new()
 	hud_pills.name = "HUDStatPills"
-	hud_pills.add_theme_constant_override("separation", 6)
+	hud_pills.add_theme_constant_override("separation", 8)
 	hud_pills.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hud_pills.alignment = BoxContainer.ALIGNMENT_CENTER
-	top_row.add_child(hud_pills)
+	hud_centre.add_child(hud_pills)
 	hud_stat_labels.clear()
 	for pill_i in range(4):
 		var pill := PanelContainer.new()
-		pill.add_theme_stylebox_override("panel", _panel_style(Color.html("#232B30"), Color.html("#3A454C"), 1, 14, 10.0, 10.0, 4.0, 4.0))
-		var pill_label := _make_label("", 15)
+		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pill.add_theme_stylebox_override("panel", _panel_style(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, 8, 8.0, 8.0, 2.0, 2.0))
+		var pill_label := _make_label("", 13)
 		pill_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		pill_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-		pill_label.clip_text = true
-		pill_label.custom_minimum_size = Vector2(92, 28)
+		pill_label.clip_text = false
+		pill_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		pill_label.custom_minimum_size = Vector2(86, 24)
 		pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		pill_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pill.add_child(pill_label)
 		hud_pills.add_child(pill)
 		hud_stat_labels.append(pill_label)
+	hud_capital_label = _make_label("", 12)
+	hud_capital_label.name = "HUDCapitalLap"
+	hud_capital_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud_capital_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_capital_label.clip_text = false
+	hud_centre.add_child(hud_capital_label)
+	var hud_right_stats := HBoxContainer.new()
+	hud_right_stats.name = "HUDRightStatsGroup"
+	hud_right_stats.add_theme_constant_override("separation", 8)
+	hud_right_stats.size_flags_horizontal = Control.SIZE_SHRINK_END
+	top_row.add_child(hud_right_stats)
+	var hud_right_menu := HBoxContainer.new()
+	hud_right_menu.name = "HUDRightMenuGroup"
+	hud_right_menu.add_theme_constant_override("separation", 8)
+	hud_right_menu.size_flags_horizontal = Control.SIZE_SHRINK_END
+	top_row.add_child(hud_right_menu)
 	var dice_row := HBoxContainer.new()
 	dice_row.name = "DiceRow"
 	dice_row.add_theme_constant_override("separation", 8)
@@ -3901,19 +3944,19 @@ func _build_game() -> void:
 	journal_button.custom_minimum_size = Vector2(44, 44)
 	_register_top_tab(journal_button)
 	journal_button.pressed.connect(_open_journal_overlay)
-	top_row.add_child(journal_button)
+	hud_right_stats.add_child(journal_button)
 	var professions_button := _make_button("", 16, false, "professions", _tr("professions_word"))
 	professions_button.custom_minimum_size = Vector2(44, 44)
 	_register_top_tab(professions_button)
 	professions_button.pressed.connect(_open_ability_overlay)
 	hud_counter_buttons = [journal_button, professions_button]
-	top_row.add_child(professions_button)
+	hud_right_stats.add_child(professions_button)
 	var rules_button := _make_button(_tr("short_rules"), 16, false, "bookshop", _tr("tip_rules"))
 	rules_button.custom_minimum_size = Vector2(44, 44)
 	rules_button.clip_text = true
 	_set_tooltip(rules_button, _tr("tip_rules"))
 	rules_button.pressed.connect(_open_rules_overlay)
-	top_row.add_child(rules_button)
+	hud_right_menu.add_child(rules_button)
 	var stats_button := _make_button(_tr("short_stats"), 16, false, "stats", _tr("tip_stats"))
 	stats_button.set_meta("compact_top", true)
 	_style_button(stats_button)
@@ -3922,7 +3965,7 @@ func _build_game() -> void:
 	_set_tooltip(stats_button, _tr("tip_stats"))
 	_register_top_tab(stats_button)
 	stats_button.pressed.connect(_open_stats_overlay)
-	top_row.add_child(stats_button)
+	hud_right_stats.add_child(stats_button)
 	var chart_button := _make_button(_tr("short_standings"), 16, false, "trophy", _tr("tip_standings"))
 	chart_button.set_meta("compact_top", true)
 	_style_button(chart_button)
@@ -3931,21 +3974,21 @@ func _build_game() -> void:
 	_set_tooltip(chart_button, _tr("tip_standings"))
 	_register_top_tab(chart_button)
 	chart_button.pressed.connect(_open_chart_overlay)
-	top_row.add_child(chart_button)
+	hud_right_stats.add_child(chart_button)
 	var settings_button := _make_button(_tr("short_settings"), 15, false, "gear", _tr("tip_settings"))
 	settings_button.custom_minimum_size = Vector2(44, 44)
 	settings_button.clip_text = true
 	_set_tooltip(settings_button, _tr("tip_settings"))
 	settings_button.pressed.connect(_open_settings_overlay)
-	top_row.add_child(settings_button)
+	hud_right_menu.add_child(settings_button)
 	# п.10: управление партией одной тематической группой:
 	# сохранить / загрузить / выйти, иконки с тултипами.
 	var controls_group := PanelContainer.new()
 	controls_group.tooltip_text = _tr("controls_group")
 	controls_group.add_theme_stylebox_override("panel", _panel_style(_theme_colour("panel"), _theme_colour("accent"), 2, 12))
-	top_row.add_child(controls_group)
+	hud_right_menu.add_child(controls_group)
 	var controls_row := HBoxContainer.new()
-	controls_row.add_theme_constant_override("separation", 4)
+	controls_row.add_theme_constant_override("separation", 8)
 	controls_group.add_child(controls_row)
 	controls_save_button = _make_button("", 18, false, "save", _tr("tip_save"))
 	controls_save_button.set_meta("compact_top", true)
@@ -3972,12 +4015,12 @@ func _build_game() -> void:
 	voice_mic_button.custom_minimum_size = Vector2(48, 48)
 	voice_mic_button.visible = voice_commands_enabled and Engine.has_singleton("SpeechRecognizerPlugin")
 	voice_mic_button.pressed.connect(_on_voice_command_pressed)
-	top_row.add_child(voice_mic_button)
+	hud_right_menu.add_child(voice_mic_button)
 	voice_status_label = _make_label("", 13)
 	voice_status_label.custom_minimum_size = Vector2(110, 44)
 	voice_status_label.clip_text = true
 	voice_status_label.visible = voice_commands_enabled and Engine.has_singleton("SpeechRecognizerPlugin")
-	top_row.add_child(voice_status_label)
+	hud_right_menu.add_child(voice_status_label)
 	_top_tabs_ready = true
 	if not top_hud.resized.is_connected(_sync_top_tabs):
 		top_hud.resized.connect(_sync_top_tabs)
@@ -4094,7 +4137,7 @@ func _build_game() -> void:
 	developer_layer.add_child(test_row)
 	var quick_row := HBoxContainer.new()
 	quick_row.name = "QuickActionsRow"
-	quick_row.add_theme_constant_override("separation", 6)
+	quick_row.add_theme_constant_override("separation", 10)
 	quick_row.visible = true
 	centre_box.add_child(quick_row)
 	var quick_trade := _make_button(_tr("short_trade"), 17, false, "trade", _tr("tip_trade"))
@@ -4127,7 +4170,7 @@ func _build_game() -> void:
 	quick_cards.clip_text = true
 	quick_cards.pressed.connect(_open_cards_overlay)
 	quick_row.add_child(quick_cards)
-	var quick_profession := _make_button(_tr("professions_word"), 17, false, "professions", _tr("professions_word"))
+	var quick_profession := _make_button(_tr("choose_profession"), 15, false, "professions", _tr("professions_word"))
 	quick_profession.set_meta("accent_colour", "#2D5A43")
 	_style_button(quick_profession)
 	quick_profession.custom_minimum_size = Vector2(0, 44)
@@ -4136,6 +4179,7 @@ func _build_game() -> void:
 	quick_profession.clip_text = true
 	quick_profession.pressed.connect(_open_ability_overlay)
 	quick_row.add_child(quick_profession)
+	quick_row.move_child(quick_cards, 1)  # Обмен, Карточки, Дар, Профессия — один ряд
 	quick_action_buttons = [quick_trade, quick_cards, quick_donate, quick_profession]
 	test_button = _make_button(_tr("short_test") + " 1", 18, false, "refresh", _tr("tip_test"))
 	test_button.custom_minimum_size = Vector2(96, 44)
@@ -4178,19 +4222,34 @@ func _build_game() -> void:
 		centre_card_plate.add_theme_stylebox_override("panel", _skin_style(Color.html("#F4EFE6"), _skin_colour("#B89F6D"), 2, 14, Color(0, 0, 0, 0.45)))
 	action_plate.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	(action_plate.get_parent() as Control).size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	var centre_card_row2 := HBoxContainer.new()
+	centre_card_row2.name = "CentreCardRow"
+	centre_card_row2.add_theme_constant_override("separation", 12)
+	action_plate.add_child(centre_card_row2)
+	var centre_info_box := VBoxContainer.new()
+	centre_info_box.add_theme_constant_override("separation", 8)
+	centre_info_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	centre_card_row2.add_child(centre_info_box)
+	centre_tile_info_label = _make_label("", 18)
+	centre_tile_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	centre_tile_info_label.clip_text = false
+	centre_tile_info_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	centre_tile_info_label.add_theme_color_override("font_color", Color.html("#231A10"))
+	themed_labels.erase(centre_tile_info_label)
+	centre_info_box.add_child(centre_tile_info_label)
 	action_title = _make_label("", 16)
 	action_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	action_title.clip_text = false
 	action_title.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	action_title.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	action_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	action_plate.add_child(action_title)
+	centre_info_box.add_child(action_title)
 	action_box = VBoxContainer.new()
-	action_box.add_theme_constant_override("separation", 8)
+	action_box.add_theme_constant_override("separation", 10)
 	action_box.custom_minimum_size = Vector2(0, 48)
 	action_box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	action_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	action_plate.add_child(action_box)
+	centre_card_row2.add_child(action_box)
 	_build_fixed_action_row(action_plate)
 	# П.36: баннер асинхронного обмена — не блокирует ход, виден поверх
 	# обычных действий; получатель отвечает, предлагающий может отозвать.
@@ -6449,6 +6508,12 @@ func _refresh_centre_card(current_id: int) -> void:
 	if centre_card_icon != null:
 		centre_card_icon.set_icon(str(tile.get("icon", "mitzvah")), _readable_on(header_colour))
 	centre_card_label.text = _bidi(_tr("centre_card_tile") % _tile_name(tile_index))
+	if centre_tile_info_label != null:
+		var price_text := ""
+		if str(tile.get("type", "")) == "enterprise":
+			price_text = " · " + ConceptRules.format_money(_enterprise_base_value(tile_index))
+		centre_tile_info_label.add_theme_color_override("font_color", Color.html("#231A10"))
+		centre_tile_info_label.text = _bidi(_tile_name(tile_index) + price_text)
 	centre_card_label.add_theme_color_override("font_color", _skin_colour("#231A10"))
 	if action_title != null and str(pending.get("kind", "")) not in ["action", "action_roll"]:
 		var detail_text := _tile_detail_text(tile_index)
@@ -8219,7 +8284,7 @@ func _apply_skin_chrome() -> void:
 	if board_bg != null:
 		board_bg.add_theme_stylebox_override("panel", _skin_style(_skin_colour("#1B201E"), _skin_colour("#7A653A"), 2, 6))
 	if centre_board_hub != null:
-		centre_board_hub.add_theme_stylebox_override("panel", _skin_style(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, 6))
+		centre_board_hub.add_theme_stylebox_override("panel", _skin_style(Color.html("#1E2B2D"), Color.html("#8A7A4A"), 2, 14))
 	for panel in [action_log_panel, player_info_panel]:
 		if panel != null:
 			panel.add_theme_stylebox_override("panel", _skin_style(_skin_colour("#E8DEC3"), _skin_colour("#B89F6D"), 2, 6))
@@ -8370,6 +8435,7 @@ func _refresh_board() -> void:
 	var current_id := _current_player_id()
 	if phase == "playing" and players.has(current_id) and anim_queues.get(current_id, []).is_empty() and not _tile_step_busy.get(current_id, false) and not (_tile_scale_tween != null and _tile_scale_tween.is_valid() and _tile_scale_tween.is_running()):
 		_set_active_tile(int(players[current_id].get("position", -1)), false)
+	var corner_indices := _corner_tile_indices()
 	for i in tiles.size():
 		var tile: Dictionary = tiles[i]
 		var text := _tile_name(i)
@@ -8417,7 +8483,7 @@ func _refresh_board() -> void:
 					border = _skin_colour("#D9B86C")
 					width = 3
 				var tile_bg := Color.html("#F4EFE6") if (is_active or is_current_tile or is_pending_tile) else Color.html("#232B30")
-				var style := _skin_style(tile_bg, border, width, 10, shadow)
+				var style := _skin_style(tile_bg, border, width, 8, shadow)
 				# Этап 3D-объёма (базовый bevel): фаска, внутренняя/внешняя тень.
 				style.border_width_top = width + 1
 				style.border_width_left = width + 1
@@ -8425,8 +8491,8 @@ func _refresh_board() -> void:
 				style.border_width_right = width + 2
 				style.shadow_size = 10 if is_active else 6
 				style.shadow_offset = Vector2(2, 3)
-				if i in [0, 10, 20, 30]:
-					style.set_corner_radius_all(18)  # скруглённые угловые медальоны 1.25x
+				if i in corner_indices:
+					style.set_corner_radius_all(12)  # corner medallions, slightly larger
 				tile_panels[i].add_theme_stylebox_override("panel", style)
 				tile_labels[i].add_theme_color_override("font_color", Color.html("#231A10") if (is_active or is_current_tile) else Color.html("#C9D4D8"))
 				if i < tile_detail_labels.size():
@@ -8713,6 +8779,8 @@ func _refresh_sidebar() -> void:
 		for pill_i in range(4):
 			(hud_stat_labels[pill_i] as Label).text = _bidi(str(pill_texts[pill_i]))
 			(hud_stat_labels[pill_i] as Label).tooltip_text = _bidi("%s %d · %s %d/%d" % [_tr("capital_word"), _capital_of(current_id), _tr("lap_word"), int(hp2.get("laps", 0)), total_laps])
+	if hud_capital_label != null and players.has(current_id):
+		hud_capital_label.text = _bidi("%s %s · %s %d/%d" % [_tr("capital_word"), ConceptRules.format_money(_capital_of(current_id)), _tr("lap_word"), int(players[current_id].get("laps", 0)), total_laps])
 	if hud_counter_buttons.size() == 2 and players.has(current_id):
 		(hud_counter_buttons[0] as Button).text = str(_cards_of(current_id).size())
 		(hud_counter_buttons[1] as Button).text = str(_skills_text(current_id).split(",").size() if _skills_text(current_id) != "" else 0)
@@ -8728,7 +8796,7 @@ func _refresh_sidebar() -> void:
 		dice_face_a.set_value(int(last_dice[0]), face_bg, face_pip)
 		dice_face_b.set_value(int(last_dice[1]), face_bg, face_pip)
 	if business_pct_label != null:
-		business_pct_label.visible = last_business_shown
+		business_pct_label.visible = false  # result lives in journal/card, no lone % in hub
 		if last_business_shown:
 			business_pct_label.text = _bidi(_business_pct_text(last_business_pct))
 			var pct_colour := _adjust(Color.html("#2e7d32" if last_business_pct > 0 else ("#b91c1c" if last_business_pct < 0 else "#616161")))
@@ -8785,7 +8853,7 @@ func _rebuild_player_buttons(my_id: int, current_id: int) -> void:
 		tab.set_meta("peer_id", peer_id)
 		tab.toggle_mode = true
 		tab.set_pressed_no_signal(is_selected)
-		tab.custom_minimum_size = Vector2(112, 44)  # читаемый минимум, дальше прокрутка
+		tab.custom_minimum_size = Vector2(84, 44)  # читаемый минимум, дальше прокрутка
 		tab.visible = true
 		tab.disabled = false
 		tab.mouse_filter = Control.MOUSE_FILTER_STOP  # имя игрока — полноценная кнопка
@@ -8852,7 +8920,7 @@ func _make_central_dice_result() -> Button:
 	result.set_meta("square_dice", true)
 	result.set_meta("dice_result", true)
 	result.set_meta("accent_colour", "#2D5A43")
-	result.custom_minimum_size = Vector2(72, 72)
+	result.custom_minimum_size = Vector2(104, 104)
 	result.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	result.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	result.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -8860,14 +8928,14 @@ func _make_central_dice_result() -> Button:
 	var face_bg := _board_palette("bg_parchment")
 	var face_pip := _readable_on(face_bg)
 	var face := DiceFace.new()
-	face.position = Vector2(21.0, 5.0)
-	face.size = Vector2(30, 30)
+	face.position = Vector2(30.0, 8.0)
+	face.size = Vector2(44, 44)
 	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	face.set_value(int(last_dice[0]), face_bg, face_pip)
 	result.add_child(face)
 	var sum_label := _make_label("%d" % int(last_dice[0]), 17)
-	sum_label.position = Vector2(0, 38)
-	sum_label.size = Vector2(72, 30)
+	sum_label.position = Vector2(0, 56)
+	sum_label.size = Vector2(104, 36)
 	sum_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sum_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	sum_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -8888,57 +8956,22 @@ func _action_row(buttons: Array) -> void:
 		action_box.set_meta("dice_result_shown", true)
 		buttons = [_make_central_dice_result()] + buttons
 	# Квадратные кубики по центру, остальные действия симметрично по бокам.
-	if buttons.size() >= 2 and bool(buttons[0].get_meta("square_dice", false)):
+	if bool(buttons[0].get_meta("square_dice", false)):
+		# Large dice alone at centre of the ivory card; secondary actions
+		# live only in QuickActionsRow below the card (no duplicates).
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 16)
+		row.add_theme_constant_override("separation", 12)
 		row.alignment = BoxContainer.ALIGNMENT_CENTER
 		row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		var left := VBoxContainer.new()
-		left.add_theme_constant_override("separation", 12)
-		left.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		left.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		var right := VBoxContainer.new()
-		right.add_theme_constant_override("separation", 12)
-		right.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		right.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		row.add_child(left)
-		row.add_child(buttons[0])
-		row.add_child(right)
-		var side_count := mini(buttons.size() - 1, 4)
-		if side_count <= 2:
-			var spacer := Control.new()
-			spacer.custom_minimum_size = Vector2(150, 56)
-			left.add_child(spacer)
-		for i in range(1, side_count + 1):
-			var side_button: Button = buttons[i]
-			side_button.custom_minimum_size = Vector2(150, 56)  # компактно, текст без обрезки
-			side_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-			side_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			side_button.clip_text = false
-			side_button.autowrap_mode = TextServer.AUTOWRAP_WORD
-			side_button.add_theme_font_size_override("font_size", 13)
-			for state_name in ["normal", "hover", "pressed", "focus", "disabled"]:
-				var sb := side_button.get_theme_stylebox(state_name).duplicate() as StyleBoxFlat
-				if sb != null:
-					sb.content_margin_left = 30.0
-					sb.content_margin_right = 6.0
-					side_button.add_theme_stylebox_override(state_name, sb)
-			for btn_child in side_button.get_children():
-				if btn_child is TileIcon:
-					(btn_child as TileIcon).size = Vector2(22, 22)
-					(btn_child as TileIcon).position = Vector2(5, -11)
-			if side_count <= 2:
-				right.add_child(side_button)
-			else:
-				(left if i % 2 == 1 else right).add_child(side_button)
 		_style_button(buttons[0])
+		row.add_child(buttons[0])
 		action_box.add_child(row)
-		# Лишние действия (контракт/конец хода) — отдельной компактной строкой ниже.
-		for i in range(side_count + 1, buttons.size()):
+		for i in range(1, buttons.size()):
 			var extra_row := HBoxContainer.new()
+			extra_row.add_theme_constant_override("separation", 10)
 			extra_row.alignment = BoxContainer.ALIGNMENT_CENTER
 			var extra: Button = buttons[i]
-			extra.custom_minimum_size = Vector2(160, 48)
+			extra.custom_minimum_size = Vector2(180, 48)
 			extra.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 			extra.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			extra_row.add_child(extra)
@@ -9308,36 +9341,11 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		_style_button(roll)
 		_set_tooltip(roll, _tr("tip_roll"))
 		roll.pressed.connect(_on_roll_pressed)
-		roll.pivot_offset = Vector2(36, 36)
+		roll.pivot_offset = Vector2(52, 52)
 		var pulse := create_tween().set_loops()
 		pulse.tween_property(roll, "scale", Vector2(1.08, 1.08), 0.55).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		pulse.tween_property(roll, "scale", Vector2.ONE, 0.55).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		buttons.append(roll)
-		var trade := _make_button(_tr("short_trade"), 20, false, "trade", _tr("tip_trade"))
-		trade.set_meta("accent_colour", "#2B5B84")
-		_style_button(trade)
-		_set_tooltip(trade, _tr("tip_trade"))
-		trade.pressed.connect(_open_trade_overlay)
-		buttons.append(trade)
-		var donate := _make_button(_tr("short_donate"), 20, false, "charity", _tr("tip_donate"))
-		donate.set_meta("accent_colour", "#B8532A")
-		_style_button(donate)
-		_set_tooltip(donate, _tr("tip_donate"))
-		donate.pressed.connect(_open_donate_overlay)
-		buttons.append(donate)
-		var cards_button := _make_button(_tr("short_cards"), 20, false, "briefcase", _tr("tip_cards"))
-		cards_button.set_meta("accent_colour", "#E8DEC3")
-		_style_button(cards_button)
-		_set_tooltip(cards_button, _tr("tip_cards"))
-		cards_button.pressed.connect(_open_cards_overlay)
-		buttons.append(cards_button)
-		if _ability_action_available(my_id):
-			var ability_button := _make_button(_tr("choose_profession") if _ability_track(my_id) == "profession" else _tr("choose_skill"), 20, false, "points", _tr("tip_ability"))
-			ability_button.set_meta("accent_colour", "#D9B86C")
-			_style_button(ability_button)
-			_set_tooltip(ability_button, _tr("tip_ability"))
-			ability_button.pressed.connect(_open_ability_overlay)
-			buttons.append(ability_button)
 		if players.has(my_id) and int(players[my_id].get("employer", 0)) != 0:
 			var mutual_button := _make_button(_tr("contract_end_mutual"), 20, false, "contract", _tr("tip_long_press"))
 			mutual_button.pressed.connect(_on_contract_end_offer_pressed.bind(my_id))
@@ -9361,29 +9369,7 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		var end_button := _make_button(_tr("short_end"), 20, true, "check", _tr("tip_end"))
 		_set_tooltip(end_button, _tr("tip_end"))
 		end_button.pressed.connect(_on_end_turn_pressed)
-		var trade2 := _make_button(_tr("short_trade"), 20, false, "trade", _tr("tip_trade"))
-		trade2.set_meta("accent_colour", "#388BFD")
-		_style_button(trade2)
-		_set_tooltip(trade2, _tr("tip_trade"))
-		trade2.pressed.connect(_open_trade_overlay)
-		var donate2 := _make_button(_tr("short_donate"), 20, false, "charity", _tr("tip_donate"))
-		donate2.set_meta("accent_colour", "#D9531E")
-		_style_button(donate2)
-		_set_tooltip(donate2, _tr("tip_donate"))
-		donate2.pressed.connect(_open_donate_overlay)
-		var cards_button2 := _make_button(_tr("short_cards"), 20, false, "briefcase", _tr("tip_cards"))
-		cards_button2.set_meta("accent_colour", "#E8DEC3")
-		_style_button(cards_button2)
-		_set_tooltip(cards_button2, _tr("tip_cards"))
-		cards_button2.pressed.connect(_open_cards_overlay)
-		var after_buttons: Array = [trade2, donate2, cards_button2]
-		if _ability_action_available(my_id):
-			var ability_button2 := _make_button(_tr("choose_profession") if _ability_track(my_id) == "profession" else _tr("choose_skill"), 20, false, "points", _tr("tip_ability"))
-			ability_button2.set_meta("accent_colour", "#D9B86C")
-			_style_button(ability_button2)
-			_set_tooltip(ability_button2, _tr("tip_ability"))
-			ability_button2.pressed.connect(_open_ability_overlay)
-			after_buttons.append(ability_button2)
+		var after_buttons: Array = []
 		if players.has(my_id) and int(players[my_id].get("employer", 0)) != 0:
 			var mutual_button2 := _make_button(_tr("contract_end_mutual"), 20, false, "contract", _tr("tip_long_press"))
 			mutual_button2.pressed.connect(_on_contract_end_offer_pressed.bind(my_id))
