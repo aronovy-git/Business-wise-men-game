@@ -11329,7 +11329,7 @@ func _host_roll(peer_id: int) -> void:
 	if raw_position >= tiles.size():
 		_log_lap_override = clampi(int(players[peer_id]["laps"]) + 1, 1, maxi(total_laps, 1))
 		players[peer_id]["laps"] = int(players[peer_id]["laps"]) + 1
-		var start_bonus := _rand_int_range(_cfg_int("pass_start_bonus_min", 220), _cfg_int("pass_start_bonus_max", 300), _cfg_int("pass_start_bonus", PASS_START_BONUS))
+		var start_bonus := randi_range(12000, 15000) # israel_ils salary
 		_add_money(peer_id, start_bonus, "money_start_in")
 		_add_points(peer_id, _cfg_int("pass_start_morality", 2), "start")
 		_add_joy(peer_id, 5, "lap")
@@ -11472,7 +11472,7 @@ func _resolve_loss_tile(peer_id: int, tile_index: int) -> Dictionary:
 		return {"loss": 0, "paid": 0, "cut": 0, "recipient": MUNICIPALITY, "reason": "shield", "shield_roll": shield_roll}
 	var coeff := _player_coefficient(peer_id)
 	var rolled_loss_base := _rand_money(int(tile.get("loss", 0)))
-	var loss := clampi(int(round(float(rolled_loss_base) / coeff)), _cfg_int("penalty_tile_min", 10), _cfg_int("penalty_tile_max", 25))
+	var loss := clampi(int(round(float(rolled_loss_base) / coeff)), 200, 3500)
 	var profession := str(tile.get("loss_profession", ""))
 	var payment := _penalty_recipient(peer_id, profession) if profession != "" else {"recipient": BANK_EMPLOYER, "reason": "bank", "holders": []}
 	var recipient := int(payment["recipient"])
@@ -12542,7 +12542,7 @@ func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -
 	if not sim_fast:
 		_logger().debug("DECISION", "player=%d action=donate amount=%d reason=%s" % [peer_id, cash + share_value, "high_cash_reserve" if int(players[peer_id].get("money", 0)) > 1200 else "wisdom_gain"])
 	var total_value := cash + share_value
-	var points_value := cash + int(floor(float(share_value) * 0.7))
+	var points_value := int(cash / 100) + int(floor(float(share_value) * 0.7 / 100.0))
 	var points_gain := _spiritual_gain(peer_id, _donate_points_for_value(points_value, true, peer_id))  # п.5
 	if _card_active(peer_id, "generous_hand"):
 		points_gain += 2

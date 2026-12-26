@@ -1,0 +1,28 @@
+{
+  "default": "israel_ils",
+  "presets": {
+    "israel_ils": {
+      "country": "Israel",
+      "currency": "ILS",
+      "symbol": "₪",
+      "salary_min": 12000,
+      "salary_max": 15000,
+      "enterprise_min": 50000,
+      "enterprise_max": 505000,
+      "small_expense_min": 200,
+      "small_expense_max": 3500,
+      "starts": {
+        "sage": {
+          "morality": 20,
+          "money": 5000,
+          "joy": 10
+        },
+        "businessman": {
+          "morality": 2,
+          "money": 80000,
+          "joy": 0
+        }
+      }
+    }
+  }
+}

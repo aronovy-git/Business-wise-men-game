@@ -210,6 +210,12 @@ static func get_tiles() -> Array:
 		_ent("Ювелирная маст.", 200, 1200, "ремесло", "#c39bd3"),            # 38
 		_ent("Старый город", 200, 1200, "культура", "#f0a35e"),                   # 39
 	]
+	for tile in result:
+		if str(tile.get("type", "")) == "enterprise":
+			tile["value"] = 50000 + (int(tile["value"]) - 500) * 650
+			tile["stake"] = int(tile["value"]) / 10
+		elif str(tile.get("type", "")) == "loss":
+			tile["loss"] = int(tile["loss"]) * 75
 	for index in EVENT_MAP.keys():
 		result[index]["skill"] = str(EVENT_MAP[index][0])
 		result[index]["event"] = str(EVENT_MAP[index][1])
