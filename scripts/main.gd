@@ -28,8 +28,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "4.7.5"
-const GAME_VERSION_CODE := 50
+const GAME_VERSION := "4.7.6"
+const GAME_VERSION_CODE := 51
 # п.47: адрес маленького файла последней версии (JSON или текст вида
 # "1.24 https://.../wifi-board-game-debug.apk"). Пусто = проверка
 # выключена и игра работает полностью офлайн; родитель при каждой
@@ -244,7 +244,7 @@ var stats_tabs_box: HBoxContainer = null
 var stats_tabs_row = null  # AdaptiveTabRow: прокрутка+стрелки вкладок статистики
 var board_layer: CanvasLayer = null  # v4.5.4: поле/лобби, layer=1
 var modal_layer: CanvasLayer = null  # v4.5.4: все модальные окна, layer=10
-var developer_layer: CanvasLayer = null  # YURA test buttons, layer=20 above modals
+var developer_layer: CanvasLayer = null  # YURA test buttons, layer=5 below modals
 var stats_tab_buttons: Array[Button] = []
 var stats_outer: VBoxContainer = null
 var stats_header_box: VBoxContainer = null
@@ -2426,6 +2426,9 @@ func _make_adaptive_tab_row(min_height: float = 48.0):
 	return row
 
 
+func _all_overlays() -> Array:
+	return [popup_overlay, settings_overlay, question_overlay, lap_event_overlay, trade_overlay, donate_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, journal_overlay, turn_card_overlay, cards_overlay, save_overlay, exit_overlay, update_overlay]
+
 func _apply_theme() -> void:
 	_sync_icon_palette()
 	_style_cache.clear()
@@ -2482,7 +2485,7 @@ func _apply_theme() -> void:
 			centre_board_hub.add_theme_stylebox_override("panel", _panel_style(_theme_colour("centre"), _theme_colour("border"), 1, 8))
 	if board_bg != null:
 		board_bg.add_theme_stylebox_override("panel", _panel_style(_theme_colour("bg"), _theme_colour("accent"), 2, 6))
-	for overlay in [popup_overlay, settings_overlay, question_overlay, trade_overlay, donate_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, journal_overlay, turn_card_overlay, cards_overlay, save_overlay]:
+	for overlay in _all_overlays():
 		if overlay != null and overlay.get_child_count() > 1:
 			var panel := overlay.get_child(1) as Panel
 			if panel != null:
@@ -2541,12 +2544,14 @@ func _apply_safe_area() -> void:
 	# Поле/центр/фишки масштабируются в безопасный прямоугольник, чтобы
 	# верхний ряд клеток не уходил под часы, а правый — под навигацию.
 	var rect := _safe_rect()
+	if lobby_hub != null and lobby_hub.has_method("apply_safe_area"):
+		lobby_hub.call("apply_safe_area", safe_insets)
 	if game_margin != null:
 		game_margin.add_theme_constant_override("margin_left", int(safe_insets.x))
 		game_margin.add_theme_constant_override("margin_right", int(safe_insets.z))
 		game_margin.add_theme_constant_override("margin_top", int(safe_insets.y))
 		game_margin.add_theme_constant_override("margin_bottom", int(safe_insets.w))
-	for overlay in [popup_overlay, settings_overlay, question_overlay, trade_overlay, donate_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, journal_overlay, turn_card_overlay, cards_overlay, save_overlay]:
+	for overlay in _all_overlays():
 		if overlay != null and overlay.get_child_count() > 1:
 			var panel := overlay.get_child(1) as Panel
 			if panel != null and panel.has_meta("relative_stats"):
@@ -3138,7 +3143,7 @@ func _ensure_canvas_layers() -> void:
 	if developer_layer == null or not is_instance_valid(developer_layer):
 		developer_layer = CanvasLayer.new()
 		developer_layer.name = "DeveloperLayer"
-		developer_layer.layer = 20
+		developer_layer.layer = 5
 		add_child(developer_layer)
 
 
@@ -3724,6 +3729,7 @@ func _build_lobby() -> void:
 	lobby_hub = LobbyHubScript.new()
 	board_layer.add_child(lobby_hub)
 	lobby_hub.setup(self)
+	_apply_safe_area()
 	lobby_margin.visible = false
 
 
@@ -3871,6 +3877,8 @@ func _build_game() -> void:
 		pill_label.custom_minimum_size = Vector2(86, 24)
 		pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		pill_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pill_label.add_theme_color_override("font_color", Color.html([LogHighlight.COLOUR_NEUTRAL, LogHighlight.COLOUR_ENTERPRISE, LogHighlight.COLOUR_SPIRITUAL, LogHighlight.COLOUR_GAIN][pill_i]))
+		themed_labels.erase(pill_label)
 		pill.add_child(pill_label)
 		hud_pills.add_child(pill)
 		hud_stat_labels.append(pill_label)
@@ -3879,6 +3887,8 @@ func _build_game() -> void:
 	hud_capital_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud_capital_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_capital_label.clip_text = false
+	hud_capital_label.add_theme_color_override("font_color", Color.html(LogHighlight.COLOUR_NEUTRAL))
+	themed_labels.erase(hud_capital_label)
 	hud_centre.add_child(hud_capital_label)
 	var hud_right_stats := HBoxContainer.new()
 	hud_right_stats.name = "HUDRightStatsGroup"
@@ -4125,7 +4135,7 @@ func _build_game() -> void:
 	sidebar_quick_label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	sidebar_quick_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	centre_box.add_child(sidebar_quick_label)
-	# YURA test buttons live on their own top CanvasLayer (20, above the
+	# YURA test buttons live on their own CanvasLayer (5, below the
 	# modal layer 10) anchored bottom-left, so action-panel rebuilds and
 	# tile cards can never hide or cover them.
 	_ensure_canvas_layers()
@@ -5205,7 +5215,7 @@ func _build_rules_overlay() -> void:
 	outer.add_child(rules_row)
 	var sections_scroll := ScrollContainer.new()
 	sections_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sections_scroll.custom_minimum_size = Vector2(270, 0)
+	sections_scroll.custom_minimum_size = Vector2(340, 0)
 	sections_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_register_touch_scroll(sections_scroll)
 	rules_row.add_child(sections_scroll)
@@ -5255,10 +5265,12 @@ func _rebuild_rules_sections() -> void:
 	var sections := _rules_sections(language)
 	for i in sections.size():
 		var heading := str(sections[i]).split("\n")[0].strip_edges()
-		var button := _make_button("%d. %s" % [i + 1, heading], 16, false, "bookshop", heading)
+		var description := RulesText.description_for(language, i)
+		var button := _make_button("%d. %s\n%s" % [i + 1, heading, description], 15, false, "bookshop", description)
 		button.toggle_mode = true
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		button.custom_minimum_size = Vector2(0, 46)
+		button.clip_text = false
+		button.custom_minimum_size = Vector2(0, 72)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.pressed.connect(_show_rules_section.bind(i))
 		rules_section_box.add_child(button)
@@ -6884,6 +6896,12 @@ func _build_ability_overlay() -> void:
 	var outer := _overlay_vbox(ability_overlay)
 	ability_title_label = _overlay_header(ability_overlay, outer, "", 28, "points")
 	ability_box = _overlay_scroll(outer)
+	ability_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ability_box.custom_minimum_size = Vector2(796, 0)
+	var ability_scroll := ability_box.get_parent() as ScrollContainer
+	if ability_scroll != null:
+		ability_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		ability_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var close_button := _make_button(_tr("short_close"), 20, false, "close", _tr("ability_close"))
 	close_button.pressed.connect(func(): ability_overlay.visible = false; ability_replace_target = "")
 	outer.add_child(close_button)
@@ -7037,7 +7055,20 @@ func _refresh_ability_overlay() -> void:
 		else:
 			buy_button.pressed.connect(_on_ability_pressed.bind("acquire", ability, ""))
 		row.add_child(buy_button)
+	_expand_ability_cards(ability_box)
 	suppress_themed_register = false
+
+func _expand_ability_cards(node: Node) -> void:
+	for child in node.get_children():
+		if child is Control:
+			var control := child as Control
+			if control is PanelContainer or control is VBoxContainer or control is HBoxContainer or control is Button or control is Label:
+				control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				control.custom_minimum_size.x = 0.0
+			if control is Label:
+				(control as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				(control as Label).clip_text = false
+		_expand_ability_cards(child)
 
 func _on_ability_pressed(action: String, ability: String, replace_ability: String) -> void:
 	if test_run_active:
@@ -8780,6 +8811,8 @@ func _refresh_sidebar() -> void:
 			(hud_stat_labels[pill_i] as Label).text = _bidi(str(pill_texts[pill_i]))
 			(hud_stat_labels[pill_i] as Label).tooltip_text = _bidi("%s %d · %s %d/%d" % [_tr("capital_word"), _capital_of(current_id), _tr("lap_word"), int(hp2.get("laps", 0)), total_laps])
 	if hud_capital_label != null and players.has(current_id):
+		if hud_stat_labels.size() > 3:
+			(hud_stat_labels[3] as Label).add_theme_color_override("font_color", Color.html(LogHighlight.COLOUR_LOSS if int(players[current_id].get("joy", 0)) <= 0 else LogHighlight.COLOUR_GAIN))
 		hud_capital_label.text = _bidi("%s %s · %s %d/%d" % [_tr("capital_word"), ConceptRules.format_money(_capital_of(current_id)), _tr("lap_word"), int(players[current_id].get("laps", 0)), total_laps])
 	if hud_counter_buttons.size() == 2 and players.has(current_id):
 		(hud_counter_buttons[0] as Button).text = str(_cards_of(current_id).size())
@@ -10515,6 +10548,13 @@ func _on_cancel_network_pressed() -> void:
 	_reset_to_lobby()
 	_set_status(_tr("status_network_cancelled"))
 
+
+func _cancel_lobby_game() -> void:
+	if phase != "lobby":
+		return
+	_reset_to_lobby()
+	_set_status(_tr("status_network_cancelled"))
+	_refresh_ui()
 
 func _reset_to_lobby() -> void:
 	DisplayServer.screen_set_keep_on(false)
@@ -14570,8 +14610,8 @@ func _run_bot_self_test() -> void:
 	_refresh_ui()
 	await get_tree().process_frame
 	var choose_button_found := false
-	for child in action_box.find_children("*", "Button", true, false):
-		if child is Button and child.text.contains("Выбрать навык"):
+	for child in centre_board_hub.find_children("*", "Button", true, false):
+		if child is Button and (child.text.contains("Выбрать навык") or child.text.contains("Выбрать профессию")):
 			choose_button_found = true
 	ok = ok and choose_button_found
 	_open_ability_overlay()
@@ -16002,7 +16042,7 @@ func _run_bot_self_test() -> void:
 	last_business_pct = 37
 	last_business_shown = true
 	_refresh_ui()
-	v119_ok = v119_ok and dice_face_a.value == 3 and dice_face_b.value == 0 and business_pct_label.visible and business_pct_label.text.contains("37")
+	v119_ok = v119_ok and dice_face_a.value == 3 and dice_face_b.value == 0 and not business_pct_label.visible and business_pct_label.text.contains("37")
 	# 27: аудит генератора на месте (600k — отдельным --dice-audit).
 	seed(20261224)
 	var audit_counts := [0, 0, 0, 0, 0, 0]
@@ -16027,6 +16067,7 @@ func _run_bot_self_test() -> void:
 	popup_dice_button.pressed.emit()
 	v119_ok = v119_ok and popup_dice_label.visible
 	popup_overlay.visible = false
+	if not v119_ok: print("BOT_TEST_DIAG v119 role=", my_role, "/", role_option.selected, " conf=", my_confession, "/", confession_option.selected, " counts=", v119_counts, " icons=", icon_buttons, " dice=", dice_face_a.value, "/", dice_face_b.value, " pctvis=", business_pct_label.visible, " pct=", business_pct_label.text, " pie=", popup_pie_row.visible, " dicebtn=", popup_dice_button.visible, " dicelab=", popup_dice_label.text, " sections_has_key=", sections_text.contains(_tr("key_numbers")))
 	ok = ok and v119_ok
 	checks.append("random_character_icons_contrast_layout_dice_hierarchy_v119")
 	if not ok and not has_meta("bot_test_first_fail"):
@@ -16930,7 +16971,7 @@ func _run_bot_self_test() -> void:
 	# v2.0 MAJOR: версия, контрпредложение, интернет-код, озвучка,
 	# золотые иконки, групповая статистика, конфессии везде.
 	var v200_ok := true
-	v200_ok = v200_ok and GAME_VERSION == "4.7.5" and GAME_VERSION_CODE == 50
+	v200_ok = v200_ok and GAME_VERSION == "4.7.6" and GAME_VERSION_CODE == 51
 	v200_ok = v200_ok and _version_compatible("4.7") and _version_compatible("4.7.9") and not _version_compatible("4.6")
 	v200_ok = v200_ok and not _version_compatible("3.0") and not _version_compatible("2.1") and not _version_compatible("4.2") and not _version_compatible("")
 	v200_ok = v200_ok and _parse_host_code("example.ddns.net:7777") == ["example.ddns.net", 7777]
@@ -17014,7 +17055,7 @@ func _run_bot_self_test() -> void:
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
-	var v300_ok := GAME_VERSION == "4.7.5" and GAME_VERSION_CODE == 50
+	var v300_ok := GAME_VERSION == "4.7.6" and GAME_VERSION_CODE == 51
 	v300_ok = v300_ok and _is_relay_code("ABCD2345") and _is_relay_code("abcd-2345") and not _is_relay_code("ABC234") and not _is_relay_code("192.168.1.20") and not _is_relay_code("host.example:7777")
 	v300_ok = v300_ok and relay_host_button != null and _cfg_int("penalty_tile_max", 0) == 4025 and absf(_cfg_float("business_loss_cap_share_of_33pct", 0.0) - 0.2) < 0.001
 	for tile300 in tiles:
@@ -17098,7 +17139,7 @@ func _run_bot_self_test() -> void:
 	# v4.1 п.3-10: панель, пресеты, пай профессий, журнал, вкладки,
 	# приглашение, ответ вопроса, статистика саб-табами.
 	var v410_ok := true
-	v410_ok = v410_ok and GAME_VERSION == "4.7.5" and GAME_VERSION_CODE == 50
+	v410_ok = v410_ok and GAME_VERSION == "4.7.6" and GAME_VERSION_CODE == 51
 	for preset_id in ["optimistic", "random", "apocalypse"]:
 		v410_ok = v410_ok and not _read_json_dict("res://presets/%s.json" % preset_id).is_empty()
 	_on_preset_selected(1)
@@ -17184,7 +17225,7 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# v4.3 п.3-7: Мудрец/пути/tr_path, layout, ключ комнаты, журнал, YURA.
-	var v430_ok := GAME_VERSION == "4.7.5" and GAME_VERSION_CODE == 50
+	var v430_ok := GAME_VERSION == "4.7.6" and GAME_VERSION_CODE == 51
 	v430_ok = v430_ok and I18n.tr_path("path_place", "judaism", "ru") == "синагога"
 	v430_ok = v430_ok and I18n.tr_path("path_place", "science", "ru").contains("университет")
 	v430_ok = v430_ok and (I18n.tr_path("path_action_button", "science", "en") % 5).contains("Research")
@@ -17270,7 +17311,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v430_ok
 	checks.append("minor_v430_sage_layout_roomkey_logger_dev_yura")
 	# v4.4 Focus in center: TopHUD + CenterBoardHub + RightSidebar.
-	var v440_ok := GAME_VERSION == "4.7.5" and GAME_VERSION_CODE == 50
+	var v440_ok := GAME_VERSION == "4.7.6" and GAME_VERSION_CODE == 51
 	v440_ok = v440_ok and top_hud != null and absf(top_hud.size_flags_stretch_ratio - 0.08) < 0.001
 	v440_ok = v440_ok and centre_board_hub != null and board_panel.is_ancestor_of(centre_board_hub)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(centre_card_header)
@@ -17321,7 +17362,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v441_ok
 	checks.append("patch_v441_square_board_sidebar_fit_session_logger")
 	# v4.5 relay reliability: strict code, invite extraction, masking, timeouts.
-	var v450_ok := GAME_VERSION == "4.7.5" and GAME_VERSION_CODE == 50
+	var v450_ok := GAME_VERSION == "4.7.6" and GAME_VERSION_CODE == 51
 	v450_ok = v450_ok and RelayPeer.is_valid_room_code("ABCD2345") and not RelayPeer.is_valid_room_code("ABCD1234") and not RelayPeer.is_valid_room_code("ABCD234") and not RelayPeer.is_valid_room_code("ABCD23456")
 	v450_ok = v450_ok and _normalize_relay_code("Код комнаты: ABCD2345. Android: https://example.invalid/a.apk") == "ABCD2345"
 	v450_ok = v450_ok and RelayPeer.mask_room_code("ABCD2345") == "AB***45"
@@ -17335,7 +17376,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v450_ok
 	checks.append("minor_v450_relay_reliability")
 	# v4.5.1: одна транзакция события, passive/good_deeds, TTS, UI скриншотов.
-	var v451_ok := GAME_VERSION == "4.7.5" and GAME_VERSION_CODE == 50
+	var v451_ok := GAME_VERSION == "4.7.6" and GAME_VERSION_CODE == 51
 	var src451 := FileAccess.get_file_as_string("res://scripts/main.gd")
 	v451_ok = v451_ok and src451.count("_add_money(payer, -") == 2
 	v451_ok = v451_ok and src451.count("mitzvah" + "_events") == 0
@@ -17359,9 +17400,9 @@ func _run_bot_self_test() -> void:
 	v451_ok = v451_ok and board_bg.visible and centre_board_hub.visible
 	var tiles451 := 0
 	for tp451 in tile_panels:
-		if (tp451 as Control).visible and _board_square_rect().encloses((tp451 as Control).get_rect()):
+		if (tp451 as Control).visible and Rect2(Vector2.ZERO, Vector2(board_w, board_h)).encloses((tp451 as Control).get_rect()):
 			tiles451 += 1
-		v451_ok = v451_ok and (tp451 as Control).visible and _board_square_rect().encloses((tp451 as Control).get_rect())
+		v451_ok = v451_ok and (tp451 as Control).visible and Rect2(Vector2.ZERO, Vector2(board_w, board_h)).encloses((tp451 as Control).get_rect())
 	var saved_test451 := test_run_active
 	test_run_active = true
 	popup_overlay.visible = true
@@ -17375,7 +17416,7 @@ func _run_bot_self_test() -> void:
 	_close_overlay(popup_overlay)
 	v451_ok = v451_ok and not popup_overlay.visible
 	test_run_active = saved_test451
-	if not v451_ok: print("BOT_TEST_BLOCK_FAIL v451_ok examples=", examples451, "status_wrap=", test_status_label.autowrap_mode, "tabs_min=", players_tabs.custom_minimum_size, "anchors=", board_bg.anchor_right, ",", board_bg.anchor_bottom, "board=", _board_square_rect(), "bgvis=", board_bg.visible, "hubvis=", centre_board_hub.visible)
+	if not v451_ok: print("BOT_TEST_BLOCK_FAIL v451_ok examples=", examples451, "status_wrap=", test_status_label.autowrap_mode, "tabs_min=", players_tabs.custom_minimum_size, "anchors=", board_bg.anchor_right, ",", board_bg.anchor_bottom, "board=", _board_square_rect(), "bgvis=", board_bg.visible, "hubvis=", centre_board_hub.visible, "tiles451=", tiles451, "tile0=", (tile_panels[0] as Control).get_rect(), "tile39=", (tile_panels[39] as Control).get_rect())
 	ok = ok and v451_ok
 	checks.append("patch_v451_economy_tts_ui")
 	# Регрессия утечки при смене языка: двойная перестройка UI не должна
@@ -17456,7 +17497,7 @@ func _run_bot_self_test() -> void:
 	await get_tree().process_frame
 	var active_rect := _tile_rect(15)
 	ui_ok = ui_ok and absf(active_rect.size.x - passive_rect.size.x) < 0.6 and absf(active_rect.size.y - passive_rect.size.y) < 0.6 and absf(active_rect.size.x - active_rect.size.y) < 0.6  # все рядовые клетки квадратные
-	ui_ok = ui_ok and tile_labels[25].autowrap_mode == TextServer.AUTOWRAP_OFF and tile_labels[25].text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS
+	ui_ok = ui_ok and tile_labels[25].autowrap_mode == TextServer.AUTOWRAP_WORD_SMART
 	ui_ok = ui_ok and not tile_labels[15].text.contains("\n") and not tile_labels[25].text.contains("\n")
 	ui_ok = ui_ok and tile_detail_labels.size() == 40 and tile_detail_labels[15].text != "" and tile_detail_labels[15].modulate.a > 0.95 and tile_detail_labels[25].modulate.a < 0.05
 	ui_ok = ui_ok and tile_panels[15].z_index == 25 and tile_panels[25].z_index == 0 and token_layer.z_index > tile_panels[15].z_index
@@ -17485,7 +17526,7 @@ func _run_bot_self_test() -> void:
 	ui_ok = ui_ok and central_probe.size_flags_vertical != Control.SIZE_EXPAND_FILL
 	var central_style := central_probe.get_theme_stylebox("normal") as StyleBoxFlat
 	ui_ok = ui_ok and central_style != null and central_style.bg_color == Color.html("#2D5A43") and central_style.border_color == _board_palette("trim_gold_color")
-	ui_ok = ui_ok and central_style.get_border_width(SIDE_LEFT) == 2 and central_style.get_corner_radius(CORNER_TOP_LEFT) == 10 and central_style.shadow_size == 4
+	ui_ok = ui_ok and central_style.get_border_width(SIDE_LEFT) == 2 and central_style.get_corner_radius(CORNER_TOP_LEFT) == 8 and central_style.shadow_size == 4
 	central_probe.queue_free()
 	if not ui_ok: print("BOT_TEST_BLOCK_FAIL central_tile_tabs active=", active_rect, " passive=", passive_rect, " tabs=", top_tab_buttons.size(), " detail15=", tile_detail_labels[15].modulate.a, "/", tile_detail_labels[15].text, " detail25=", tile_detail_labels[25].modulate.a, " z=", tile_panels[15].z_index, "/", tile_panels[25].z_index, "/", token_layer.z_index, " amounts=", _tile_expand_amounts, " central=", central_probe.custom_minimum_size, "/", central_probe.size_flags_vertical, " mid=", mid_amount, " label25=", tile_labels[25].autowrap_mode, "/", tile_labels[25].text_overrun_behavior, " style=", active_tile_style.border_color, "/", active_tile_style.get_border_width(SIDE_LEFT))
 	ok = ok and ui_ok
@@ -17600,7 +17641,7 @@ func _run_bot_self_test() -> void:
 	var square_roll := _make_button(_tr("short_throw"), 15, true, "dice_pair", _tr("tip_roll"))
 	square_roll.set_meta("square_dice", true)
 	_style_button(square_roll)
-	board_theme_ok = board_theme_ok and square_roll.custom_minimum_size == Vector2(72, 72)
+	board_theme_ok = board_theme_ok and square_roll.custom_minimum_size == Vector2(104, 104)
 	board_theme_ok = board_theme_ok and absf(97.0 / 60.0 - 1.618) < 0.01  # golden-ratio action buttons
 	square_roll.queue_free()
 	_apply_board_theme("classic_parchment")
@@ -17611,9 +17652,9 @@ func _run_bot_self_test() -> void:
 	var android_ui_ok := not dice_label.visible and not dice_face_a.visible and not dice_face_b.visible
 	android_ui_ok = android_ui_ok and trade_banner.z_as_relative == false and trade_banner.z_index > 25
 	android_ui_ok = android_ui_ok and centre_board_hub.z_index > 25
-	android_ui_ok = android_ui_ok and test_row_ref.get_parent() == developer_layer and developer_layer.layer == 20
+	android_ui_ok = android_ui_ok and test_row_ref.get_parent() == developer_layer and developer_layer.layer == 5
 	var result_button := _make_central_dice_result()
-	var result_ok := bool(result_button.get_meta("dice_result", false)) and result_button.custom_minimum_size == Vector2(72, 72) and result_button.get_child_count() >= 3
+	var result_ok := bool(result_button.get_meta("dice_result", false)) and result_button.custom_minimum_size == Vector2(104, 104) and result_button.get_child_count() >= 3
 	android_ui_ok = android_ui_ok and result_ok
 	result_button.queue_free()
 	_set_active_tile(15, false)

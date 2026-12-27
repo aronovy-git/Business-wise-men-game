@@ -34,6 +34,7 @@ const STRINGS := {
 	"lobby_network_extra": ["Доп. настройки сети", "הגדרות רשת נוספות", "Extra network settings"],
 	"lobby_port": ["Порт", "פורט", "Port"],
 	"lobby_password": ["Пароль", "סיסמה", "Password"],
+	"lobby_cancel_game": ["Отменить игру", "בטל משחק", "Cancel game"],
 	"lobby_start_party": ["НАЧАТЬ ПАРТИЮ", "התחל משחק", "START GAME"],
 	"lobby_available_games": ["Доступные игры в локальной сети", "משחקים זמינים ברשת המקומית", "Available local games"],
 	"lobby_no_games": ["Комнаты пока не найдены. Введите IP вручную.", "לא נמצאו חדרים עדיין. הזינו IP ידנית.", "No rooms found yet. Enter an IP manually."],

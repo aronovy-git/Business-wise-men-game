@@ -6,22 +6,22 @@ extends RefCounted
 
 const RULES := {
 "ru": """ЦЕЛЬ ИГРЫ
-Побеждает игрок с наибольшим количеством мудрости. Деньги и акции решают только при равенстве очков. Партия длится 3, 5 или 10 кругов и заканчивается в конце раунда, в котором первый игрок завершил последний круг, поэтому все делают одинаковое число ходов.
+Побеждает наибольший итоговый счёт: капитал / 1000 + мораль × 2.2 + кайф × 1.2. Мораль ограничена диапазоном 0–60. Партия длится 3, 5 или 10 кругов и заканчивается в конце раунда, в котором первый игрок завершил последний круг, поэтому все делают одинаковое число ходов.
 
 РОЛИ И СТАРТ
-Мудрец получает +1 дополнительное очко за верный ответ и выбирает духовные навыки. Бизнесмен получает +50% к прибыли бизнеса (не к убытку) и выбирает профессии. В лобби каждый игрок также выбирает конфессию (духовный путь): иудаизм, ислам, христианство или наука (наука). Конфессия определяет верхнего духовного наставника (цадик, имам, священник или академик), набор вопросов заповеди и события наставника (синагога, мечеть, церковь или научный клуб, совет и благословение наставника). Остальные навыки — шохет, моэль, софер, кантор и учитель — доступны всем независимо от конфессии. Равный старт: общий бюджет 2400, курс 1 мудрость = 15 монет; Мудрец мудрость 18–30 и меньше денег, Бизнесмен мудрость 0–8 и больше денег. Прохождение СТАРТА: 220–300 монет и +2 мудрости, дивиденды и выбор десятины.
+Мудрец стартует с 14 000 ₪, моралью 18 и кайфом 6. Бизнесмен стартует с 42 000 ₪, моралью 4 и кайфом 6. В лобби каждый выбирает роль и путь: иудаизм, ислам, христианство или наука; путь определяет вопросы, названия и события. Прохождение СТАРТА даёт зарплату 13 500 ₪, +5 кайфа, дивиденды и выбор десятины; со 2-го круга с вероятностью 70% может произойти событие начала круга.
 
 ХОД И ПОЛЕ
-Бросьте два кубика и пройдите выпавшее число клеток. На поле 40 клеток: 20 предприятий, 10 убыточных и 10 клеток только заповедей, включая СТАРТ. В свой ход до или после броска можно обмениваться акциями и жертвовать. Нажатие на клетку открывает её карточку, нажатие на игрока — его карточку.
+Бросьте один кубик 1d6 и пройдите выпавшее число клеток: кубик движения не определяет успех действия. На поле 40 одинаковых квадратных клеток по адаптивному прямоугольному периметру: 20 предприятий, 10 штрафных и 10 духовных/добрых, включая СТАРТ. После обязательных эффектов клетки выберите одно из трёх действий: Бизнес, Учёба или Удовольствие. Недоступные кнопки остаются видимыми серыми.
 
 ПОКУПКА АКЦИЙ ПРИ ПОПАДАНИИ НА ПРЕДПРИЯТИЕ
 Попав на предприятие, сначала идут переговоры об акциях: вы предлагаете купить до одной трети (33%) предприятия, но не больше свободной части и не дороже имеющихся денег; в минус покупкой уйти нельзя. У каждого предприятия моральный профиль от −100 до +100: школа, детский сад, аптека и книжный тянутся к праведным, кафе, рынок, торговый центр и гостиница — к бизнесменам и грешным, банк, почта и мастерская около нейтрали. Ваш рейтинг зависит от роли и относительного положения по очкам среди игроков. Предприятие никогда не предлагает частично лучше, чем вы просили: оно либо принимает как просили по рыночной цене, либо пропорционально уменьшает количество по рыночной цене, либо предлагает то же количество по случайной более высокой цене, либо отказывает. Контрпредложение можно принять или уйти. Супер-грешному в аптеке откажут или заломают цену, а в кафе продадут охотно. Профиль и совпадение видны в окне переговоров и карточке предприятия. За 2–3 попадания на одно предприятие реально собрать больше 50% и стать хозяином. Затем выбирается действие: Заповедь или Бизнес. После хода открывается карточка его итога: стрелки листают ходы, «Дальше» закрывает (в ручном режиме — только она).
 
-ЗАПОВЕДЬ
-На предприятии верный ответ даёт +5 очков, Мудрецу +6, неверный +1. На клетке только заповедей верный ответ даёт +6, Мудрецу +7. С вероятностью 35% вместо вопроса происходит событие: +6 очков, но плата владельцу нужного навыка — учитель 55, кантор 60, шохет 70, софер 75, цадик/имам/священник 85, моэль 100 монет. Вопросы задаются по набору конфессии игрока (по 36 вопросов у каждой конфессии). Исполнитель получает +2 очка.
+УЧЁБА
+Кнопка «Учёба» открывает вопрос по выбранному пути. Верный ответ даёт +1 морали, на духовной клетке +2; кайф уменьшается на 10. При кайфе 0 или ниже Учёба и Бизнес заблокированы: сначала восстановите кайф отдыхом или добрым делом.
 
-БИЗНЕС
-Результат бизнеса — случайный процент ставки от −35% до +110% (например +37% или −52%), умноженный на коэффициент праведности. Прибыль не-хозяина: 60% деньгами и 40% акциями этого предприятия (сверх свободной части акций — деньгами); убыток платится деньгами и ограничен сверху пятой частью стоимости 33% акций этого предприятия. При выборе бизнеса с вероятностью 25% сначала событие услуги: плата около 80% базовой (водитель ~56, торговец ~63, повар ~70, строитель ~77, врач ~81, банкир ~84 монеты, разброс ±20%); плательщик получает 1–3 очка, исполнитель 2/3/4 по уровню, затем бизнес продолжается. Хозяин не заказывает услугу на своём предприятии, а его процент берётся по модулю — бизнес всегда в плюс и прибыль деньгами.
+БИЗНЕС И УДОВОЛЬСТВИЕ: ВТОРОЙ БРОСОК
+После выбора «Бизнес» или «Удовольствие» игрок сам бросает второй 1d6 в карточке. Успех — 4–6, неудача — 1–3. Бизнес: успех +1 725 ₪ и +6 кайфа, неудача −575 ₪ и −12 кайфа. Удовольствие на предприятии: успех даёт +25 кайфа при чистом расходе 625 ₪, неудача −5 кайфа при расходе 1 200 ₪; вне предприятия отдых стоит 1 200 ₪ и даёт +25 кайфа. Если денег на отдых не хватает, бесплатный базовый отдых даёт +15 кайфа, чтобы не было тупика. При кайфе ниже 0 доход умножается на 0.65, при кайфе 15 и выше — на 1.15; каждый круг кайф уменьшается на 2.
 
 АКЦИИ, ДИВИДЕНДЫ И ХОЗЯИН
 В конце круга дивиденды равны 10% текущей стоимости ваших акций. Владелец больше 50% — хозяин: прибыль на своём предприятии получает деньгами, бизнес там всегда прибыльный (процент берётся по модулю), испытания и услуги там нет. Акциями можно обмениваться в свой ход с доплатой деньгами; второй игрок принимает или отклоняет обмен.
@@ -29,8 +29,8 @@ const RULES := {
 ПЕРЕОЦЕНКА ПРЕДПРИЯТИЙ
 Когда все активные игроки завершили очередной круг, цены предприятий меняются примерно на −20%…+20%, но общая стоимость всех предприятий не меняется: стоимость перераспределяется между ними. Доли в процентах не меняются, стоимость акций и дивиденды считаются по новым ценам. Изменения записаны в журнале круга.
 
-УБЫТОЧНЫЕ КЛЕТКИ И КОЭФФИЦИЕНТ
-Потеря штрафной клетки 10–25 монет: базовая сумма делится на коэффициент праведности, итог всегда в пределах 10–25, на порядок меньше стоимости 33% акций предприятия. Половину фактического платежа получает владелец профессии клетки: больница и лечение — врач, тюрьма и судебный иск — адвокат, ремонт, пожар и потоп — строитель, авария — водитель, штраф и налоговая — банкир. Если владельцев профессии несколько, получателя выбирает розыгрыш; если профессии ни у кого нет, вся сумма уходит в муниципалитет; если единственный владелец профессии — сам плательщик, его половина не платится. Общая потеря плательщика иначе не меняется. Тюрьма дополнительно пропускает следующий ход. В больнице с вероятностью 45% вместо потери событие брит-мила, нужен моэль; тогда дохода профессии штрафной клетки нет. Коэффициент относительный: сравниваются очки всех игроков, среднее даёт 1,0, лидер выше, отстающий ниже (нормальное распределение, от 0,5 до 2,0; все равны — у всех 1,0). Место среди игроков, среднее и рейтинг видны в карточке игрока. Очки не ниже −50.
+ШТРАФНЫЕ КЛЕТКИ И ДУХОВНЫЙ ЩИТ
+На штрафной клетке сначала бросается защитный 1d6. Штраф отменяется, если выпало не больше порога по морали: 0–9 → 1, 10–19 → 2, 20–29 → 3, 30–39 → 4, 40–49 → 5, 50–60 → 6 (полный иммунитет). Если щит не сработал, платится штраф: база 3 500 ₪ + 450 ₪ за круг и −3 кайфа, с учётом профессии, муниципалитета и других модификаторов. На штрафной клетке Бизнес и Удовольствие серые, после обязательного эффекта доступна Учёба, если кайф выше 0.
 
 НАВЫКИ И ПРОФЕССИИ
 Выбор добровольный: достижение порога не заставляет выбирать сразу. В свой ход нажмите «Выбрать навык» или «Выбрать профессию», можно закрыть окно и ничего не выбирать, чтобы накопить деньги. Порог — допуск, а приобретение и продвижение и навыков, и профессий платятся деньгами. Одновременно не больше трёх; четвёртый берётся только с отказом от одного имеющегося. У каждого уровня 1–3: плата за событие/услугу уровня 2 выше на 25%, уровня 3 — на 50%, очки исполнителя 2/3/4. Доля профессии штрафной клетки: 50%/62,5%/75% платежа. Пороги навыков: кантор и учитель 30, моэль и софер 50, шохет 80, наставник своей конфессии 120 очков. Цены уровней 1/2/3: наставник 340/260/340, шохет 140/110/140, софер 130/100/130, учитель 120/90/120, кантор 110/90/110, моэль 100/80/100. Мудрец получает навыки только по очкам праведности, Бизнесмен профессии — только по стоимости акций (деньги без акций не открывают): водитель 700, повар 850, торговец 1000, адвокат 1150, врач 1250, банкир 1300, строитель 1400. Цены: строитель и банкир 220/170/220, торговец 190/150/190, повар 170/130/170, адвокат 160/120/160, врач 150/120/150, водитель 130/100/130. Сильные дороже, слабые дешевле. Падение очков или стоимости акций допуск не отнимает. Удерживайте иконку, чтобы увидеть пояснение.
@@ -57,7 +57,7 @@ const RULES := {
 Все телефоны в одной Wi-Fi сети, всего до 8 игроков. Один игрок — хост, остальные присоединяются из списка или по IP. Через интернет хост сообщает внешний IP/DDNS и код хоста адрес:порт; игра пробует UPnP, иначе в роутере нужно пробросить UDP 7777 на телефон хоста. При подключении major/minor версии должны совпадать с хостом, patch может отличаться; иначе хост не допускает и просит обновить игру. один найденный хост подставляется автоматически, несколько показываются списком с IP и временем отклика. Хост может добавить ботов и в сетевую партию, а офлайн можно играть против 1–7 ботов. Кнопка «Отменить и вернуться» отменяет хост или подключение. Телефон хоста не должен засыпать; отключившийся игрок пропускает ходы и может снова подключиться к той же партии с того же телефона (состояние сохраняется у хоста), отключение хоста завершает партию.
 
 ИНТЕРФЕЙС И ДОСКА
-Роль и конфессия в лобби выбираются случайно, их можно поменять. Все кнопки — иконка и короткая подпись; удержите кнопку, чтобы увидеть объяснение. Результат броска показан нарисованными кубиками. Клетки окрашены по содержанию: бизнес — янтарный, заповеди — бирюзовый, штрафы — красный, СТАРТ — зелёный; типы равномерно распределены по доске. Клетки по бокам и сверху/снизу крупные, центр компактный; когда фишка останавливается, клетка на фоне увеличивается примерно на треть экрана. В карточке предприятия сначала диаграмма акционеров и главные цифры, диапазон бизнеса — по отдельной кнопке.
+Доска занимает максимум экрана внутри безопасной области Android; все 40 клеток квадратные и одинаковые, центр — карточка клетки, крупный кубик и действия. Игроки в верхней панели кликабельны и открывают карточку игрока. Кнопки Бизнес/Учёба/Удовольствие не исчезают: недоступные серые. Журнал подсвечивает игроков, клетки и числа; озвучка читает только игровые факты, без реплик комментатора. В лобби кнопка «Отменить игру» закрывает комнату и сбрасывает участников.
 
 СЛУЧАЙНЫЕ ДИАПАЗОНЫ, КОНФЕССИИ И ОБМЕН
 • Почти все суммы и очки теперь случайны в диапазоне вокруг прежнего среднего значения, поэтому баланс в среднем тот же, а каждая партия разная.
@@ -83,25 +83,28 @@ CEO — профессия супер-бизнесмена: допуск по а
 Партию можно сохранить в один из трёх слотов кнопкой «Сохранить» в группе управления партией (сохранить/загрузить/выйти) и загрузить позже из лобби или из игры; автосохранение пишется после каждого хода. Сохраняет хост. При загрузке недоступных игроков заменяют боты с теми же именами и состоянием. Имя игрока запоминается на устройстве. В центре поля — карточка клетки текущего игрока: все решения и диалоги хода внутри неё.
 
 ПАМЯТКА
-Победа по мудрости · равный старт бюджет 2400 · переговоры об акциях до трети при попадании на предприятие · дивиденды 10–15% · десятина 8–12% прибыли круга · пожертвование по шкале за круг · контрольный пакет больше 50%.
+1d6 — движение. Затем Бизнес, Учёба или Удовольствие. Бизнес/Удовольствие требуют второй ручной 1d6: 4–6 успех, 1–3 неудача. Учёба открывает вопрос. Кайф ≤ 0 блокирует Бизнес и Учёбу. Мораль защищает от штрафов и максимум равна 60.
+
+СОБЫТИЯ КРУГА И ЭКОНОМИКА ИЗРАИЛЯ
+Со 2-го круга при пересечении СТАРТА с вероятностью 70% выбирается одно из 30 событий денег, морали или кайфа без повторов в партии; некоторые дают выбор. Если денег меньше 3 000 ₪, негативные денежные события реже; если кайф ниже 0, негативные события кайфа реже. Деньги не уходят ниже 0: недостача обязательного платежа даёт −1 кайф. Валюта по умолчанию — израильский шекель ₪, суммы показываются с разделителями тысяч.
 """,
 "he": """מטרת המשחק
-המנצח הוא השחקן עם מספר חוכמה הצדקות הגבוה ביותר. כסף ומניות מכריעים רק בשוויון חוכמה. המשחק נמשך 3, 5 או 10 סיבובים ומסתיים בסוף הסיבוב שבו השחקן הראשון השלים את הסיבוב האחרון, כך שכולם עושים אותו מספר תורות.
+המנצח הוא בעל הניקוד הסופי הגבוה ביותר: הון / 1000 + מוסר × 2.2 + כיף × 1.2. המוסר מוגבל ל־0–60. המשחק נמשך 3, 5 או 10 סיבובים ומסתיים בסוף הסבב שבו השחקן הראשון סיים את הסיבוב האחרון, כך שלכולם מספר תורות שווה.
 
 תפקידים והתחלה
-הצדיק מקבל נקודה נוספת על תשובה נכונה ובוחר מיומנויות רוחניות. איש העסקים מקבל +50% לרווח העסקי (לא להפסד) ובוחר מקצועות. בלובי כל שחקן בוחר גם דת (דרך רוחנית): יהדות, אסלאם, נצרות או אתאיזם (מדע). הדת קובעת את המנהיג הרוחני העליון (צדיק, אימאם, כומר או מדען), את מאגר שאלות המצווה ואת אירועי המנהיג (בית כנסת, מסגד, כנסייה או מועדון מדע, עצת המנהיג וברכתו). שאר המיומנויות — שוחט, מוהל, סופר, חזן ומורה — זמינות לכולם בלי קשר לדת. התחלה שווה: תקציב כולל 2400, שער 1 חוכמה = 15 מטבעות; צדיק חוכמה 18–30 ופחות כסף, איש עסקים חוכמה 0–8 ויותר כסף. מעבר בהתחלה: 220–300 מטבעות ו־+2 חוכמה, דיבידנדים ובחירת מעשר.
+החכם מתחיל עם 14,000 ₪, מוסר 18 וכיף 6. איש העסקים מתחיל עם 42,000 ₪, מוסר 4 וכיף 6. בלובי כל שחקן בוחר תפקיד ודרך: יהדות, אסלאם, נצרות או מדע; הדרך קובעת שאלות, שמות ואירועים. מעבר בהתחלה נותן משכורת 13,500 ₪, +5 כיף, דיבידנדים ובחירת מעשר; מהסיבוב השני יש סיכוי של 70% לאירוע תחילת סיבוב.
 
 תור ולוח
-הטל שתי קוביות והתקדם במספר המשבצות שיצא. בלוח 40 משבצות: 20 עסקים, 10 משבצות הפסד ו־10 משבצות מצוות בלבד, כולל ההתחלה. בתורך, לפני ההטלה או אחריה, אפשר להחליף מניות ולתרום. לחיצה על משבצת פותחת את הכרטיס שלה, לחיצה על שחקן פותחת את הכרטיס שלו.
+מטילים קובייה אחת 1d6 ומתקדמים כמספר המשבצות: קוביית התנועה אינה קובעת הצלחת פעולה. בלוח 40 משבצות ריבועיות שוות בהיקף מלבני מותאם: 20 עסקים, 10 קנסות ו־10 רוחניות/טובות, כולל התחלה. אחרי האפקטים המחייבים בוחרים פעולה אחת: עסקים, לימוד או הנאה. כפתורים לא זמינים נשארים גלויים ואפורים.
 
 קניית מניות בנחיתה על עסק
 כשנוחתים על עסק, קודם מתנהל משא ומתן על מניות: אתה מציע לקנות עד שליש (33%) מהעסק, אך לא יותר מהחלק החופשי ולא מעבר לכסף שיש לך; הקנייה לא יכולה להוריד אותך למינוס. לכל עסק פרופיל מוסרי מ־−100 עד +100: בית ספר, גן ילדים, בית מרקחת וחנות ספרים נמשכים לצדיקים, בית קפה, שוק, קניון ומלון — לאנשי עסקים ולחוטאים, בנק, דואר ובית מלאכה קרובים לניטרלי. הדירוג שלך תלוי בתפקיד ובמיקום היחסי בחוכמה בין השחקנים. העסק לעולם לא מציע משהו טוב חלקית ממה שביקשת: הוא מקבל כפי שביקשת במחיר השוק, או מקטין את הכמות ביחס ישר במחיר השוק, או מציע את אותה כמות במחיר אקראי גבוה יותר, או מסרב. אפשר לקבל את ההצעה הנגדית או לוותר. לחוטא גדול יסרבו בבית מרקחת או יגבו מחיר גבוה, ובבית קפה ימכרו ברצון. הפרופיל וההתאמה מופיעים בחלון המשא ומתן ובכרטיס העסק. ב־2–3 נחיתות על אותו עסק אפשר לאסוף יותר מ־50% ולהיות בעל העסק. אחר כך בוחרים פעולה: מצווה או עסקים. אחרי תור נפתח כרטיס סיכום שלו: החצים מדפדפים בין תורות, «הבא» סוגר (במצב ידני — רק הוא).
 
-מצווה
-בעסק תשובה נכונה נותנת +5 חוכמה, לצדיק +6, תשובה שגויה +1. במשבצת מצוות בלבד תשובה נכונה +6, לצדיק +7. בהסתברות 45% במקום שאלה קורה אירוע: +6 חוכמה, אבל תשלום לבעל המיומנות הדרושה — מורה 55, חזן 60, שוחט 70, סופר 75, צדיק/אימאם/כומר 85, מוהל 100 מטבעות. השאלות הן ממאגר הדת של השחקן (36 שאלות לכל דת). המבצע מקבל +2 חוכמה.
+לימוד
+כפתור «לימוד» פותח שאלה לפי הדרך שנבחרה. תשובה נכונה נותנת +1 מוסר, במשבצת רוחנית +2; הכיף יורד ב־10. כאשר הכיף 0 או פחות, לימוד ועסקים חסומים: קודם משחזרים כיף במנוחה או במעשה טוב.
 
-עסקים
-תוצאת העסקים היא אחוז אקראי מההימור בין −35% ל־+110% (למשל +37% או −52%), מוכפל במקדם הצדקות. רווח של מי שאינו בעלים: 60% בכסף ו־40% במניות העסק (מעבר לחלק החופשי בכסף); הפסד משולם בכסף. בבחירת עסקים, בהסתברות 25% קודם אירוע שירות: התשלום כ־80% מהבסיס (נהג ~56, סוחר ~63, טבח ~70, בנאי ~77, רופא ~81, בנקאי ~84 מטבעות, פיזור ±20%); המשלם מקבל 1–3 חוכמה, המבצע 2/3/4 לפי רמה, ואז העסקים ממשיכים. הבעלים לא מזמין שירות בעסק שלו, והאחוז שלו נלקח בערך מוחלט — העסק תמיד בפלוס והרווח בכסף.
+עסקים והנאה: הטלה שנייה
+אחרי בחירת «עסקים» או «הנאה» השחקן מטיל בעצמו 1d6 שני בכרטיס. הצלחה היא 4–6, כישלון 1–3. עסקים: הצלחה +1,725 ₪ ו־+6 כיף, כישלון −575 ₪ ו־−12 כיף. הנאה בעסק: הצלחה +25 כיף בעלות נטו 625 ₪, כישלון −5 כיף בעלות 1,200 ₪; מחוץ לעסק מנוחה עולה 1,200 ₪ ונותנת +25 כיף. אם אין די כסף, מנוחה בסיסית חינמית נותנת +15 כיף כדי למנוע מבוי סתום. כיף שלילי מכפיל הכנסה ב־0.65, כיף 15 ומעלה ב־1.15; בכל סיבוב הכיף יורד ב־2.
 
 מניות, דיבידנדים ובעלים
 בסוף סיבוב הדיבידנדים הם 10% מהשווי הנוכחי של המניות שלך. בעלים של יותר מ־50% הוא בעל העסק: הרווח בעסק שלו בכסף, העסק שם תמיד רווחי (האחוז נלקח בערך מוחלט), ואין שם ניסיון או שירות. אפשר להחליף מניות בתורך עם תוספת כסף; השחקן השני מקבל או דוחה את ההחלפה.
@@ -109,8 +112,8 @@ CEO — профессия супер-бизнесмена: допуск по а
 הערכה מחדש של עסקים
 כשכל השחקנים הפעילים השלימו סיבוב, מחירי העסקים משתנים בערך ב־−20% עד +20%, אבל השווי הכולל של כל העסקים לא משתנה: השווי מתחלק מחדש ביניהם. האחוזים לא משתנים, שווי המניות והדיבידנדים לפי המחירים החדשים. השינויים רשומים ביומן הסיבוב.
 
-משבצות הפסד ומקדם
-הפסד משבצת קנס הוא 10–25 מטבעות: הסכום הבסיסי מחולק במקדם הצדקות והסך תמיד בין 10 ל־25, בסדר גודל פחות משווי 33% ממניות העסק. חצי מהתשלום בפועל מקבל בעל המקצוע של המשבצת: בית חולים וטיפול — רופא, כלא ותביעה — עורך דין, תיקון, שרפה והצפה — בנאי, תאונה — נהג, קנס וביקורת מס — בנקאי. אם יש כמה בעלי מקצוע, הגרלה בוחרת מקבל; אם לאף אחד אין את המקצוע, כל הסכום לעירייה; אם בעל המקצוע היחיד הוא המשלם עצמו, החצי שלו לא משולם. אחרת סך ההפסד של המשלם לא משתנה. כלא גם מדלג על התור הבא. בבית חולים, בהסתברות 45%, במקום הפסד קורה אירוע ברית מילה וצריך מוהל; אז אין הכנסת מקצוע ממשבצת הקנס. המקדם יחסי: משווים את חוכמה כל השחקנים, הממוצע נותן 1.0, המוביל גבוה יותר והמפגר נמוך יותר (התפלגות נורמלית, בין 0.5 ל־2.0; כולם שווים — לכולם 1.0). המקום בין השחקנים, הממוצע והדירוג מופיעים בכרטיס השחקן. החוכמה לא יורדות מתחת ל־−50.
+משבצות קנס ומגן רוחני
+במשבצת קנס מטילים תחילה 1d6 להגנה. הקנס מתבטל אם התוצאה אינה גבוהה מהסף לפי מוסר: 0–9 ← 1, 10–19 ← 2, 20–29 ← 3, 30–39 ← 4, 40–49 ← 5, 50–60 ← 6 (חסינות מלאה). אם המגן נכשל משלמים קנס: בסיס 3,500 ₪ + 450 ₪ לסיבוב ו־−3 כיף, עם מקצוע, עירייה ומשנים אחרים. במשבצת קנס עסקים והנאה אפורים; אחרי האפקט המחייב לימוד זמין אם הכיף מעל 0.
 
 מיומנויות ומקצועות
 הבחירה היא מרצון: הגעה לסף לא מכריחה לבחור מיד. בתורך לחץ «בחירת מיומנות» או «בחירת מקצוע», ואפשר לסגור את החלון ולא לבחור כלום כדי לחסוך כסף. הסף נותן גישה, ורכישה וקידום של מיומנויות ומקצועות משולמים בכסף. לכל היותר שניים יחד; שלישי רק בוויתור על אחד קיים. לכל אחד רמות 1–3: תשלום אירוע/שירות ברמה 2 גבוה ב־25%, ברמה 3 ב־50%, חוכמה המבצע 2/3/4. חלק מקצוע משבצת הקנס: 50%/62.5%/75% מהתשלום. ספי מיומנויות: חזן ומורה 30, מוהל וסופר 50, שוחט 80, מנהיג הדת שלך 120 חוכמה. מחירי רמות 1/2/3: מנהיג 340/260/340, שוחט 140/110/140, סופר 130/100/130, מורה 120/90/120, חזן 110/90/110, מוהל 100/80/100. הצדיק מקבל מיומנויות רק לפי חוכמה, איש העסקים מקצועות רק לפי שווי המניות (כסף בלי מניות לא פותח): נהג 700, טבח 850, סוחר 1000, עורך דין 1150, רופא 1250, בנקאי 1300, בנאי 1400. מחירים: בנאי ובנקאי 220/170/220, סוחר 190/150/190, טבח 170/130/170, עורך דין 160/120/160, רופא 150/120/150, נהג 130/100/130. החזקים יקרים יותר, החלשים זולים יותר. ירידת חוכמה או שווי מניות לא לוקחת את הגישה. החזיקו סמל כדי לראות הסבר.
@@ -137,7 +140,7 @@ CEO — профессия супер-бизнесмена: допуск по а
 כל הטלפונים באותה רשת Wi-Fi, עד 8 שחקנים. שחקן אחד הוא המארח, השאר מצטרפים מהרשימה או לפי IP. דרך האינטרנט המארח שולח IP חיצוני/DDNS וקוד מארח כתובת:פורט; המשחק מנסה UPnP, אחרת יש להפנות בנתב UDP 7777 לטלפון המארח. בחיבור גרסאות major/minor חייבות להתאים למארח, patch יכול להיות שונה; אחרת המארח לא מכניס ומבקש לעדכן. מארח יחיד שנמצא מתמלא אוטומטית, כמה מארחים מוצגים ברשימה עם IP וזמן תגובה. המארח יכול להוסיף בוטים גם למשחק רשת, ולא מקוון אפשר לשחק נגד 1–7 בוטים. כפתור «ביטול וחזרה» מבטל אירוח או חיבור. טלפון המארח לא צריך להירדם; שחקן שהתנתק מדלג על תורות ויכול להתחבר שוב לאותו משחק מאותו טלפון (המצב נשמר אצל המארח), ניתוק המארח מסיים את המשחק.
 
 ממשק ולוח
-התפקיד והדת בלובי נבחרים באקראי ואפשר לשנותם. כל הכפתורים הם סמל וכיתוב קצר; לחיצה ארוכה מציגה הסבר. תוצאת ההטלה מוצגת כקוביות מצוירות. המשבצות צבועות לפי תוכן: עסקים בכתום־ענבר, מצוות בטורקיז, קנסות באדום, התחלה בירוק; הסוגים מפוזרים באופן אחיד על הלוח. המשבצות בצדדים ובמעלה/מטה גדולות והמרכז קומפקטי; כשהכלי עוצר, המשבצת שלו גדלה ברקע לכשליש מסך. בכרטיס מפעל מופיעים תחילה תרשים בעלי המניות והמספרים העיקריים, וטווח העסקים מאחורי כפתור נפרד.
+הלוח ממלא את המסך בתוך אזור הבטיחות של Android; כל 40 המשבצות ריבועיות ושוות, ובמרכז כרטיס המשבצת, קובייה גדולה ופעולות. שחקנים בסרגל העליון לחיצים ופותחים כרטיס שחקן. כפתורי עסקים/לימוד/הנאה אינם נעלמים: לא זמינים נשארים אפורים. היומן מדגיש שחקנים, משבצות ומספרים; הקריינות קוראת רק עובדות משחק, בלי הערות פרשן. בלובי «בטל משחק» סוגר חדר ומאפס משתתפים.
 
 טווחים אקראיים, דתות והחלפה
 • כמעט כל הסכומים והחוכמה אקראיים כעת בטווח סביב הממוצע הקודם, כך שהאיזון בממוצע זהה וכל משחק שונה.
@@ -163,25 +166,28 @@ CEO — профессия супер-бизнесмена: допуск по а
 אפשר לשמור משחק לאחד משלושה חריצים בכפתור «שמירה» בקבוצת ניהול המשחק (שמירה/טעינה/יציאה) ולטעון מאוחר יותר מהלובי או מהמשחק; שמירה אוטומטית נכתבת אחרי כל תור. המארח שומר. בטעינה שחקנים לא זמינים מוחלפים בבוטים עם אותם שמות ומצב. שם השחקן נשמר במכשיר. במרכז הלוח כרטיס המשבצת של השחקן הנוכחי: כל ההחלטות והדיאלוגים של התור בתוכו.
 
 תזכורת
-ניצחון בחוכמה · התחלה שווה תקציב 2400 · משא ומתן על מניות עד שליש בנחיתה על עסק · דיבידנדים 10–15% (+2% לבעל שליטה) · מעשר 8–12% מרווח הסיבוב · תרומה לפי מדרגות לסיבוב · שליטה יותר מ־50%.
+1d6 לתנועה. אחר כך עסקים, לימוד או הנאה. עסקים/הנאה דורשים 1d6 ידני שני: 4–6 הצלחה, 1–3 כישלון. לימוד פותח שאלה. כיף ≤ 0 חוסם עסקים ולימוד. מוסר מגן מקנסות ומקסימום 60.
+
+אירועי סיבוב וכלכלת ישראל
+מהסיבוב השני, במעבר בהתחלה, בסיכוי 70% נבחר אחד מ־30 אירועי כסף, מוסר או כיף בלי חזרות במשחק; חלקם נותנים בחירה. אם הכסף מתחת ל־3,000 ₪ אירועי כסף שליליים נדירים יותר; אם הכיף שלילי אירועי כיף שליליים נדירים יותר. כסף אינו יורד מתחת ל־0: חוסר בתשלום מחייב נותן −1 כיף. המטבע כברירת מחדל הוא שקל ₪, וסכומים מוצגים עם מפרידי אלפים.
 """,
 "en": """GOAL
-The player with the most wisdom wins. Money and shares decide only a wisdom tie. A game lasts 3, 5 or 10 laps and ends at the end of the round in which the first player completes the final lap, so everyone takes the same number of turns.
+The highest final score wins: capital / 1000 + morality × 2.2 + joy × 1.2. Morality is clamped to 0–60. A game lasts 3, 5 or 10 laps and ends at the end of the round in which the first player completes the final lap, so everyone gets the same number of turns.
 
 ROLES AND START
-The Sage player gains +1 extra point for a correct answer and chooses spiritual skills. The Businessman gains +50% business profit (not losses) and chooses professions. In the lobby each player also chooses a confession (spiritual path): Judaism, Islam, Christianity or atheism (science). The confession determines the top spiritual leader (tzadik, imam, priest or academician), the mitzvah question set and leader events (synagogue, mosque, church or science club, leader advice and blessing). The other skills — shochet, mohel, sofer, cantor and teacher — are available to everyone regardless of confession. Equal start: total budget 2400, rate 1 wisdom = 15 coins; Sage wisdom 18–30 and less money, Businessman wisdom 0–8 and more money. Passing START: 220–300 coins and +2 wisdom, dividends and the tithe choice.
+The Sage starts with 14,000 ₪, morality 18 and joy 6. The Businessman starts with 42,000 ₪, morality 4 and joy 6. In the lobby each player chooses a role and a path: Judaism, Islam, Christianity or Science; the path sets questions, names and events. Passing START pays a 13,500 ₪ salary, +5 joy, dividends and a tithe choice; from lap 2 there is a 70% chance of a lap-start event.
 
 TURN AND BOARD
-Roll two dice and move that many tiles. The board has 40 tiles: 20 enterprises, 10 loss tiles and 10 mitzvah-only tiles including START. On your turn, before or after rolling, you may trade shares and donate. Tapping a tile opens its card; tapping a player opens their card.
+Roll one 1d6 and move that many tiles: the movement die does not decide action success. The board has 40 equal square tiles on an adaptive rectangular perimeter: 20 enterprises, 10 penalty tiles and 10 spiritual/good tiles including START. After mandatory tile effects choose one action: Business, Study or Pleasure. Unavailable buttons stay visible and grayed out.
 
 BUYING SHARES WHEN LANDING ON AN ENTERPRISE
 When you land on an enterprise, share negotiation comes first: you propose buying up to one-third (33%) of the enterprise, limited by the free pool and by your cash; the purchase cannot take you negative. Each enterprise has a moral profile from −100 to +100: school, kindergarten, pharmacy and bookshop lean to the sage; cafe, market, mall and hotel lean to businessmen and sinners; bank, post and workshop are near neutral. Your rating depends on your role and your relative wisdom standing among the players. The enterprise never offers anything partially better than you asked: it accepts as asked at market price, proportionally reduces the quantity at market price, offers the same quantity at a randomly higher price, or refuses. You may accept the counter-offer or walk away. A super-sinful player is refused or overcharged at the pharmacy but welcomed at the cafe. Profile and match are shown in the negotiation window and the enterprise card. Over 2–3 landings on one enterprise you can realistically collect over 50% and become its owner. Then choose an action: Mitzvah or Business. After a turn its result card opens: arrows browse turns, Next closes it (in manual mode, only Next does).
 
-MITZVAH
-On an enterprise a correct answer gives +5 wisdom, +6 for the Sage, a wrong answer +1. On a mitzvah-only tile a correct answer gives +6, +7 for the Sage. With 35% probability an event happens instead of a question: +6 wisdom, but pay the holder of the needed skill — teacher 55, cantor 60, shochet 70, sofer 75, tzadik/imam/priest 85, mohel 100 coins. Questions come from the player confession set (36 questions per confession). The performer gains +2 wisdom.
+STUDY
+The Study button opens a question for your chosen path. A correct answer gives +1 morality, or +2 on a spiritual tile; joy decreases by 10. At joy 0 or below, Study and Business are blocked: restore joy first with rest or a good deed.
 
-BUSINESS
-The business result is a random percentage of the stake from −35% to +110% (for example +37% or −52%), multiplied by your sageness coefficient. A non-owner's profit is 60% cash and 40% shares of that enterprise (cash beyond the free share pool); losses are paid in cash. Choosing Business has a 25% service event first: the fee is about 80% of base (driver ~56, merchant ~63, cook ~70, builder ~77, doctor ~81, banker ~84 coins, ±20% spread); the payer gains 1–3 wisdom, the performer 2/3/4 by level, then business continues. The owner does not order a service on their own enterprise, and their percentage is taken as an absolute value — always positive, profit in cash.
+BUSINESS AND PLEASURE: SECOND ROLL
+After choosing Business or Pleasure, the player manually rolls a second 1d6 in the card. Success is 4–6, failure is 1–3. Business: success +1,725 ₪ and +6 joy, failure −575 ₪ and −12 joy. Pleasure on an enterprise: success +25 joy at a net cost of 625 ₪, failure −5 joy at a cost of 1,200 ₪; elsewhere rest costs 1,200 ₪ and gives +25 joy. If you cannot afford rest, free basic rest gives +15 joy so there is no soft-lock. Negative joy multiplies income by 0.65, joy 15 or higher by 1.15; joy decays by 2 each lap.
 
 SHARES, DIVIDENDS AND OWNER
 At lap end dividends are 10% of the current value of your shares. Owning over 50% makes you the owner: profit on your enterprise is paid in cash, business there is always profitable (the percentage is taken as an absolute value), and there is no trial or service there. Shares can be traded on your turn with a cash adjustment; the other player accepts or declines.
@@ -189,8 +195,8 @@ At lap end dividends are 10% of the current value of your shares. Owning over 50
 ENTERPRISE REVALUATION
 When all active players complete a lap, enterprise prices change by roughly −20% to +20%, but the total value of all enterprises stays exactly the same: value is redistributed between them. Percentages do not change; share value and dividends use the new prices. Changes are written in the lap log.
 
-LOSS TILES AND COEFFICIENT
-A penalty-tile loss is 10–25 coins: the base amount is divided by the sageness coefficient and the total always stays within 10–25, an order of magnitude below the value of 33% of an enterprise. Half of the actual payment goes to a holder of the tile's profession: hospital and treatment — doctor, prison and lawsuit — lawyer, repair, fire and flood — builder, accident — driver, fine and tax audit — banker. With several holders a lottery chooses the recipient; with no holder the whole amount goes to the municipality; if the sole holder is the payer, their half is not paid. Otherwise the payer's total loss is unchanged. Prison also skips your next turn. In hospital, with 45% probability, a brit milah event replaces the loss and needs a mohel; then there is no penalty-tile profession income. The coefficient is relative: all players' wisdom are compared, the mean gives 1.0, the leader is higher and the trailer lower (normal distribution, 0.5 to 2.0; all equal means 1.0 for everyone). Rank among players, mean and rating are shown in the player card. Points do not go below −50.
+PENALTY TILES AND SPIRITUAL SHIELD
+On a penalty tile first roll a defensive 1d6. The penalty is cancelled if the roll is no higher than the morality threshold: 0–9 → 1, 10–19 → 2, 20–29 → 3, 30–39 → 4, 40–49 → 5, 50–60 → 6 (full immunity). If the shield fails, pay the penalty: base 3,500 ₪ + 450 ₪ per lap and −3 joy, with profession, municipality and other modifiers. On a penalty tile Business and Pleasure are grayed out; after the mandatory effect Study is available if joy is above 0.
 
 SKILLS AND PROFESSIONS
 Choice is voluntary: reaching a threshold does not force an immediate choice. On your turn press “Choose skill” or “Choose profession”; you may close the window and choose nothing to save money. The threshold grants access, while acquiring and promoting both skills and professions is paid in money. At most three at once; a fourth requires dropping one you hold. Each has levels 1–3: event/service fees are +25% at level 2 and +50% at level 3, performer wisdom 2/3/4. Penalty-tile profession share: 50%/62.5%/75% of the payment. Skill thresholds: cantor and teacher 30, mohel and sofer 50, shochet 80, your confession leader 120 wisdom. Level 1/2/3 prices: leader 340/260/340, shochet 140/110/140, sofer 130/100/130, teacher 120/90/120, cantor 110/90/110, mohel 100/80/100. Sage skills unlock only by wisdom, Businessman professions only by share value (cash without shares unlocks nothing): driver 700, cook 850, merchant 1000, lawyer 1150, doctor 1250, banker 1300, builder 1400. Prices: builder and banker 220/170/220, merchant 190/150/190, cook 170/130/170, lawyer 160/120/160, doctor 150/120/150, driver 130/100/130. Strong ones cost more, weak ones less. Falling wisdom or share value never removes access. Long-press an icon to see its explanation.
@@ -217,7 +223,7 @@ WI-FI AND INTERNET GAME
 All phones on the same Wi-Fi, up to 8 players total. One player hosts, the others join from the list or by IP. Over the internet the host shares an external IP/DDNS and a host code address:port; the game tries UPnP, otherwise forward UDP 7777 in the router to the host phone. Major/minor versions must match the host, patch may differ; otherwise the host refuses entry and asks you to update. a single discovered host is filled in automatically, several are listed with IP and last-seen time. The host can add bots to a network game too, and offline you can play against 1–7 bots. Cancel and back cancels hosting or joining. The host phone must not sleep; a disconnected player skips turns and can rejoin the same game from the same phone (the host keeps their state), host disconnect ends the game.
 
 INTERFACE AND BOARD
-Role and confession in the lobby are chosen randomly and can be changed. Every button is an icon with a short caption; long-press a button for its explanation. Dice results are shown as drawn dice. Tiles are coloured by content: business amber, mitzvot teal, penalties red, START green; types are evenly distributed around the board. Side and top/bottom tiles are large and the centre is compact; when a token stops, its tile briefly enlarges to about a third of the screen in the background. An enterprise card shows the shareholder diagram and key numbers first, with the business range behind a separate button.
+The board fills the screen inside the Android safe area; all 40 tiles are equal squares, with the tile card, large die and actions in the centre. Top-bar players are clickable and open the player card. Business/Study/Pleasure buttons never disappear: unavailable ones are grayed out. The journal highlights players, tiles and numbers; narration reads game facts only, with no commentator lines. In the lobby, Cancel game closes the room and resets participants.
 
 RANDOM RANGES, CONFESSIONS AND TRADES
 • Almost all amounts and wisdom are now random in a range around the former average, so balance is the same on average while every game differs.
@@ -243,9 +249,97 @@ SAVE, LOAD AND CENTRE
 Save the game to one of three slots with the Save button in the game-controls group (save/load/leave) and load it later from the lobby or in game; an autosave is written after every turn. The host saves. On load, unavailable players are replaced by bots with the same names and state. Your player name is remembered on the device. The centre of the board is the current player's tile card: all turn decisions and dialogs happen inside it.
 
 REMINDER
-Win by wisdom · equal start budget 2400 · negotiate up to one-third of shares when landing on an enterprise · dividends 10–15% (+2% majority) · tithe 8–12% of lap profit · donation by per-lap tiers · majority over 50%.
+1d6 moves you. Then Business, Study or Pleasure. Business/Pleasure need a second manual 1d6: 4–6 success, 1–3 failure. Study opens a question. Joy ≤ 0 blocks Business and Study. Morality shields penalties and caps at 60.
+
+LAP EVENTS AND ISRAEL ECONOMY
+From lap 2, crossing START has a 70% chance to draw one of 30 money, morality or joy events without repeats in the game; some offer a choice. Below 3,000 ₪ negative money events are rarer; below 0 joy negative joy events are rarer. Money never drops below 0: a mandatory-payment shortfall gives −1 joy. The default currency is the Israeli shekel ₪, shown with thousands separators.
 """,
 }
+
+const SECTION_DESCRIPTIONS := {
+"ru": [
+	"Как считается победа и длина партии",
+	"Стартовые деньги, мораль, кайф и путь",
+	"Один кубик, поле и три действия",
+	"Переговоры и покупка до 33%",
+	"Вопрос, мораль и цена кайфа",
+	"Второй бросок, прибыль и отдых",
+	"Дивиденды и контроль предприятия",
+	"Цены меняются без изменения суммы",
+	"Духовный щит и оплата штрафов",
+	"Покупка, уровни и пороги способностей",
+	"Кто и когда получает комиссию",
+	"Владелец, исполнитель и муниципалитет",
+	"Устоять или схитрить при убытке",
+	"Десятина, пожертвования и бонусы",
+	"Что происходит при нехватке денег",
+	"Подсветка, статистика и настройки",
+	"Локальная сеть, relay и отмена игры",
+	"Safe area, карточки и серые кнопки",
+	"Диапазоны, пути и обмен акциями",
+	"Одноразовые усиления на круг",
+	"Высшие роли Мудреца и Бизнесмена",
+	"Слоты, автосейв и замена ботами",
+	"Короткая памятка хода",
+	"30 событий, pity и валюта ₪",
+],
+"he": [
+	"איך מחשבים ניצחון ואורך משחק",
+	"כסף, מוסר, כיף ודרך בהתחלה",
+	"קובייה אחת, לוח ושלוש פעולות",
+	"משא ומתן וקנייה עד 33%",
+	"שאלה, מוסר ומחיר הכיף",
+	"הטלה שנייה, רווח ומנוחה",
+	"דיבידנדים ושליטה בעסק",
+	"מחירים משתנים בלי לשנות סכום",
+	"מגן רוחני ותשלום קנסות",
+	"קנייה, רמות וספי יכולות",
+	"מי מקבל עמלה ומתי",
+	"בעלים, מבצע ועירייה",
+	"לעמוד או לרמות בהפסד",
+	"מעשר, תרומות ובונוסים",
+	"מה קורה כשחסר כסף",
+	"הדגשה, סטטיסטיקה והגדרות",
+	"רשת מקומית, relay וביטול משחק",
+	"אזור בטיחות, כרטיסים וכפתורים אפורים",
+	"טווחים, דרכים והחלפת מניות",
+	"חיזוקים חד־פעמיים לסיבוב",
+	"תפקידים גבוהים לחכם ולאיש עסקים",
+	"חריצים, שמירה אוטומטית ובוטים",
+	"תזכורת קצרה לתור",
+	"30 אירועים, pity ומטבע ₪",
+],
+"en": [
+	"How victory and game length work",
+	"Starting money, morality, joy and path",
+	"One die, board and three actions",
+	"Negotiation and buying up to 33%",
+	"Question, morality and joy cost",
+	"Second roll, profit and rest",
+	"Dividends and enterprise control",
+	"Prices change with total preserved",
+	"Spiritual shield and penalty payment",
+	"Buying, levels and ability thresholds",
+	"Who receives commission and when",
+	"Owner, performer and municipality",
+	"Withstand or cheat after a loss",
+	"Tithe, donations and bonuses",
+	"What happens when money runs out",
+	"Highlighting, statistics and settings",
+	"Local network, relay and cancel game",
+	"Safe area, cards and gray buttons",
+	"Ranges, paths and share trades",
+	"One-time lap boosts",
+	"Top Sage and Businessman roles",
+	"Slots, autosave and bot replacement",
+	"Short turn reminder",
+	"30 events, pity and ₪ currency",
+],
+}
+
+static func description_for(lang: String, index: int) -> String:
+	var items: Array = SECTION_DESCRIPTIONS.get(lang, SECTION_DESCRIPTIONS["ru"])
+	return str(items[index]) if index >= 0 and index < items.size() else ""
 
 static func rules_for(lang: String, satirical: bool = false, path_id: String = "judaism") -> String:
 	var text := str(RULES.get(lang, RULES["ru"]))
@@ -255,12 +349,6 @@ static func rules_for(lang: String, satirical: bool = false, path_id: String = "
 		"he": "\n\nהדרך שלך: %s. מקום הדרך: %s. המנחה: %s. פעולת הדרך: %s. הצדקה של הדרך: %s.",
 		"en": "\n\nYOUR PATH: %s. Path place: %s. Mentor: %s. Path action: %s. Path charity: %s.",
 	}
-	var concept_note := {
-		"ru": "\n\nКОНЦЕПТ: Праведник — Мораль 20, 5 000 ₪, Кайф +10; Бизнесмен — Мораль 2, 80 000 ₪, Кайф 0. Кайф −50…+100: ниже нуля отдых и учёба заблокированы, бизнес слабее; кафе −400 ₪/+10, гостиница −3 500 ₪/+25, учёба +5, доброе дело +8, круг +5, дивиденды +3. Духовный щит: 1d6, штраф отменяется при броске не выше порога Морали (50+ — полный иммунитет). Израиль ₪ по умолчанию. Движение — 1d6. После клетки: Бизнес +1 150 ₪ (+575 на предприятии), Кайф −12; Учёба +1 Морали (+1 на духовной клетке), Кайф −10; Расслабляться +25 Кайфа за 1 200 ₪, без денег бесплатно +15. При Кайфе ≤0 Бизнес и Учёба заблокированы.",
-		"he": "\n\nקונספט: צדיק — מוסר 20, 5 000 ₪, סיפוק +10; איש עסקים — מוסר 2, 80 000 ₪, סיפוק 0. סיפוק −50…+100: מתחת לאפס מנוחה ולימוד חסומים. מגן רוחני 1d6 לפי המוסר, מ-50 חסינות מלאה. ישראל ₪ כברירת מחדל.",
-		"en": "\n\nCONCEPT: Righteous Morality 20, 5 000 ₪, Joy +10; Businessman Morality 2, 80 000 ₪, Joy 0. Joy -50..+100 blocks leisure/study below zero. Spiritual shield 1d6 by Morality, full immunity at 50+. Israel ILS by default.",
-	}
-	text += str(concept_note.get(lang, concept_note["ru"]))
 	text += str(path_note.get(lang, path_note["ru"])) % [
 		I18n.tr_path("path_name", path_id, lang),
 		I18n.tr_path("path_place", path_id, lang),

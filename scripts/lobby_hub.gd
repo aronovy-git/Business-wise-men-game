@@ -37,6 +37,9 @@ var role_biz_button: Button
 var difficulty_option: OptionButton
 var confession_option: OptionButton
 var participants_box: VBoxContainer
+var margin_container: MarginContainer
+var title_label: Label
+var cancel_button: Button
 var lan_box: VBoxContainer
 var network_accordion: VBoxContainer
 var _refresh_accum := 0.0
@@ -50,7 +53,8 @@ func setup(p_main: Node) -> void:
 	bg.color = BG
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
-	var margin := MarginContainer.new()
+	margin_container = MarginContainer.new()
+	var margin := margin_container
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
 	for side in ["left", "right"]:
 		margin.add_theme_constant_override("margin_" + side, 18)
@@ -66,9 +70,20 @@ func setup(p_main: Node) -> void:
 	body.add_theme_constant_override("separation", 10)
 	root.add_child(body)
 	status_label = _label("", 15, MUTED)
-	status_label.custom_minimum_size = Vector2(0, 24)
+	status_label.custom_minimum_size = Vector2(0, 36)
+	status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status_label.clip_text = false
 	root.add_child(status_label)
 	show_screen("home")
+
+func apply_safe_area(insets: Vector4) -> void:
+	if margin_container == null:
+		return
+	margin_container.add_theme_constant_override("margin_left", int(18.0 + insets.x))
+	margin_container.add_theme_constant_override("margin_right", int(18.0 + insets.z))
+	margin_container.add_theme_constant_override("margin_top", int(10.0 + insets.y))
+	margin_container.add_theme_constant_override("margin_bottom", int(10.0 + insets.w))
 
 func _tr(key: String) -> String:
 	return str(main.call("_tr", key))
@@ -145,18 +160,23 @@ func _build_header() -> Control:
 	row.add_theme_constant_override("separation", 10)
 	row.custom_minimum_size = Vector2(0, 56)
 	back_button = _button(_tr("lobby_back_modes"), "back", false, false, "назад back חזרה")
-	back_button.custom_minimum_size = Vector2(190, 48)
+	back_button.custom_minimum_size = Vector2(170, 48)
+	back_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	back_button.pressed.connect(func() -> void: show_screen("home"))
 	row.add_child(back_button)
-	var title := _label(_tr("app_title"), 21, TEXT)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	title.clip_text = true
-	title.custom_minimum_size = Vector2(250, 48)
-	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(title)
+	title_label = _label(_tr("app_title"), 21, TEXT)
+	title_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	title_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	title_label.clip_text = false
+	title_label.custom_minimum_size = Vector2(230, 48)
+	title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(title_label)
+	var header_spacer := Control.new()
+	header_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header_spacer.custom_minimum_size = Vector2(8, 1)
+	row.add_child(header_spacer)
 	profile_chip = _button("", "profile", false, false, "профиль profile פרופיל")
-	profile_chip.custom_minimum_size = Vector2(300, 48)
+	profile_chip.custom_minimum_size = Vector2(240, 48)
 	profile_chip.pressed.connect(func() -> void: show_screen("host"))
 	row.add_child(profile_chip)
 	var actions := [["short_load", "load", "_open_save_overlay", "загрузить load טען"],
@@ -164,12 +184,12 @@ func _build_header() -> Control:
 		["settings_button", "gear", "_open_settings_overlay", "настройки settings הגדרות"]]
 	for a in actions:
 		var b := _button(_tr(str(a[0])), str(a[1]), false, false, str(a[3]))
-		b.custom_minimum_size = Vector2(150, 48)
+		b.custom_minimum_size = Vector2(118, 48)
 		var method := str(a[2])
 		b.pressed.connect(func() -> void: main.call(method))
 		row.add_child(b)
 	var exit_b := _button(_tr("lobby_exit"), "exit_door", false, true, "выйти выход exit יציאה")
-	exit_b.custom_minimum_size = Vector2(130, 48)
+	exit_b.custom_minimum_size = Vector2(105, 48)
 	exit_b.pressed.connect(func() -> void: main.call("_show_exit_confirm"))
 	row.add_child(exit_b)
 	_refresh_profile_chip()
@@ -424,10 +444,19 @@ func _build_hub(host_mode: bool) -> void:
 		right.add_child(participants_box)
 		_refresh_participants()
 		right.add_child(_accordion())
+		var party_actions := HBoxContainer.new()
+		party_actions.add_theme_constant_override("separation", 10)
+		right.add_child(party_actions)
 		var start := _button(_tr("lobby_start_party"), "play", true, false, "начать партию start party התחל משחק")
 		start.custom_minimum_size = Vector2(0, 60)
+		start.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		start.pressed.connect(_on_start_party_pressed)
-		right.add_child(start)
+		party_actions.add_child(start)
+		cancel_button = _button(_tr("lobby_cancel_game"), "close", false, true, "отменить игру cancel game בטל משחק")
+		cancel_button.custom_minimum_size = Vector2(190, 60)
+		cancel_button.pressed.connect(_on_cancel_game_pressed)
+		party_actions.add_child(cancel_button)
+		_refresh_cancel_button()
 	else:
 		right.add_child(_label(_tr("lobby_available_games"), 22))
 		lan_box = VBoxContainer.new()
@@ -450,12 +479,22 @@ func _build_hub(host_mode: bool) -> void:
 		connect.pressed.connect(_on_join_card_pressed)
 		right.add_child(connect)
 
+func _refresh_cancel_button() -> void:
+	if cancel_button == null or not is_instance_valid(cancel_button):
+		return
+	cancel_button.visible = bool(main.get("is_host")) or bool(main.get("is_connected")) or bool(main.get("is_connecting")) or str(main.get("relay_room_code")) != "" or bool(main.call("_network_active"))
+
+func _on_cancel_game_pressed() -> void:
+	main.call("_cancel_lobby_game")
+	show_screen("home")
+
 func _on_start_party_pressed() -> void:
 	if bool(main.get("is_host")):
 		main.call("_on_start_pressed")
 	else:
 		main.call("_on_host_pressed")
 		_refresh_participants()
+		_refresh_cancel_button()
 		_refresh_status()
 
 func _refresh_participants() -> void:
@@ -521,3 +560,4 @@ func _process(delta: float) -> void:
 		_refresh_lan()
 	elif screen == "host":
 		_refresh_participants()
+		_refresh_cancel_button()
