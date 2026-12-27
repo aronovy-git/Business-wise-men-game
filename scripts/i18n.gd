@@ -828,6 +828,7 @@ const STRINGS := {
 	"log_bundle_opening": ["Архив с логом и автосейвом готов, открывается WhatsApp…", "הארכיון עם היומן והשמירה האוטומטית מוכן, WhatsApp נפתח…", "Log and autosave archive is ready, opening WhatsApp…"],
 	"log_bundle_ready": ["Архив готов: %s. Прикрепите этот файл в WhatsApp вручную.", "הארכיון מוכן: %s. צרפו את הקובץ ידנית ב־WhatsApp.", "Archive ready: %s. Attach this file in WhatsApp manually."],
 	"log_bundle_failed": ["Не удалось создать архив с логом и автосейвом.", "לא הצלחנו ליצור ארכיון עם היומן והשמירה האוטומטית.", "Could not create the log and autosave archive."],
+	"log_bundle_downloads": ["Архив скопирован в Загрузки: %s. Имя файла скопировано в буфер — в WhatsApp прикрепите его вручную: Документ → Загрузки.", "הארכיון הועתק להורדות: %s. שם הקובץ הועתק — צרפו אותו ידנית ב־WhatsApp: מסמך ← הורדות.", "Archive copied to Downloads: %s. The file name is on the clipboard — attach it manually in WhatsApp: Document → Downloads."],
 	"test_visual_on": ["Визуализация: вкл", "המחשה: פועל", "Visualization: on"],
 	"test_visual_off": ["Визуализация: выкл", "המחשה: כבוי", "Visualization: off"],
 	"tip_test_visual": ["Показывать шаги теста с анимацией; выкл — быстрый прогон без задержек", "הצגת שלבי המבחן עם אנימציה; כבוי — ריצה מהירה בלי עיכובים", "Show test steps with animation; off means a fast run without delays"],
