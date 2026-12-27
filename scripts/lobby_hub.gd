@@ -287,12 +287,49 @@ func _player_name() -> String:
 func _refresh_profile_chip() -> void:
 	if profile_chip == null:
 		return
-	var role := _tr("righteous") if str(main.get("my_role")) != "businessman" else _tr("businessman")
+	var role := _tr("archetype_" + str(main.get("my_role")))
 	var confession_keys := ["confession_judaism_desc", "confession_islam_desc", "confession_christianity_desc", "confession_atheism_desc"]
 	var confessions := ["judaism", "islam", "christianity", "science"]
 	var confession_index := maxi(confessions.find(str(main.get("my_confession"))), 0)
 	profile_chip.text = "%s · %s · %s" % [_player_name(), role, _tr(str(confession_keys[confession_index])).split(" — ")[0]]
 
+
+func _make_profile_selector() -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	var manual := CheckBox.new()
+	manual.text = _tr("profile_manual")
+	manual.button_pressed = bool(main.get("profile_manual"))
+	manual.custom_minimum_size = Vector2(0, 44)
+	manual.add_theme_font_size_override("font_size", 17)
+	manual.add_theme_color_override("font_color", pal_text)
+	manual.toggled.connect(func(enabled: bool) -> void:
+		main.call("_set_profile_manual", enabled)
+		show_screen(screen))
+	box.add_child(manual)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var option := OptionButton.new()
+	option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	option.custom_minimum_size = Vector2(0, 50)
+	option.add_theme_font_size_override("font_size", 16)
+	for i in CharacterProfiles.count():
+		option.add_item(str(main.call("_profile_summary_text", i)))
+	option.selected = int(main.get("my_profile_index"))
+	option.disabled = not bool(main.get("profile_manual"))
+	option.item_selected.connect(func(index: int) -> void:
+		main.call("_select_profile", index, true)
+		show_screen(screen))
+	row.add_child(option)
+	var reroll := _button(_tr("profile_reroll"), "dice")
+	reroll.custom_minimum_size = Vector2(150, 50)
+	reroll.disabled = bool(main.get("profile_manual"))
+	reroll.pressed.connect(func() -> void:
+		main.call("_reroll_profile")
+		show_screen(screen))
+	row.add_child(reroll)
+	box.add_child(row)
+	return box
 
 func _make_confession_selector() -> VBoxContainer:
 	var box := VBoxContainer.new()
@@ -344,6 +381,7 @@ func _build_home() -> void:
 	solo.add_child(_icon("solo", 72.0))
 	solo.add_child(_label(_tr("lobby_solo"), 24))
 	solo.add_child(_label(_tr("lobby_solo_desc"), 16, pal_muted))
+	solo.add_child(_make_profile_selector())
 	solo.add_child(_make_confession_selector())
 	var stepper := HBoxContainer.new()
 	stepper.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -444,21 +482,7 @@ func _hero_column() -> VBoxContainer:
 		main.call("_refresh_developer_tools")
 		_refresh_profile_chip())
 	col.add_child(hero_name_edit)
-	var roles := HBoxContainer.new()
-	roles.add_theme_constant_override("separation", 10)
-	role_sage_button = _button(_tr("righteous"), "sage_scroll", false, false, "праведник мудрец sage צדיק חכם")
-	role_sage_button.toggle_mode = true
-	role_sage_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	role_sage_button.custom_minimum_size = Vector2(0, 64)
-	role_sage_button.pressed.connect(func() -> void: _select_role(0))
-	roles.add_child(role_sage_button)
-	role_biz_button = _button(_tr("businessman"), "briefcase", false, false, "бизнесмен businessman איש עסקים")
-	role_biz_button.toggle_mode = true
-	role_biz_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	role_biz_button.custom_minimum_size = Vector2(0, 64)
-	role_biz_button.pressed.connect(func() -> void: _select_role(1))
-	roles.add_child(role_biz_button)
-	col.add_child(roles)
+	col.add_child(_make_profile_selector())
 	col.add_child(_make_confession_selector())
 	col.add_child(_label(_tr("lobby_ai_difficulty"), 17, pal_muted))
 	difficulty_option = OptionButton.new()
@@ -598,9 +622,9 @@ func _refresh_participants() -> void:
 		var text := ""
 		if slot < order.size():
 			var p: Dictionary = players.get(order[slot], {})
-			text = "%s · %s" % [str(p.get("name", _player_name())), _tr("righteous") if str(p.get("role", "sage")) != "businessman" else _tr("businessman")]
+			text = "%s · %s" % [str(p.get("name", _player_name())), _tr("archetype_" + str(p.get("role", "sage")))]
 		elif slot == 0:
-			text = "%s · %s" % [_player_name(), _tr("righteous") if str(main.get("my_role")) != "businessman" else _tr("businessman")]
+			text = "%s · %s" % [_player_name(), _tr("archetype_" + str(main.get("my_role")))]
 		else:
 			text = _tr("lobby_slot_ai") % slot
 		var row := _button(text, "profile")

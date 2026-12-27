@@ -1,18 +1,26 @@
 {
-  "version": "v0.3-balanced-nis",
+  "version": "salary-8500-profiles",
   "economy_currency": "NIS",
   "laps_total": 10,
   "morality_max": 60,
   "starting_stats": {
-    "tzaddik": {
-      "money": 14000,
-      "morality": 18,
-      "joy": 6
+    "sage": {
+      "money": 2000,
+      "morality": 30,
+      "joy": 6,
+      "asset_income": 0
+    },
+    "ordinary": {
+      "money": 10000,
+      "morality": 15,
+      "joy": 6,
+      "asset_income": 5500
     },
     "businessman": {
-      "money": 42000,
-      "morality": 4,
-      "joy": 6
+      "money": 5000,
+      "morality": 0,
+      "joy": 6,
+      "asset_income": 17000
     }
   },
   "joy_modifiers": {
@@ -42,14 +50,14 @@
       "joy_gain": 4
     },
     "negative": {
-      "base_penalty": 3500,
-      "penalty_per_lap": 450,
+      "base_penalty": 2200,
+      "penalty_per_lap": 300,
       "joy_loss": 3,
       "morality_cancel_step": 10
     }
   },
   "end_of_lap": {
-    "salary": 13500,
+    "salary": 8500,
     "tithe_rate": 0.1,
     "tithe_morality_gain": 3,
     "tithe_joy_gain": 2
@@ -66,12 +74,12 @@
     "business": {
       "money": 1150,
       "enterprise_tile_bonus": 575,
-      "joy": -12
+      "joy": -6
     },
     "study": {
       "morality": 1,
       "spiritual_tile_bonus": 1,
-      "joy": -10
+      "joy": -6
     },
     "relax": {
       "cost": 1200,
@@ -93,7 +101,7 @@
       },
       "business_failure": {
         "money": -575,
-        "joy": -12
+        "joy": -6
       },
       "pleasure_success": {
         "cost": 1200,
@@ -104,10 +112,15 @@
       "pleasure_failure": {
         "cost": 1200,
         "net_money": -1200,
-        "joy": -5
+        "joy": -2
       },
       "pleasure_free_success_joy": 15,
-      "pleasure_free_failure_joy": 5
+      "pleasure_free_failure_joy": -2
     }
-  }
+  },
+  "base_salary": 8500,
+  "max_wisdom": 60,
+  "wisdom_target_per_lap": 6.0,
+  "bankruptcy_base_chance": 0.15,
+  "spiritual_negative_chance": 0.25
 }

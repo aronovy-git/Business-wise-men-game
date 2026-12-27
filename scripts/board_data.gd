@@ -215,7 +215,7 @@ static func get_tiles() -> Array:
 			tile["value"] = int(round(12000.0 + clampf(float(int(tile["value"]) - 500) / 700.0, 0.0, 1.0) * 18000.0))  # v0.3 asset_cost~18000
 			tile["stake"] = 2200  # v0.3 base_income
 		elif str(tile.get("type", "")) == "loss":
-			tile["loss"] = int(round(3500.0 * clampf(float(int(tile["loss"])) / 40.0, 0.6, 1.15)))  # v0.3 base_penalty
+			tile["loss"] = int(round(2200.0 * clampf(float(int(tile["loss"])) / 40.0, 0.6, 1.15)))  # salary-8500 base_penalty
 	for index in EVENT_MAP.keys():
 		result[index]["skill"] = str(EVENT_MAP[index][0])
 		result[index]["event"] = str(EVENT_MAP[index][1])
