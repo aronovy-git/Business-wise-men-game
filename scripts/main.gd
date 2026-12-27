@@ -28,8 +28,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "5.0.7"
-const GAME_VERSION_CODE := 62
+const GAME_VERSION := "5.0.8"
+const GAME_VERSION_CODE := 63
 const CENTRE_PANEL_LINES := 4  # fixed height of centre info/mini-log panels
 const CENTRE_PANELS_MAX_WIDTH := 600.0
 const CENTRE_PANELS_WIDTH_FRACTION := 0.72  # of the inner board area
@@ -607,6 +607,11 @@ var popup_pie_row: HBoxContainer
 var popup_pie: OwnershipPie
 var popup_legend_box: VBoxContainer
 var donate_overlay: Control
+var consultation_overlay: Control
+var consultation_body: RichTextLabel
+var consultation_button: Button
+var consultation_cache_text: String = ""
+var consultation_cache_lap: int = -999
 var donate_cash_amount: int = 0
 var donate_share_amount: int = 0
 var donate_cash_label: Label
@@ -3215,7 +3220,7 @@ func _make_adaptive_tab_row(min_height: float = 48.0):
 
 
 func _all_overlays() -> Array:
-	return [popup_overlay, settings_overlay, logs_overlay, question_overlay, lap_event_overlay, trade_overlay, donate_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, journal_overlay, turn_card_overlay, cards_overlay, save_overlay, exit_overlay, update_overlay]
+	return [popup_overlay, settings_overlay, logs_overlay, question_overlay, lap_event_overlay, trade_overlay, donate_overlay, consultation_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, journal_overlay, turn_card_overlay, cards_overlay, save_overlay, exit_overlay, update_overlay]
 
 func _apply_theme() -> void:
 	_sync_icon_palette()
@@ -3757,7 +3762,7 @@ func _hide_blocking_overlays(force: bool = false) -> void:
 		return
 	# Полноэкранные окна перехватывают нажатия на поле. При старте/остановке
 	# тестового прогона прячем их все, чтобы клетки снова нажимались.
-	for overlay in [popup_overlay, settings_overlay, logs_overlay, question_overlay, trade_overlay, donate_overlay, ability_overlay, chart_overlay, journal_overlay, turn_card_overlay, buy_overlay, rules_overlay, stats_overlay, save_overlay, cards_overlay]:
+	for overlay in [popup_overlay, settings_overlay, logs_overlay, question_overlay, trade_overlay, donate_overlay, consultation_overlay, ability_overlay, chart_overlay, journal_overlay, turn_card_overlay, buy_overlay, rules_overlay, stats_overlay, save_overlay, cards_overlay]:
 		if overlay != null:
 			overlay.visible = false
 	# После остановки теста следующее нажатие на клетку — новое, а не
@@ -4131,6 +4136,7 @@ func _build_ui() -> void:
 	_build_lap_event_overlay()
 	_build_trade_overlay()
 	_build_donate_overlay()
+	_build_consultation_overlay()
 	_build_rules_overlay()
 	_build_stats_overlay()
 	_build_buy_overlay()
@@ -5094,8 +5100,18 @@ func _build_game() -> void:
 	quick_profession.clip_text = true
 	quick_profession.pressed.connect(_open_ability_overlay)
 	quick_row.add_child(quick_profession)
-	quick_row.move_child(quick_cards, 1)  # Обмен, Карточки, Дар, Профессия — один ряд
-	quick_action_buttons = [quick_trade, quick_cards, quick_donate, quick_profession]
+	consultation_button = _make_button(_tr("short_consult"), 12, false, "angel", _tr("tip_consult"))
+	consultation_button.name = "ConsultationButton"
+	consultation_button.set_meta("accent_colour", "accent2")
+	_style_button(consultation_button)
+	consultation_button.custom_minimum_size = Vector2(0, 44)
+	consultation_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	consultation_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	consultation_button.clip_text = true
+	consultation_button.pressed.connect(_open_consultation_overlay)
+	quick_row.add_child(consultation_button)
+	quick_row.move_child(quick_cards, 1)  # Обмен, Карточки, Дар, Профессия, Совет — один ряд
+	quick_action_buttons = [quick_trade, quick_cards, quick_donate, quick_profession, consultation_button]
 	# One Test button + lap-count selector (default 1) + visualization
 	# toggle pushbutton. YURA only, DeveloperLayer below modal layer.
 	test_button = _make_button(_tr("short_test"), 18, false, "refresh", _tr("tip_test"))
@@ -6337,6 +6353,158 @@ func _on_donate_confirm_pressed() -> void:
 		_host_donate(1, donate_cash_amount, tile, donate_share_amount)
 	else:
 		request_donate.rpc_id(1, donate_cash_amount, tile, donate_share_amount)
+
+
+
+func _build_consultation_overlay() -> void:
+	consultation_overlay = _build_overlay(Vector2(860, 680), true)
+	var outer := _overlay_vbox(consultation_overlay)
+	_overlay_header(consultation_overlay, outer, _tr("consult_title"), 28, "angel")
+	var vbox := _overlay_scroll(outer)
+	consultation_body = _make_rich_label(19)
+	vbox.add_child(consultation_body)
+	var close := _make_button(_tr("short_close"), 21, true, "close", _tr("tip_close"))
+	close.custom_minimum_size = Vector2(0, 56)
+	close.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	close.pressed.connect(func(): consultation_overlay.visible = false)
+	outer.add_child(close)
+
+
+func _consultation_score(peer_id: int) -> float:
+	if not players.has(peer_id):
+		return 0.0
+	return float(_tiebreak_value(peer_id)) / 1000.0 + float(int(players[peer_id].get("points", 0))) * 2.2 + float(int(players[peer_id].get("joy", 0))) * 1.2
+
+
+func _consultation_available(peer_id: int) -> bool:
+	return phase == "playing" and players.has(peer_id) and not bool(players[peer_id].get("is_bot", false)) and int(players[peer_id].get("consultation_lap", -1)) != int(players[peer_id].get("laps", 0))
+
+
+func _host_use_consultation(peer_id: int) -> bool:
+	# Host only marks usage once per lap; the private text is generated
+	# and shown only on the requesting device, never journalled/synced.
+	if not _consultation_available(peer_id):
+		return false
+	players[peer_id]["consultation_lap"] = int(players[peer_id].get("laps", 0))
+	if not sim_fast:
+		_logger().info("DECISION", "player=%d action=private_consultation lap=%d" % [peer_id, int(players[peer_id].get("laps", 0)) + 1])
+	_broadcast_state()
+	return true
+
+
+func _consultation_text(peer_id: int) -> String:
+	var player: Dictionary = players[peer_id]
+	var laps_done := int(player.get("laps", 0))
+	var money := int(player.get("money", 0))
+	var wisdom := int(player.get("points", 0))
+	var joy := int(player.get("joy", 0))
+	var cap := _wisdom_cap(peer_id)
+	var my_score := _consultation_score(peer_id)
+	var leader_score := my_score
+	var place := 1
+	for other_variant in player_order:
+		var other := int(other_variant)
+		var other_score := _consultation_score(other)
+		leader_score = maxf(leader_score, other_score)
+		if other != peer_id and other_score > my_score:
+			place += 1
+	var gap := maxf(leader_score - my_score, 0.0)
+	var asset_income := _asset_income_of(peer_id)
+	var expected_start := ConceptRules.BASE_SALARY + asset_income + _npc_demand_bonus_for(asset_income)
+	var abilities := _skills_text(peer_id)
+	if abilities == "":
+		abilities = _tr("consult_none")
+	var inclination_names: Array[String] = []
+	for ability in _inclinations_of(peer_id):
+		inclination_names.append(I18n.skill_name(str(ability), language, _confession_of(peer_id)))
+	var lines: Array[String] = []
+	lines.append(_tr("consult_private_note"))
+	lines.append(_tr("consult_situation") % [laps_done + 1, maxi(total_laps, 1), place, maxi(player_order.size(), 1), my_score, gap, money, _tiebreak_value(peer_id), _share_value(peer_id), _assets_of(peer_id).size(), asset_income, wisdom, cap, joy, expected_start, abilities, ", ".join(inclination_names)])
+	var risks: Array[String] = []
+	if money < 0:
+		risks.append(_tr("consult_risk_debt"))
+	if joy <= 5:
+		risks.append(_tr("consult_risk_burnout") % joy)
+	if money >= 0 and money < 3000:
+		risks.append(_tr("consult_risk_cash"))
+	if wisdom < mini(cap, 6 * (laps_done + 1)):
+		risks.append(_tr("consult_risk_wisdom"))
+	if risks.is_empty():
+		risks.append(_tr("consult_risk_none"))
+	lines.append(_tr("consult_risks") + "\n• " + "\n• ".join(risks))
+	lines.append(_tr("consult_next"))
+	if joy <= 0:
+		lines.append(_tr("consult_step_relax"))
+	elif money < 3000:
+		lines.append(_tr("consult_step_money"))
+	elif wisdom < mini(cap, 6 * (laps_done + 1)) or str(player.get("role", "")) == "sage":
+		lines.append(_tr("consult_step_study"))
+	else:
+		lines.append(_tr("consult_step_business"))
+	var nearest_tile := -1
+	var nearest_owned := 0
+	var nearest_value := 0
+	var nearest_gap := 999999999
+	for tile_index in tiles.size():
+		if str(tiles[tile_index].get("type", "")) != "enterprise":
+			continue
+		var owned := _shares_of(peer_id, tile_index)
+		var value := int(tiles[tile_index].get("value", 0))
+		if owned > 0 and owned * 2 <= value and value / 2 - owned < nearest_gap:
+			nearest_gap = value / 2 - owned
+			nearest_tile = tile_index
+			nearest_owned = owned
+			nearest_value = value
+	if nearest_tile >= 0 and money >= 3000:
+		lines.append(_tr("consult_step_majority") % [nearest_tile, nearest_owned, nearest_value])
+	else:
+		lines.append(_tr("consult_step_ability"))
+	if laps_done >= maxi(total_laps - 2, 0):
+		lines.append(_tr("consult_step_final"))
+	var wisdom_goal := mini(6, maxi(cap - wisdom, 0))
+	lines.append(_tr("consult_goals") % [wisdom_goal, gap, cap])
+	lines.append(_tr("consult_tools") % _npc_count())
+	return "\n\n".join(lines)
+
+
+func _show_consultation_text(text: String) -> void:
+	_set_parameter_text(consultation_body, text)
+	consultation_overlay.visible = true
+	_raise_overlay(consultation_overlay)
+
+
+func _open_consultation_overlay() -> void:
+	var peer_id := _my_id()
+	if phase != "playing" or not players.has(peer_id):
+		_show_consultation_text(_tr("consult_unavailable"))
+		return
+	var lap := int(players[peer_id].get("laps", 0))
+	if consultation_cache_lap == lap and consultation_cache_text != "":
+		_show_consultation_text(consultation_cache_text)
+		return
+	if not _consultation_available(peer_id):
+		_show_consultation_text(_tr("consult_used"))
+		return
+	if is_host or is_bot_game:
+		if _host_use_consultation(peer_id):
+			consultation_cache_lap = lap
+			consultation_cache_text = _consultation_text(peer_id)
+			_show_consultation_text(consultation_cache_text)
+		else:
+			_show_consultation_text(_tr("consult_used"))
+	else:
+		request_consultation.rpc_id(1)
+
+
+@rpc("authority", "reliable")
+func consultation_result(approved: bool, lap: int) -> void:
+	var peer_id := _my_id()
+	if approved and players.has(peer_id):
+		consultation_cache_lap = lap
+		consultation_cache_text = _consultation_text(peer_id)
+		_show_consultation_text(consultation_cache_text)
+	else:
+		_show_consultation_text(_tr("consult_used"))
 
 
 # ------------------------------------------------------------------ правила / статистика / покупка акций (v1.11)
@@ -12237,6 +12405,7 @@ func _add_player(peer_id: int, player_name: String, is_bot: bool, role: String, 
 		"peak_shares": 0,
 		"cards": {},
 		"donation_lap_value": 0,
+		"consultation_lap": -1,
 		"pending_tithe_bonus": 0,
 	}
 	player_order.append(peer_id)
@@ -15418,6 +15587,15 @@ func request_ack_event() -> void:
 func request_donate(cash: int, tile_index: int, share_amount: int) -> void:
 	if is_host and not test_run_active:
 		_host_donate(multiplayer.get_remote_sender_id(), cash, tile_index, share_amount)
+
+
+@rpc("any_peer", "reliable")
+func request_consultation() -> void:
+	if is_host and not test_run_active:
+		var sender := multiplayer.get_remote_sender_id()
+		var approved := _host_use_consultation(sender)
+		var lap := int(players[sender].get("laps", 0)) if players.has(sender) else -1
+		consultation_result.rpc_id(sender, approved, lap)
 
 
 @rpc("any_peer", "reliable")
@@ -19740,6 +19918,16 @@ func _run_bot_self_test() -> void:
 	pending = saved_pending_npc
 	phase = saved_phase_npc
 	is_bot_game = saved_bot_game_npc
+	players[1]["consultation_lap"] = -1
+	players[1]["laps"] = 0
+	var consult_text := _consultation_text(1)
+	profiles_ok = profiles_ok and consultation_overlay != null and consultation_button != null and consult_text.contains(_tr("consult_next")) and consult_text.contains(_tr("consult_goals").split("\n")[0]) and consult_text.contains(_tr("consult_tools").split("\n")[0])
+	var saved_phase_consult := phase
+	phase = "playing"
+	profiles_ok = profiles_ok and _host_use_consultation(1) and not _host_use_consultation(1)
+	players[1]["laps"] = 1
+	profiles_ok = profiles_ok and _consultation_available(1)
+	phase = saved_phase_consult
 	if not profiles_ok: print("BOT_TEST_BLOCK_FAIL salary8500_profiles_bankruptcy_spiritual")
 	ok = ok and profiles_ok
 	checks.append("salary8500_profiles_bankruptcy_spiritual")
