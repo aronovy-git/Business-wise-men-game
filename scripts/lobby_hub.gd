@@ -6,20 +6,20 @@ extends Control
 ## presents and forwards actions.
 
 const STAGE := 5
-const BG := Color("#0E1311")
-const BG2 := Color("#121916")
-const CARD := Color("#16201C")
-const CARD2 := Color("#1B2823")
-const GOLD_FRAME := Color("#7A683B")
-const GOLD_FRAME2 := Color("#A68B4B")
-const CTA := Color("#1E6B47")
-const CTA2 := Color("#268558")
-const TEXT := Color("#F2EFE9")
-const MUTED := Color("#B9B2A0")
-const GOLD := Color("#D4AF37")
-const ACTIVE_BG := Color("#21382E")
-const EXIT_BG := Color("#6E2B2B")
-const EXIT_BG2 := Color("#8C3838")
+var pal_bg := Color("#0E1311")
+var pal_bg2 := Color("#121916")
+var pal_card := Color("#16201C")
+var pal_card2 := Color("#1B2823")
+var pal_gold_frame := Color("#7A683B")
+var pal_gold_frame2 := Color("#A68B4B")
+var pal_cta := Color("#1E6B47")
+var pal_cta2 := Color("#268558")
+var pal_text := Color("#F2EFE9")
+var pal_muted := Color("#B9B2A0")
+var pal_gold := Color("#D4AF37")
+var pal_active_bg := Color("#21382E")
+var pal_exit_bg := Color("#6E2B2B")
+var pal_exit_bg2 := Color("#8C3838")
 
 var main: Node
 var screen := "home"
@@ -44,33 +44,87 @@ var lan_box: VBoxContainer
 var network_accordion: VBoxContainer
 var _refresh_accum := 0.0
 var _lan_signature := ""
+var bg_rect: ColorRect
+var root_container: VBoxContainer
+var header_row: Control
+var _palette_rebuild := false
+
+func _palette(key: String) -> Color:
+	return main.call("_theme_colour", key)
+
+func _read_palette() -> void:
+	# Lobby windows follow the main palette (dark-dark / light-light
+	# fields are normalized in main._normalize_theme_fields).
+	pal_bg = _palette("bg")
+	pal_bg2 = _palette("centre")
+	pal_card = _palette("panel")
+	pal_card2 = _palette("secondary")
+	pal_gold_frame = _palette("border")
+	pal_gold_frame2 = _palette("accent2")
+	pal_cta = _palette("accent")
+	pal_cta2 = _palette("accent").lightened(0.12)
+	pal_text = _palette("text")
+	pal_muted = pal_text.lerp(pal_card, 0.35)
+	pal_gold = _palette("accent2")
+	pal_active_bg = _palette("secondary").lerp(_palette("accent"), 0.25)
+	pal_exit_bg = _palette("tile_penalty").darkened(0.35)
+	pal_exit_bg2 = _palette("tile_penalty").darkened(0.15)
+
+func apply_palette() -> void:
+	if main == null or bg_rect == null:
+		return
+	_read_palette()
+	bg_rect.color = pal_bg
+	if header_row != null and is_instance_valid(header_row):
+		var index := header_row.get_index()
+		root_container.remove_child(header_row)
+		header_row.queue_free()
+		header_row = _build_header()
+		root_container.add_child(header_row)
+		root_container.move_child(header_row, index)
+	status_label.add_theme_color_override("font_color", pal_muted)
+	_palette_rebuild = true
+	show_screen(screen)
+	_palette_rebuild = false
 
 func setup(p_main: Node) -> void:
 	main = p_main
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	_read_palette()
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	layout_direction = Control.LAYOUT_DIRECTION_RTL if str(main.get("language")) == "he" else Control.LAYOUT_DIRECTION_LTR
 	var bg := ColorRect.new()
-	bg.color = BG
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg_rect = bg
+	bg.color = pal_bg
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 	margin_container = MarginContainer.new()
 	var margin := margin_container
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.clip_contents = true
 	for side in ["left", "right"]:
 		margin.add_theme_constant_override("margin_" + side, 18)
 	margin.add_theme_constant_override("margin_top", 10)
 	margin.add_theme_constant_override("margin_bottom", 10)
 	add_child(margin)
 	var root := VBoxContainer.new()
+	root_container = root
+	root.clip_contents = true
+	root.custom_minimum_size = Vector2.ZERO
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root.add_theme_constant_override("separation", 10)
 	margin.add_child(root)
-	root.add_child(_build_header())
+	header_row = _build_header()
+	root.add_child(header_row)
 	body = VBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.custom_minimum_size = Vector2.ZERO
+	body.clip_contents = true
 	body.add_theme_constant_override("separation", 10)
 	root.add_child(body)
-	status_label = _label("", 15, MUTED)
+	status_label = _label("", 15, pal_muted)
 	status_label.custom_minimum_size = Vector2(0, 36)
+	status_label.size_flags_vertical = Control.SIZE_SHRINK_END
 	status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status_label.clip_text = false
@@ -103,7 +157,7 @@ func _style(bg: Color, border: Color, width: int = 1, radius: int = 11) -> Style
 	s.shadow_offset = Vector2(0, 2)
 	return s
 
-func _label(text: String, size: int = 17, color: Color = TEXT) -> Label:
+func _label(text: String, size: int = 17, color: Color = pal_text) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.add_theme_font_size_override("font_size", size)
@@ -123,32 +177,41 @@ func _button(text: String, kind: String = "", cta: bool = false, exit_style: boo
 	b.custom_minimum_size = Vector2(0, 50)
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	b.add_theme_font_size_override("font_size", 18)
-	b.add_theme_color_override("font_color", TEXT)
-	b.add_theme_color_override("font_hover_color", TEXT)
-	b.add_theme_color_override("font_focus_color", TEXT)
-	var normal := EXIT_BG if exit_style else (CTA if cta else CARD2)
-	var hover := EXIT_BG2 if exit_style else (CTA2 if cta else ACTIVE_BG)
-	b.add_theme_stylebox_override("normal", _style(normal, GOLD_FRAME2 if cta or exit_style else GOLD_FRAME, 2 if cta else 1))
-	b.add_theme_stylebox_override("hover", _style(hover, GOLD, 2))
-	b.add_theme_stylebox_override("pressed", _style(hover, GOLD, 2))
-	b.add_theme_stylebox_override("focus", _style(hover, GOLD, 2))
-	b.add_theme_stylebox_override("disabled", _style(CARD, GOLD_FRAME, 1))
+	b.add_theme_color_override("font_color", pal_text)
+	b.add_theme_color_override("font_hover_color", pal_text)
+	b.add_theme_color_override("font_focus_color", pal_text)
+	var normal := pal_exit_bg if exit_style else (pal_cta if cta else pal_card2)
+	var hover := pal_exit_bg2 if exit_style else (pal_cta2 if cta else pal_active_bg)
+	b.add_theme_stylebox_override("normal", _style(normal, pal_gold_frame2 if cta or exit_style else pal_gold_frame, 2 if cta else 1))
+	b.add_theme_stylebox_override("hover", _style(hover, pal_gold, 2))
+	b.add_theme_stylebox_override("pressed", _style(hover, pal_gold, 2))
+	b.add_theme_stylebox_override("focus", _style(hover, pal_gold, 2))
+	b.add_theme_stylebox_override("disabled", _style(pal_card, pal_gold_frame, 1))
 	if voice != "":
 		b.set_meta("voice_label", voice)
 	if kind != "":
 		var icon := _icon(kind, 28.0)
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		icon.set_anchors_preset(Control.PRESET_CENTER_LEFT)
-		icon.position = Vector2(10, -14)
+		if text == "":
+			icon.set_anchors_preset(Control.PRESET_CENTER)
+			icon.position = Vector2(-14, -14)
+		else:
+			icon.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+			icon.position = Vector2(10, -14)
+			for style_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+				var sb := b.get_theme_stylebox(style_name).duplicate() as StyleBoxFlat
+				sb.content_margin_left = 44
+				b.add_theme_stylebox_override(style_name, sb)
 		b.add_child(icon)
 	return b
 
 func _card() -> VBoxContainer:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _style(CARD, GOLD_FRAME, 1, 12))
+	panel.add_theme_stylebox_override("panel", _style(pal_card, pal_gold_frame, 1, 12))
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	panel.custom_minimum_size = Vector2(0, 500)
+	panel.custom_minimum_size = Vector2.ZERO
+	panel.clip_contents = true
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
 	panel.add_child(box)
@@ -158,38 +221,49 @@ func _card() -> VBoxContainer:
 func _build_header() -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
-	row.custom_minimum_size = Vector2(0, 56)
+	row.custom_minimum_size = Vector2(0, 52)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.clip_contents = true
 	back_button = _button(_tr("lobby_back_modes"), "back", false, false, "назад back חזרה")
-	back_button.custom_minimum_size = Vector2(170, 48)
+	back_button.custom_minimum_size = Vector2(222, 48)
+	back_button.size_flags_stretch_ratio = 0.0
 	back_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	back_button.pressed.connect(func() -> void: show_screen("home"))
 	row.add_child(back_button)
-	title_label = _label(_tr("app_title"), 21, TEXT)
+	title_label = _label(_tr("app_title"), 21, pal_text)
 	title_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	title_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	title_label.clip_text = false
-	title_label.custom_minimum_size = Vector2(230, 48)
+	title_label.custom_minimum_size = Vector2(0, 48)
+	title_label.size_flags_stretch_ratio = 0.0
 	title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(title_label)
 	var header_spacer := Control.new()
 	header_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header_spacer.custom_minimum_size = Vector2(8, 1)
+	header_spacer.custom_minimum_size = Vector2(0, 1)
 	row.add_child(header_spacer)
 	profile_chip = _button("", "profile", false, false, "профиль profile פרופיל")
-	profile_chip.custom_minimum_size = Vector2(240, 48)
+	profile_chip.custom_minimum_size = Vector2(285, 48)
+	profile_chip.size_flags_horizontal = Control.SIZE_SHRINK_END
+	profile_chip.clip_text = true
 	profile_chip.pressed.connect(func() -> void: show_screen("host"))
 	row.add_child(profile_chip)
 	var actions := [["short_load", "load", "_open_save_overlay", "загрузить load טען"],
 		["short_rules", "book", "_open_rules_overlay", "правила rules כללים"],
 		["settings_button", "gear", "_open_settings_overlay", "настройки settings הגדרות"]]
 	for a in actions:
-		var b := _button(_tr(str(a[0])), str(a[1]), false, false, str(a[3]))
-		b.custom_minimum_size = Vector2(118, 48)
+		var b := _button("", str(a[1]), false, false, str(a[3]))
+		b.tooltip_text = _tr(str(a[0]))
+		b.custom_minimum_size = Vector2(52, 48)
+		b.size_flags_horizontal = Control.SIZE_SHRINK_END
 		var method := str(a[2])
 		b.pressed.connect(func() -> void: main.call(method))
 		row.add_child(b)
 	var exit_b := _button(_tr("lobby_exit"), "exit_door", false, true, "выйти выход exit יציאה")
-	exit_b.custom_minimum_size = Vector2(105, 48)
+	exit_b.text = ""
+	exit_b.tooltip_text = _tr("lobby_exit")
+	exit_b.custom_minimum_size = Vector2(52, 48)
+	exit_b.size_flags_horizontal = Control.SIZE_SHRINK_END
 	exit_b.pressed.connect(func() -> void: main.call("_show_exit_confirm"))
 	row.add_child(exit_b)
 	_refresh_profile_chip()
@@ -212,7 +286,7 @@ func _refresh_profile_chip() -> void:
 func _make_confession_selector() -> VBoxContainer:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
-	box.add_child(_label(_tr("your_confession"), 17, MUTED))
+	box.add_child(_label(_tr("your_confession"), 17, pal_muted))
 	confession_option = OptionButton.new()
 	for key in ["confession_judaism_desc", "confession_islam_desc", "confession_christianity_desc", "confession_atheism_desc"]:
 		confession_option.add_item(_tr(key))
@@ -227,7 +301,7 @@ func _make_confession_selector() -> VBoxContainer:
 	return box
 
 func show_screen(next: String) -> void:
-	if next == "home" and str(main.get("phase")) == "lobby":
+	if next == "home" and not _palette_rebuild and str(main.get("phase")) == "lobby":
 		# Returning to mode cards is a mode switch: cancel ENet/MQTT
 		# waiting state so Solo/bots can always start.
 		main.call("_reset_network_for_singleplayer")
@@ -258,7 +332,7 @@ func _build_home() -> void:
 	row.add_child(solo.get_meta("panel"))
 	solo.add_child(_icon("solo", 72.0))
 	solo.add_child(_label(_tr("lobby_solo"), 24))
-	solo.add_child(_label(_tr("lobby_solo_desc"), 16, MUTED))
+	solo.add_child(_label(_tr("lobby_solo_desc"), 16, pal_muted))
 	solo.add_child(_make_confession_selector())
 	var stepper := HBoxContainer.new()
 	stepper.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -288,7 +362,7 @@ func _build_home() -> void:
 	row.add_child(create.get_meta("panel"))
 	create.add_child(_icon("host_wifi", 72.0))
 	create.add_child(_label(_tr("lobby_create_room"), 24))
-	create.add_child(_label(_tr("lobby_create_desc"), 16, MUTED))
+	create.add_child(_label(_tr("lobby_create_desc"), 16, pal_muted))
 	room_name_edit = LineEdit.new()
 	room_name_edit.text = _tr("lobby_room_of") % _player_name()
 	room_name_edit.custom_minimum_size = Vector2(0, 50)
@@ -306,7 +380,7 @@ func _build_home() -> void:
 	row.add_child(join.get_meta("panel"))
 	join.add_child(_icon("join_plug", 72.0))
 	join.add_child(_label(_tr("lobby_join_game"), 24))
-	join.add_child(_label(_tr("lobby_join_desc"), 16, MUTED))
+	join.add_child(_label(_tr("lobby_join_desc"), 16, pal_muted))
 	join_ip_edit = LineEdit.new()
 	join_ip_edit.placeholder_text = "192.168.1.45"
 	join_ip_edit.custom_minimum_size = Vector2(0, 50)
@@ -375,7 +449,7 @@ func _hero_column() -> VBoxContainer:
 	roles.add_child(role_biz_button)
 	col.add_child(roles)
 	col.add_child(_make_confession_selector())
-	col.add_child(_label(_tr("lobby_ai_difficulty"), 17, MUTED))
+	col.add_child(_label(_tr("lobby_ai_difficulty"), 17, pal_muted))
 	difficulty_option = OptionButton.new()
 	for key in ["lobby_diff_easy", "lobby_diff_medium", "lobby_diff_hard"]:
 		difficulty_option.add_item(_tr(key))
@@ -399,7 +473,7 @@ func _refresh_role_buttons() -> void:
 		if b == null:
 			continue
 		b.set_pressed_no_signal(bool(pair[1]))
-		b.add_theme_stylebox_override("normal", _style(ACTIVE_BG if bool(pair[1]) else CARD2, GOLD if bool(pair[1]) else GOLD_FRAME, 2 if bool(pair[1]) else 1))
+		b.add_theme_stylebox_override("normal", _style(pal_active_bg if bool(pair[1]) else pal_card2, pal_gold if bool(pair[1]) else pal_gold_frame, 2 if bool(pair[1]) else 1))
 
 func _accordion() -> VBoxContainer:
 	var box := VBoxContainer.new()
@@ -430,6 +504,8 @@ func _build_hub(host_mode: bool) -> void:
 	row.add_theme_constant_override("separation", 14)
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.custom_minimum_size = Vector2.ZERO
+	row.clip_contents = true
 	body.add_child(row)
 	var hero := _hero_column()
 	row.add_child(hero.get_meta("panel"))
@@ -453,7 +529,8 @@ func _build_hub(host_mode: bool) -> void:
 		start.pressed.connect(_on_start_party_pressed)
 		party_actions.add_child(start)
 		cancel_button = _button(_tr("lobby_cancel_game"), "close", false, true, "отменить игру cancel game בטל משחק")
-		cancel_button.custom_minimum_size = Vector2(190, 60)
+		cancel_button.custom_minimum_size = Vector2(215, 60)
+		cancel_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 		cancel_button.pressed.connect(_on_cancel_game_pressed)
 		party_actions.add_child(cancel_button)
 		_refresh_cancel_button()
@@ -482,7 +559,9 @@ func _build_hub(host_mode: bool) -> void:
 func _refresh_cancel_button() -> void:
 	if cancel_button == null or not is_instance_valid(cancel_button):
 		return
-	cancel_button.visible = bool(main.get("is_host")) or bool(main.get("is_connected")) or bool(main.get("is_connecting")) or str(main.get("relay_room_code")) != "" or bool(main.call("_network_active"))
+	# Always visible in the host hub: preparation itself is cancellable,
+	# and a hidden-until-network button read as missing on the phone.
+	cancel_button.visible = screen == "host"
 
 func _on_cancel_game_pressed() -> void:
 	main.call("_cancel_lobby_game")
@@ -515,6 +594,8 @@ func _refresh_participants() -> void:
 			text = _tr("lobby_slot_ai") % slot
 		var row := _button(text, "profile")
 		row.custom_minimum_size = Vector2(0, 52)
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.clip_text = true
 		row.disabled = slot >= maxi(order.size(), 1)
 		participants_box.add_child(row)
 
@@ -529,7 +610,7 @@ func _refresh_lan() -> void:
 	for child in lan_box.get_children():
 		child.queue_free()
 	if hosts.is_empty():
-		lan_box.add_child(_label(_tr("lobby_no_games"), 17, MUTED))
+		lan_box.add_child(_label(_tr("lobby_no_games"), 17, pal_muted))
 	for ip in hosts.keys():
 		var info: Dictionary = hosts[ip]
 		var b := _button("%s · %s · %s" % [str(info.get("name", "Host")), str(ip), _tr("lobby_join_short")], "host_wifi", false, false, "войти join הצטרף")
