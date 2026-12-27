@@ -1,9 +1,9 @@
 {
   "_comment": "Пепел и налоги: мало денег, тяжёлые штрафы, бизнес рискован, мораль дорога.",
   "start_money": 24120,
-  "pass_start_bonus_min": 51000,
-  "pass_start_bonus_max": 71400,
-  "pass_start_bonus": 61200,
+  "pass_start_bonus_min": 27500,
+  "pass_start_bonus_max": 38500,
+  "pass_start_bonus": 33000,
   "penalty_tile_min": 21120,
   "penalty_tile_max": 47520,
   "penalty_tile_scale": 2.0,
@@ -57,5 +57,5 @@
   "relative_coeff_slope": 0.06,
   "donation_rate_scale": 0.15,
   "performer_points_scale": 0.45,
-  "monthly_salary": 8500
+  "monthly_salary": 4583
 }

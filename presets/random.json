@@ -1,9 +1,9 @@
 {
   "_comment": "Колесо фортуны: широкие диапазоны, переоценки и события решают многое.",
   "start_money": 24120,
-  "pass_start_bonus_min": 81600,
-  "pass_start_bonus_max": 122400,
-  "pass_start_bonus": 102000,
+  "pass_start_bonus_min": 44000,
+  "pass_start_bonus_max": 66000,
+  "pass_start_bonus": 55000,
   "penalty_tile_min": 13200,
   "penalty_tile_max": 39600,
   "penalty_tile_scale": 1.3,
@@ -57,5 +57,5 @@
   "relative_coeff_slope": 0.12,
   "donation_rate_scale": 0.12916666666666668,
   "performer_points_scale": 0.62,
-  "monthly_salary": 8500
+  "monthly_salary": 4583
 }

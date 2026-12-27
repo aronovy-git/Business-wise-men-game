@@ -57,11 +57,11 @@
     }
   },
   "end_of_lap": {
-    "salary": 102000,
+    "salary": 55000,
     "tithe_rate": 0.1,
     "tithe_morality_gain": 1,
     "tithe_joy_gain": 2,
-    "monthly_salary": 8500
+    "monthly_salary": 4583
   },
   "scoring_weights": {
     "money_per_12000": 1.0,
@@ -119,10 +119,10 @@
       "pleasure_free_failure_joy": -2
     }
   },
-  "base_salary": 102000,
+  "base_salary": 55000,
   "max_wisdom": 60,
   "wisdom_target_per_lap": 6.0,
   "bankruptcy_base_chance": 0.15,
   "spiritual_negative_chance": 0.25,
-  "monthly_salary": 8500
+  "monthly_salary": 4583
 }

@@ -1,9 +1,9 @@
 {
-  "_comment": "Annual economy: one lap = one year, salary 8500 ILS/month = 102000/year. Nested model game_model.json; flat override user://balance_config.json. Host config authoritative.",
+  "_comment": "Annual economy: one lap = one year, salary base START salary 55000/year. Nested model game_model.json; flat override user://balance_config.json. Host config authoritative.",
   "start_money": 24120,
-  "pass_start_bonus_min": 102000,
-  "pass_start_bonus_max": 102000,
-  "pass_start_bonus": 102000,
+  "pass_start_bonus_min": 55000,
+  "pass_start_bonus_max": 55000,
+  "pass_start_bonus": 55000,
   "npc_background_count": 24,
   "penalty_tile_min": 15840,
   "penalty_tile_max": 30360,
@@ -54,8 +54,8 @@
   "business_pct_max": 110,
   "dividend_majority_bonus": 0.02,
   "tithe_next_lap_bonus": 0.05,
-  "monthly_salary": 8500,
-  "annual_salary": 102000,
+  "monthly_salary": 4583,
+  "annual_salary": 55000,
   "tithe_rate": 0.1,
   "donation_rate_scale": 0.0833333333
 }

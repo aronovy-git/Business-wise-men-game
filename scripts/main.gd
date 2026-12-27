@@ -53,7 +53,7 @@ const MAX_PLAYERS := 8
 const START_MONEY := 2000
 const START_BUDGET := 2400
 const COINS_PER_MORALITY := 15
-const PASS_START_BONUS := 102000  # annual salary (8500/month x 12)
+const PASS_START_BONUS := 55000  # reduced base START salary per lap/year
 const VIEW_W := 1280.0
 const VIEW_H := 720.0
 # п.38: периметр толще, центр компактнее — боковые клетки шире,
@@ -925,10 +925,10 @@ func _annualize_legacy_config() -> void:
 	# legacy-coin scale must not silently shrink the annual economy:
 	# small money values are lifted to the annual scale, price/pay
 	# scales below 6 are treated as pre-annual multipliers (x12).
-	if int(balance_config.get("pass_start_bonus", 102000)) < 20000:
-		balance_config["pass_start_bonus"] = 102000
-		balance_config["pass_start_bonus_min"] = 81600
-		balance_config["pass_start_bonus_max"] = 122400
+	if int(balance_config.get("pass_start_bonus", 55000)) < 20000 or int(balance_config.get("pass_start_bonus", 55000)) >= 100000:
+		balance_config["pass_start_bonus"] = 55000
+		balance_config["pass_start_bonus_min"] = 44000
+		balance_config["pass_start_bonus_max"] = 66000
 	if int(balance_config.get("start_money", 24120)) < 20000:
 		balance_config["start_money"] = 24120
 	if int(balance_config.get("start_budget", 28800)) < 20000:
@@ -1603,12 +1603,17 @@ func _tts_highlight(text: String) -> void:
 
 
 func _tts_leader_id() -> int:
+	# Leader = total capital (cash + market share value) only; quiz/wisdom
+	# alone never triggers a leadership announcement.
 	var best := -1
-	var best_points := -100000
+	var best_capital := -1000000000
 	for pid_variant in player_order:
 		var pid := int(pid_variant)
-		if players.has(pid) and int(players[pid].get("points", 0)) > best_points:
-			best_points = int(players[pid].get("points", 0))
+		if not players.has(pid):
+			continue
+		var capital := int(players[pid].get("money", 0)) + _share_value(pid)
+		if capital > best_capital:
+			best_capital = capital
 			best = pid
 	return best
 
@@ -1993,19 +1998,65 @@ func _set_npc_background_count(value: int) -> void:
 	_logger().info("SETTINGS", "npc_background_count=%d" % npc_background_count)
 
 
-func _npc_demand_bonus_for(asset_income: int) -> int:
+func _npc_avg_weight() -> float:
 	var n := _npc_count()
+	if n > 0 and int(npc_calc_result.get("count", -1)) == n:
+		return clampf(float(npc_calc_result.get("avg_weight", 1.0)), 0.7, 1.3)
+	return 1.0
+
+
+func _npc_year_report(peer_id: int) -> Dictionary:
+	# Transparent proportional demand: turnover allocated to every
+	# enterprise by demand-category weight x current value; player gets
+	# exactly revenue_i x shares_i/base_i. No shares -> no payout.
+	var n := _npc_count()
+	var report := {"count": n, "purchases": 0, "turnover": 0, "payout": 0, "avg_weight": _npc_avg_weight(), "development": 0.0, "top": [], "breakdown": []}
 	if n <= 0:
-		return 0
-	# Diminishing demand: 24 NPCs ~= +8.1%, 200 ~= +20% of asset
-	# income plus a quarter-salary base, capped so NPCs enrich but
-	# do not replace play. Invisible: no tokens, cards or turns.
-	var factor := 0.25 * float(n) / float(n + 50)
-	var base := float(maxi(asset_income, 0)) + float(ConceptRules.BASE_SALARY) * 0.25
-	var weight := 1.0
-	if int(npc_calc_result.get("count", -1)) == n:
-		weight = clampf(float(npc_calc_result.get("avg_weight", 1.0)), 0.7, 1.3)
-	return mini(int(round(base * factor * weight)), 48000)
+		return report
+	var total_value := maxi(_enterprise_total_value(), 1)
+	var owned_value := 0
+	for pid_variant in player_order:
+		owned_value += _share_value(int(pid_variant))
+	var development := clampf(0.75 + 0.75 * float(owned_value) / float(total_value), 0.75, 1.5)
+	var turnover := int(round(float(n) * float(ConceptRules.BASE_SALARY) * 0.35 * _npc_avg_weight() * development))
+	var weights: Array = []
+	var weight_sum := 0.0
+	for i in tiles.size():
+		if str(tiles[i].get("type", "")) != "enterprise":
+			continue
+		var category := str(tiles[i].get("demand_category", "services"))
+		var demand_weight := float(ConceptRules.DEMAND_WEIGHTS.get(category, 1.0))
+		var weight := demand_weight * float(maxi(_enterprise_value(i), 1))
+		weights.append({"tile": i, "category": category, "weight": weight})
+		weight_sum += weight
+	var payout := 0
+	var revenues: Array = []
+	var breakdown: Array = []
+	for entry_variant in weights:
+		var entry: Dictionary = entry_variant
+		var tile_index := int(entry["tile"])
+		var revenue := int(round(float(turnover) * float(entry["weight"]) / maxf(weight_sum, 1.0)))
+		revenues.append({"tile": tile_index, "revenue": revenue, "category": str(entry["category"])})
+		var base := maxi(_enterprise_base_value(tile_index), 1)
+		var share_pct := float(_shares_of(peer_id, tile_index)) / float(base)
+		var player_part := int(round(float(revenue) * share_pct))
+		if player_part > 0:
+			payout += player_part
+			breakdown.append({"tile": tile_index, "revenue": revenue, "share_pct": share_pct * 100.0, "payout": player_part, "category": str(entry["category"])})
+	revenues.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["revenue"]) > int(b["revenue"]))
+	breakdown.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["payout"]) > int(b["payout"]))
+	report["purchases"] = n * 12
+	report["turnover"] = turnover
+	report["payout"] = payout
+	report["development"] = development
+	report["top"] = revenues.slice(0, mini(3, revenues.size()))
+	report["breakdown"] = breakdown
+	return report
+
+
+func _npc_demand_bonus_for(_asset_income: int) -> int:
+	# Consultation estimate only; actual pay is proportional report above.
+	return 0
 
 
 func _reset_npc_calc() -> void:
@@ -2078,7 +2129,7 @@ func _run_npc_calc_async(generation: int) -> void:
 			var hash_value := int(abs(sin(float(i + 1) * 12.9898) * 43758.5453) * 1000.0) % 1000
 			var weight := 0.7 + float(hash_value) / 1000.0 * 0.6
 			npc_calc_weight_sum += weight
-			npc_calc_spending_sum += int(round(102000.0 * weight * 0.35))  # annual salary based demand
+			npc_calc_spending_sum += int(round(float(ConceptRules.BASE_SALARY) * weight * 0.35))
 			var ability := str(abilities[i % abilities.size()])
 			npc_calc_service_counts[ability] = int(npc_calc_service_counts.get(ability, 0)) + 1
 			npc_calc_cursor += 1
@@ -2097,14 +2148,25 @@ func _run_npc_calc_async(generation: int) -> void:
 
 
 func _pay_npc_demand(peer_id: int) -> int:
-	var bonus := _npc_demand_bonus_for(_asset_income_of(peer_id))
-	if bonus <= 0:
-		return 0
-	_add_money(peer_id, bonus, "money_npc_demand_in")
-	_log_key("npc_demand_income", [_npc_count(), {"player": peer_id}, bonus])
-	if not sim_fast:
-		_logger().info("ECONOMY", "player=%d npc_demand=%d npc_count=%d reason money_npc_demand_in" % [peer_id, bonus, _npc_count()])
+	var report := _npc_year_report(peer_id)
+	var bonus := int(report.get("payout", 0))
+	var top_parts: Array[String] = []
+	for entry_variant in report.get("top", []):
+		var entry: Dictionary = entry_variant
+		top_parts.append("%s:%d" % [_tile_name(int(entry["tile"])), int(entry["revenue"])])
+	var breakdown_parts: Array[String] = []
+	for entry_variant in report.get("breakdown", []):
+		var entry: Dictionary = entry_variant
+		breakdown_parts.append("%s:%.1f%%=%d" % [_tile_name(int(entry["tile"])), float(entry["share_pct"]), int(entry["payout"])])
+	if bonus > 0:
+		_add_money(peer_id, bonus, "money_npc_demand_in")
+		_log_key("npc_demand_income", [_npc_count(), {"player": peer_id}, bonus])
 	stats["npc_demand_total"] = int(stats.get("npc_demand_total", 0)) + bonus
+	stats["npc_turnover_total"] = int(stats.get("npc_turnover_total", 0)) + int(report.get("turnover", 0))
+	stats["npc_purchases_total"] = int(stats.get("npc_purchases_total", 0)) + int(report.get("purchases", 0))
+	_stat_p(peer_id, "npc_demand_count", 1)
+	if not sim_fast:
+		_logger().info("NPC_YEAR_END", "player=%d lap=%d npc_count=%d purchases=%d turnover=%d avg_weight=%.3f development=%.3f player_share=%d top3=%s breakdown=%s reason money_npc_demand_in" % [peer_id, int(players[peer_id].get("laps", 0)), _npc_count(), int(report.get("purchases", 0)), int(report.get("turnover", 0)), float(report.get("avg_weight", 1.0)), float(report.get("development", 0.0)), bonus, ",".join(top_parts), ",".join(breakdown_parts)])
 	return bonus
 
 
@@ -4700,7 +4762,8 @@ func _build_game() -> void:
 	game_margin.add_child(root_vbox)
 	top_hud = PanelContainer.new()
 	top_hud.name = "TopHUDBar"
-	top_hud.custom_minimum_size = Vector2(0, 52)
+	top_hud.custom_minimum_size = Vector2(0, 48)
+	top_hud.clip_contents = true
 	top_hud.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	top_hud.size_flags_stretch_ratio = 0.08
 	top_hud.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4784,13 +4847,14 @@ func _build_game() -> void:
 	# кнопки фиксированной ширины и не уезжают за край/не раздувают центр.
 	var top_row := HBoxContainer.new()
 	top_row.name = "TopHUDRow"
-	top_row.add_theme_constant_override("separation", 10)
+	top_row.add_theme_constant_override("separation", 4)
+	top_row.clip_contents = true
 	top_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_row.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	top_row.mouse_filter = Control.MOUSE_FILTER_PASS  # контейнер не перехватывает клики по именам игроков
 	top_hud.add_child(top_row)
 	players_tabs_row = _make_adaptive_tab_row(48)
-	players_tabs_row.custom_minimum_size = Vector2(340, 40)  # v4.5.1: табы не сжимаются в ноль
+	players_tabs_row.custom_minimum_size = Vector2(220, 40)  # minimal top panel: names only, scrolls
 	players_tabs_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	players_tabs_row.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	players_tabs_row.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -4816,7 +4880,7 @@ func _build_game() -> void:
 	top_row.add_child(hud_centre)
 	var hud_pills := HBoxContainer.new()
 	hud_pills.name = "HUDStatPills"
-	hud_pills.add_theme_constant_override("separation", 8)
+	hud_pills.add_theme_constant_override("separation", 2)
 	hud_pills.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hud_pills.alignment = BoxContainer.ALIGNMENT_CENTER
 	hud_centre.add_child(hud_pills)
@@ -4830,7 +4894,7 @@ func _build_game() -> void:
 		pill_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 		pill_label.clip_text = false
 		pill_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-		pill_label.custom_minimum_size = Vector2(86, 24)
+		pill_label.custom_minimum_size = Vector2(64, 24)
 		pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		pill_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pill_label.add_theme_color_override("font_color", _contrast_safe(Color.html([LogHighlight.COLOUR_NEUTRAL, LogHighlight.COLOUR_ENTERPRISE, LogHighlight.COLOUR_SPIRITUAL, LogHighlight.COLOUR_GAIN][pill_i]), _theme_colour("panel")))
@@ -4845,15 +4909,16 @@ func _build_game() -> void:
 	hud_capital_label.clip_text = false
 	hud_capital_label.add_theme_color_override("font_color", _contrast_safe(Color.html(LogHighlight.COLOUR_NEUTRAL), _theme_colour("panel")))
 	themed_labels.erase(hud_capital_label)
+	hud_capital_label.visible = false  # minimal top panel, no second explanatory line
 	hud_centre.add_child(hud_capital_label)
 	var hud_right_stats := HBoxContainer.new()
 	hud_right_stats.name = "HUDRightStatsGroup"
-	hud_right_stats.add_theme_constant_override("separation", 8)
+	hud_right_stats.add_theme_constant_override("separation", 3)
 	hud_right_stats.size_flags_horizontal = Control.SIZE_SHRINK_END
 	top_row.add_child(hud_right_stats)
 	var hud_right_menu := HBoxContainer.new()
 	hud_right_menu.name = "HUDRightMenuGroup"
-	hud_right_menu.add_theme_constant_override("separation", 8)
+	hud_right_menu.add_theme_constant_override("separation", 3)
 	hud_right_menu.size_flags_horizontal = Control.SIZE_SHRINK_END
 	top_row.add_child(hud_right_menu)
 	var dice_row := HBoxContainer.new()
@@ -5137,7 +5202,7 @@ func _build_game() -> void:
 	_ensure_canvas_layers()
 	test_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	test_row.size_flags_vertical = Control.SIZE_SHRINK_END
-	var debug_margin := UiLayoutScript.safe_margin(Vector4(12, 12, 12, 12))
+	var debug_margin := UiLayoutScript.safe_margin(Vector4(8, 8, 8, 72))  # above bottom tiles/journal
 	debug_margin.name = "DeveloperSafeMargin"
 	debug_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	developer_layer.add_child(debug_margin)
@@ -5206,7 +5271,7 @@ func _build_game() -> void:
 	# toggle pushbutton. YURA only, DeveloperLayer below modal layer.
 	test_button = _make_button(_tr("short_test"), 18, false, "refresh", _tr("tip_test"))
 	test_button.name = "TestRunButton"
-	test_button.custom_minimum_size = Vector2(96, 44)
+	test_button.custom_minimum_size = Vector2(68, 38)
 	test_button.clip_text = true
 	test_button.mouse_filter = Control.MOUSE_FILTER_STOP
 	test_button.focus_mode = Control.FOCUS_ALL
@@ -5220,7 +5285,7 @@ func _build_game() -> void:
 	test_count_spin.step = 1
 	test_count_spin.value = 1
 	test_selected_laps = 1
-	test_count_spin.custom_minimum_size = Vector2(84, 44)
+	test_count_spin.custom_minimum_size = Vector2(64, 38)
 	test_count_spin.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	test_count_spin.tooltip_text = _tr("tip_test_count")
 	test_count_spin.add_theme_font_size_override("font_size", 18)
@@ -5230,7 +5295,7 @@ func _build_game() -> void:
 	test_visual_toggle.name = "TestVisualizationToggle"
 	test_visual_toggle.toggle_mode = true
 	test_visual_toggle.button_pressed = test_visualization_enabled
-	test_visual_toggle.custom_minimum_size = Vector2(238, 44)
+	test_visual_toggle.custom_minimum_size = Vector2(132, 38)
 	test_visual_toggle.clip_text = true
 	test_visual_toggle.mouse_filter = Control.MOUSE_FILTER_STOP
 	test_visual_toggle.focus_mode = Control.FOCUS_ALL
@@ -9051,6 +9116,7 @@ func _statistics_text(bbcode: bool = false) -> String:
 			lines.append("%s: %s" % [_tr("professions_word") if str(players[peer_id].get("role", "")) == "businessman" else _tr("skills_word"), abilities])
 		lines.append(_tr("stats_points_sources") % [int(p.get("points_questions", 0)), int(p.get("points_good_deeds_events", 0)), int(p.get("points_service_events", 0)), int(p.get("points_tithe", 0)), int(p.get("points_donations", 0)), int(p.get("points_trials", 0)), int(p.get("points_performer", 0))])
 		lines.append(_tr("stats_money_sources") % [int(p.get("money_business_in", 0)), int(p.get("money_dividends_in", 0)), int(p.get("money_events_in", 0)), int(p.get("money_start_in", 0)), int(p.get("money_trades_in", 0)), int(p.get("money_penalty_in", 0))])
+		lines.append(_tr("stats_npc_demand") % [int(p.get("money_npc_demand_in", 0)), int(p.get("npc_demand_count", 0))])
 		lines.append(_tr("stats_penalty_player") % [int(p.get("money_penalty_in", 0)), int(p.get("penalty_income_count", 0))])
 		lines.append(_tr("stats_banker_commission") % [int(p.get("money_banker_commission_in", 0)), int(p.get("banker_commission_count", 0))])
 		lines.append(_tr("stats_money_spent") % [absi(int(p.get("money_business_out", 0))), absi(int(p.get("money_events_out", 0))), absi(int(p.get("money_tithe_out", 0))), absi(int(p.get("money_donations_out", 0))), absi(int(p.get("money_losses_out", 0))), absi(int(p.get("money_share_purchases_out", 0))), absi(int(p.get("money_trades_out", 0)))])
@@ -10280,7 +10346,10 @@ func _token_target_position(peer_id: int) -> Vector2:
 	var used := minf(float(mini(occupants.size(), per_row)) * (d + 2.0) - 2.0, rect.size.x - 4.0)
 	var x := rect.position.x + (rect.size.x - used) * 0.5 + float(col) * (d + 2.0)
 	var y := rect.position.y + 2.0 + float(row) * (d + 2.0)
-	return Vector2(x, y)  # always top-third slot, never over icon/price
+	if board_w > 0.0:
+		x = clampf(x, board_origin.x + 2.0, maxf(board_origin.x + 2.0, board_origin.x + board_w - d - 2.0))
+		y = clampf(y, board_origin.y + 2.0, maxf(board_origin.y + 2.0, board_origin.y + board_h - d - 2.0))
+	return Vector2(x, y)  # top-third slot, clamped inside board edges
 
 
 func _sync_tokens() -> void:
@@ -10337,7 +10406,7 @@ func _sync_tokens() -> void:
 		token.visible = phase != "lobby" and not bool(player.get("left", false))
 		var colour := _player_colour(int(player.get("colour_index", 0)))
 		var is_active_token := peer_id == _current_player_id() and phase == "playing"
-		token.scale = Vector2(1.18, 1.18) if is_active_token else Vector2.ONE
+		token.scale = Vector2(1.08, 1.08) if is_active_token else Vector2.ONE  # ring stays inside edge tiles
 		token.pivot_offset = Vector2(11, 11)
 		token.z_index = 32 if is_active_token else 30
 		var token_key := "%s|%.2f|%.2f|%d|%s" % [theme_name, contrast, brightness, int(player.get("colour_index", 0)), str(is_active_token)]
@@ -10535,12 +10604,12 @@ func _refresh_sidebar() -> void:
 			hud_resources_label.text = _bidi("%d %s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d · %s" % [int(hp.get("money", 0)), _tr("coins"), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps, _skills_text(current_id)])
 	if players.has(current_id) and hud_stat_labels.size() == 4:
 		var hp2: Dictionary = players[current_id]
-		var pill_texts := ["👛 " + ConceptRules.format_money(int(hp2.get("money", 0))), "📈 %s %d" % [_tr("shares_word"), _share_value(current_id)], "📖 %s %d" % [_tr("points_short"), int(hp2.get("points", 0))], "😊 %s %+d" % [_tr("joy_short"), int(hp2.get("joy", 0))]]
+		var pill_texts := ["👛 " + ConceptRules.format_money(int(hp2.get("money", 0))), "📈 %d" % _share_value(current_id), "📖 %d" % int(hp2.get("points", 0)), "😊 %+d" % int(hp2.get("joy", 0))]  # minimal icons+numbers
 		var pill_kinds := ["neutral", "enterprise", "spiritual", "gain"]
 		for pill_i in range(4):
 			(hud_stat_labels[pill_i] as Label).add_theme_color_override("font_color", Color.html(_highlight_colour(str(pill_kinds[pill_i]), _skin_colour("#1B201E"))))
 			(hud_stat_labels[pill_i] as Label).text = _bidi(str(pill_texts[pill_i]))
-			(hud_stat_labels[pill_i] as Label).tooltip_text = _bidi("%s %d · %s %d/%d" % [_tr("capital_word"), _capital_of(current_id), _tr("lap_word"), int(hp2.get("laps", 0)), total_laps])
+			(hud_stat_labels[pill_i] as Label).tooltip_text = ""
 	if hud_capital_label != null and players.has(current_id):
 		if hud_stat_labels.size() > 3:
 			(hud_stat_labels[3] as Label).add_theme_color_override("font_color", Color.html(_highlight_colour("loss" if int(players[current_id].get("joy", 0)) <= 0 else "gain", _skin_colour("#1B201E"))))
@@ -10614,14 +10683,14 @@ func _rebuild_player_buttons(my_id: int, current_id: int) -> void:
 		var is_selected := peer_id == _centre_selected_id
 		var you := _tr("you_suffix") if peer_id == my_id else ""
 		var profile_name := _character_profile_name(peer_id)
-		var tab := _make_button(("▶ " if is_current else "") + _display_name(peer_id) + "\n" + profile_name, 14, is_current, "", "%s · %s\n%s" % [_display_name(peer_id), profile_name, _tr("tip_centre_current") if is_current else _tr("tip_centre_shadow")])
+		var tab := _make_button(("▶ " if is_current else "") + _display_name(peer_id), 14, is_current, "", "")  # minimal top panel: name only
 		tab.set_meta("profile_name", profile_name)
 		tab.name = "PlayerTab_%d" % peer_id
 		tab.set_meta("peer_id", peer_id)
 		tab.toggle_mode = true
 		tab.set_pressed_no_signal(is_selected)
-		tab.custom_minimum_size = Vector2(128, 52)  # имя + персонаж в две строки, дальше прокрутка
-		tab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tab.custom_minimum_size = Vector2(92, 40)
+		tab.autowrap_mode = TextServer.AUTOWRAP_OFF
 		tab.visible = true
 		tab.disabled = false
 		tab.mouse_filter = Control.MOUSE_FILTER_STOP  # имя игрока — полноценная кнопка
@@ -10989,7 +11058,7 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		var action_tile_type := str(action_tile.get("type", ""))
 		var my_joy := int(players[my_id].get("joy", 0))
 		var availability := ConceptRules.action_availability(action_tile_type, my_joy)
-		var business_money := ConceptRules.action_business_money(action_tile_type)
+		var business_money := ConceptRules.action_business_money(action_tile_type, int(action_tile.get("id", -1)))
 		var study_gain := _study_gain_for(my_id, action_tile_type, action_tile_index)
 		var relax_values := ConceptRules.action_relax(my_money)
 		var relax_tip := _tr("tip_action_relax_free") if int(relax_values[0]) == 0 else _tr("tip_action_relax") % int(relax_values[0])
@@ -13384,14 +13453,15 @@ func _profession_lap_active(peer_id: int) -> bool:
 
 
 func _study_gain_for(peer_id: int, tile_type: String, tile_index: int) -> int:
-	var gain := ConceptRules.action_study_morality(tile_type, tile_index)
+	var tile_id := int(tiles[tile_index].get("id", -1)) if tile_index >= 0 and tile_index < tiles.size() else -1
+	var gain := ConceptRules.action_study_morality(tile_type, tile_index, tile_id)
 	if _profession_lap_active(peer_id):
 		gain += PROFESSION_STUDY_BONUS
 	return gain
 
 
 func _study_joy_for(peer_id: int) -> int:
-	return -3 if _profession_lap_active(peer_id) else ConceptRules.ACTION_STUDY_JOY
+	return -1 if _profession_lap_active(peer_id) else ConceptRules.ACTION_STUDY_JOY
 
 
 func _host_ability(peer_id: int, action: String, ability: String, replace_ability: String = "") -> bool:
@@ -13876,9 +13946,10 @@ func _maybe_spiritual_negative(peer_id: int, tile_index: int, force: bool = fals
 	var variant := str(variants[randi_range(0, variants.size() - 1)])
 	if variant == "donation":
 		_add_money(peer_id, -ConceptRules.SPIRITUAL_NEGATIVE_DONATION, "money_spiritual_donation_out")
+		_add_points(peer_id, 1, "spiritual_negative_donation")
 		_log_key("spiritual_negative_donation_log", [{"i18n_key": "spiritual_negative_donation"}, {"player": peer_id}, ConceptRules.SPIRITUAL_NEGATIVE_DONATION])
 		if not sim_fast:
-			_logger().info("ECONOMY", "player=%d spiritual_negative=%s tile=%d donation=%d" % [peer_id, variant, tile_index, ConceptRules.SPIRITUAL_NEGATIVE_DONATION])
+			_logger().info("ECONOMY", "player=%d spiritual_negative=%s tile=%d donation=%d wisdom_delta=+1" % [peer_id, variant, tile_index, ConceptRules.SPIRITUAL_NEGATIVE_DONATION])
 		return true
 	var wisdom_loss := randi_range(1, 2)
 	_add_points(peer_id, -wisdom_loss, "spiritual_negative")
@@ -14632,7 +14703,7 @@ func _host_action_roll(peer_id: int, forced_roll: int = 0) -> void:
 	var tile_index := int(pending.get("tile", 0))
 	var choice := str(pending.get("choice", "business"))
 	var roll := clampi(forced_roll, 1, 6) if forced_roll > 0 else randi_range(1, 6)
-	var outcome := ConceptRules.action_roll_outcome(choice, roll, int(players[peer_id].get("money", 0)), str(tiles[tile_index].get("type", "")))
+	var outcome := ConceptRules.action_roll_outcome(choice, roll, int(players[peer_id].get("money", 0)), str(tiles[tile_index].get("type", "")), int(tiles[tile_index].get("id", -1)))
 	var money_delta := int(outcome[0])
 	var morality_delta := int(outcome[1])
 	var joy_delta := int(outcome[2])
@@ -14885,15 +14956,15 @@ func _apply_tithe(peer_id: int, pay: bool, amount: int, profit: int = 0, points_
 		stats["tithe_amount_total"] = int(stats.get("tithe_amount_total", 0)) + paid
 		_stat_p(peer_id, "tithe_paid_count", 1)
 		_add_money(peer_id, -paid, "money_tithe_out")
-		_add_points(peer_id, points_gain, "tithe")
-		_add_joy(peer_id, 2, "tithe")  # v0.3 tithe_joy_gain
+		_add_points(peer_id, points_gain, "tithe_paid")
+		_add_joy(peer_id, 2, "tithe_paid")
 		players[peer_id]["pending_tithe_bonus"] = int(round(float(maxi(profit, 0)) * _cfg_float("tithe_next_lap_bonus", 0.05)))
 		_log_key("tithe_paid", [{"player": peer_id}, profit, paid, points_gain])
 		_queue_narration("narr_tithe_paid", [{"player": peer_id}, paid, points_gain])
 	else:
 		stats["tithe_skipped"] = int(stats.get("tithe_skipped", 0)) + 1
 		_stat_p(peer_id, "tithe_skipped_count", 1)
-		_add_points(peer_id, -points_loss, "tithe")
+		_add_points(peer_id, -points_loss, "tithe_missed")
 		_log_key("tithe_skipped", [{"player": peer_id}, profit, points_loss])
 		_queue_narration("narr_tithe_skipped", [{"player": peer_id}, points_loss])
 
@@ -16246,9 +16317,9 @@ func _perform_bot_step(actor: int) -> void:
 			var pending_tile := int(pending.get("tile", -1))
 			var tile_type := str(tiles[pending_tile].get("type", "")) if pending_tile >= 0 else ""
 			var spiritual := tile_type in ["mitzvah", "start"] or pending_tile in ConceptRules.STUDY_TILES
-			var bot_choice := BotAI.post_landing_choice(int(player.get("joy", 0)), str(player.get("role", "sage")), tile_type, spiritual)
+			var bot_choice := BotAI.post_landing_choice(int(player.get("joy", 0)), str(player.get("role", "sage")), tile_type, spiritual, int(player.get("money", 0)), ConceptRules.ACTION_RELAX_COST)
 			if not sim_fast:
-				_logger().info("DECISION", "player=%d action=%s reason=%s joy=%d money=%d tile_type=%s" % [actor, bot_choice, BotAI.post_landing_reason(int(player.get("joy", 0)), tile_type, spiritual), int(player.get("joy", 0)), int(player.get("money", 0)), tile_type])
+				_logger().info("DECISION", "player=%d action=%s reason=%s joy=%d money=%d tile_type=%s" % [actor, bot_choice, BotAI.post_landing_reason(int(player.get("joy", 0)), tile_type, spiritual, int(player.get("money", 0)), ConceptRules.ACTION_RELAX_COST), int(player.get("joy", 0)), int(player.get("money", 0)), tile_type])
 			_host_choose_action(actor, bot_choice)
 		"action_roll":
 			if _pending_actor() != actor:
@@ -19889,7 +19960,7 @@ func _run_bot_self_test() -> void:
 	geo_ok = geo_ok and ConceptRules.action_business_money("enterprise") == 20700 and ConceptRules.action_study_morality("mitzvah", 1) == 2
 	geo_ok = geo_ok and not ConceptRules.action_can_work(0) and ConceptRules.action_can_work(1)
 	geo_ok = geo_ok and ConceptRules.action_relax(0) == [0, 15] and ConceptRules.action_relax(1200) == [1200, 25]
-	geo_ok = geo_ok and BotAI.post_landing_choice(15, "businessman", "enterprise", false) == "relax" and BotAI.post_landing_reason(15, "enterprise", false) == "low_joy_relax" and BotAI.buy_reserve(5, false, 0, 216000, false) == 36000 and ConceptRules.ACTION_STUDY_JOY == -6
+	geo_ok = geo_ok and BotAI.post_landing_choice(15, "businessman", "enterprise", false) == "business" and BotAI.post_landing_choice(-3, "businessman", "enterprise", false, 20000) == "relax" and BotAI.post_landing_choice(-3, "businessman", "enterprise", false, 0) == "business" and BotAI.buy_reserve(5, false, 0, 216000, false) == 36000 and ConceptRules.ACTION_STUDY_JOY == -2 and ConceptRules.BASE_SALARY == 55000 and ConceptRules.ACTION_RELAX_JOY == 12
 	geo_ok = geo_ok and BotAI.post_landing_choice(16, "businessman", "enterprise", false) == "business"
 	geo_ok = geo_ok and BotAI.post_landing_choice(16, "sage", "mitzvah", true) == "study"
 	geo_ok = geo_ok and ConceptRules.action_availability("enterprise", 1) == {"business": true, "study": true, "relax": true}
@@ -19949,7 +20020,7 @@ func _run_bot_self_test() -> void:
 		var name_tab := players_tabs.get_child(0) as Button
 		hud_ok = hud_ok and name_tab != null and not name_tab.disabled and name_tab.mouse_filter == Control.MOUSE_FILTER_STOP
 		hud_ok = hud_ok and hud_resources_label.mouse_filter == Control.MOUSE_FILTER_IGNORE
-		hud_ok = hud_ok and players_tabs_row.size_flags_horizontal == Control.SIZE_SHRINK_BEGIN and players_tabs_row.custom_minimum_size.x >= 340.0
+		hud_ok = hud_ok and players_tabs_row.size_flags_horizontal == Control.SIZE_SHRINK_BEGIN and players_tabs_row.custom_minimum_size.x >= 200.0
 		hud_ok = hud_ok and game_box.anchor_right == 1.0 and game_margin.anchor_right == 1.0 and board_container.anchor_right == 1.0
 		hud_ok = hud_ok and centre_log_view.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART and not centre_log_view.fit_content
 		popup_overlay.visible = false
@@ -19974,7 +20045,7 @@ func _run_bot_self_test() -> void:
 	if players.has(conn_actor):
 		players[conn_actor]["professions"] = ["водитель"]
 		players[conn_actor]["profession_lap"] = int(players[conn_actor].get("laps", 0))
-		conn_ok = conn_ok and _profession_lap_active(conn_actor) and _study_gain_for(conn_actor, "enterprise", 15) == 2 and _study_joy_for(conn_actor) == -3
+		conn_ok = conn_ok and _profession_lap_active(conn_actor) and _study_gain_for(conn_actor, "enterprise", 15) == 2 and _study_joy_for(conn_actor) == -1
 		players[conn_actor]["professions"] = []
 		players[conn_actor]["profession_lap"] = -1
 	if not conn_ok: print("BOT_TEST_BLOCK_FAIL connections_professions_study")
@@ -20120,10 +20191,10 @@ func _run_bot_self_test() -> void:
 	if not bundle_ok: print("BOT_TEST_BLOCK_FAIL log_bundle_test_controls_contrast log_file=", log_file_path, " spin=", test_count_spin.value if test_count_spin != null else -1, " telemetry_lines=", telemetry_lines.size(), " schema=", schema_parsed, " developers=", developers.size(), " payload_downloads=", payload_downloads, " downloads_copy=", downloads_copy, " logs_parent=", logs_top_button.get_parent() == controls_save_button.get_parent(), " dev_parent=", developer_tools_container.get_parent().name if developer_tools_container.get_parent() != null else "null", " test_parent=", test_row_ref.get_parent().name if test_row_ref.get_parent() != null else "null")
 	ok = ok and bundle_ok
 	checks.append("log_bundle_test_controls_contrast_audit")
-	var profiles_ok := CharacterProfiles.count() == 10 and ConceptRules.MONTHLY_SALARY == 8500 and ConceptRules.BASE_SALARY == 102000 and ConceptRules.MAX_WISDOM == 60
-	profiles_ok = profiles_ok and CharacterProfiles.lap_income(CharacterProfiles.by_index(0), ConceptRules.BASE_SALARY) == 306000
-	profiles_ok = profiles_ok and CharacterProfiles.lap_income(CharacterProfiles.by_index(4), ConceptRules.BASE_SALARY) == 168000
-	profiles_ok = profiles_ok and CharacterProfiles.lap_income(CharacterProfiles.by_index(7), ConceptRules.BASE_SALARY) == 306000
+	var profiles_ok := CharacterProfiles.count() == 10 and ConceptRules.BASE_SALARY == 55000 and ConceptRules.MAX_WISDOM == 60
+	profiles_ok = profiles_ok and CharacterProfiles.lap_income(CharacterProfiles.by_index(0), ConceptRules.BASE_SALARY) == 259000
+	profiles_ok = profiles_ok and CharacterProfiles.lap_income(CharacterProfiles.by_index(4), ConceptRules.BASE_SALARY) == 121000
+	profiles_ok = profiles_ok and CharacterProfiles.lap_income(CharacterProfiles.by_index(7), ConceptRules.BASE_SALARY) == 259000
 	profiles_ok = profiles_ok and _profile_summary_text(8).contains("366000")
 	var lubavitch := CharacterProfiles.by_index(0)
 	profiles_ok = profiles_ok and int(lubavitch.get("wisdom", 0)) == 120 and int(lubavitch.get("cash", 0)) >= 100000 and CharacterProfiles.wisdom_cap(lubavitch, ConceptRules.MAX_WISDOM) == 120
@@ -20162,7 +20233,7 @@ func _run_bot_self_test() -> void:
 		profiles_ok = profiles_ok and preview_text.contains(_tr("profile_preview_skills").split("%s")[0]) and (preview_text.contains(_tr("profile_preview_assets").split("%d")[0]) or preview_text.contains(_tr("profile_preview_no_assets").split("%d")[0]))
 	npc_background_count = 24
 	_reset_npc_calc()
-	profiles_ok = profiles_ok and _npc_demand_bonus_for(204000) > 12000 and _npc_service_available("CEO") and _npc_service_available("учитель")
+	profiles_ok = profiles_ok and _npc_year_report(1).get("turnover", 0) > 0 and _npc_service_available("CEO") and _npc_service_available("учитель")
 	var npc_payment := _pay_service_holder(1, 15, "CEO", 100)
 	profiles_ok = profiles_ok and int(npc_payment.get("recipient", 0)) == NPC_EMPLOYER and str(npc_payment.get("reason", "")) == "npc"
 	var saved_phase_npc := phase
@@ -20199,7 +20270,7 @@ func _run_bot_self_test() -> void:
 	for tab_child in players_tabs.get_children():
 		var tab_button := tab_child as Button
 		if tab_button != null and int(tab_button.get_meta("peer_id", -1)) == 1:
-			hud_profile_ok = hud_profile_ok and tab_button.text.contains(_character_profile_name(1)) and str(tab_button.get_meta("profile_name", "")) == _character_profile_name(1)
+			hud_profile_ok = hud_profile_ok and not tab_button.text.contains(_character_profile_name(1)) and str(tab_button.get_meta("profile_name", "")) == _character_profile_name(1)
 	profiles_ok = profiles_ok and hud_profile_ok
 	profiles_ok = profiles_ok and advisor_layer != null and advisor_layer.layer == 20 and consultation_overlay.get_parent() == advisor_layer and advisor_close != null and advisor_close.custom_minimum_size.x <= 180.0 and advisor_close.size_flags_horizontal == Control.SIZE_SHRINK_END
 	consultation_cache_text = ""

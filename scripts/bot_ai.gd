@@ -68,31 +68,32 @@ static func accepts_contract_end(is_worker: bool, worker_money: int, contract_la
 	return worker_money >= 6000 or contract_laps_left <= 1 or randf() < 0.25
 
 
-static func post_landing_reason(joy: int, tile_type: String, spiritual_tile: bool) -> String:
+static func post_landing_reason(joy: int, tile_type: String, _spiritual_tile: bool, money: int = 999999999, relax_cost: int = 14400) -> String:
 	if tile_type == "loss":
 		return "penalty_tile_study_only"
 	if joy >= 90:
 		return "enterprise_business_bonus" if tile_type == "enterprise" else "spiritual_study_bonus"
-	if joy <= 15:
+	if joy <= -3 and (money >= relax_cost or joy <= -10):
 		return "low_joy_relax"
+	if joy <= -3:
+		return "low_cash_profile_action"
 	if tile_type == "enterprise":
 		return "enterprise_business_bonus"
 	if spiritual_tile:
 		return "spiritual_study_bonus"
-	return "default_relax"
+	return "profile_study"
 
 
-static func post_landing_choice(joy: int, _role: String, tile_type: String, spiritual_tile: bool) -> String:
-	# Respect the same tile-type availability as the human UI.
-	# At joy >= 90 bots never waste a turn on relax.
+static func post_landing_choice(joy: int, _role: String, tile_type: String, _spiritual_tile: bool, money: int = 999999999, relax_cost: int = 14400) -> String:
+	# Relax is an emergency recovery, not the default: at joy >= -2 bots
+	# use the tile profile (business/study). Paid relax also needs cash;
+	# only a deep joy hole (<= -10) justifies free basic rest.
 	if tile_type == "loss":
 		return "study"
 	if joy >= 90:
 		return "business" if tile_type == "enterprise" else "study"
-	if joy <= 15:
+	if joy <= -3 and (money >= relax_cost or joy <= -10):
 		return "relax"
 	if tile_type == "enterprise":
 		return "business"
-	if spiritual_tile:
-		return "study"
-	return "relax"
+	return "study"

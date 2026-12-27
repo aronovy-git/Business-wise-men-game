@@ -1,9 +1,9 @@
 {
   "_comment": "Светлый рассвет: щедрая экономика, мораль на старте дороже (калибровка против 100/0 v4.0).",
   "start_money": 24120,
-  "pass_start_bonus_min": 102000,
-  "pass_start_bonus_max": 122400,
-  "pass_start_bonus": 112200,
+  "pass_start_bonus_min": 55000,
+  "pass_start_bonus_max": 66000,
+  "pass_start_bonus": 60500,
   "penalty_tile_min": 15840,
   "penalty_tile_max": 30360,
   "penalty_tile_scale": 0.9,
@@ -57,5 +57,5 @@
   "relative_coeff_slope": 0.14,
   "donation_rate_scale": 0.12083333333333333,
   "performer_points_scale": 0.7,
-  "monthly_salary": 8500
+  "monthly_salary": 4583
 }
