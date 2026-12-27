@@ -24,10 +24,10 @@
   "mitzvah_consolation": 0,
   "event_chance": 0.45,
   "event_points": 3,
-  "event_holder_points": 2,
+  "event_holder_points": 0,
   "event_pay_scale": 12.0,
   "profession_event_chance": 0.25,
-  "profession_event_points": 3,
+  "profession_event_points": 1,
   "profession_pay_scale": 12.0,
   "service_fee_scale": 0.8,
   "banker_commission_min": 0.008,
@@ -57,5 +57,13 @@
   "monthly_salary": 4583,
   "annual_salary": 55000,
   "tithe_rate": 0.1,
-  "donation_rate_scale": 0.0833333333
+  "donation_rate_scale": 0.0833333333,
+  "wealth_floor": 1000,
+  "joy_wealth_scale": 14.0,
+  "joy_wealth_cap": 8,
+  "log_next_delay_sec": 2.0,
+  "bot_watchdog_sec": 4.0,
+  "morale_passive_wisdom": 0,
+  "morale_service_wisdom": 1,
+  "morale_performer_wisdom": 0
 }

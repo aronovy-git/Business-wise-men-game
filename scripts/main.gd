@@ -14,6 +14,10 @@ extends Control
 ##   ручной ввод IP всегда работает как запасной вариант.
 
 const BotAI := preload("res://scripts/bot_ai.gd")
+const BalanceConfig := preload("res://scripts/balance_config.gd")
+const Morale := preload("res://scripts/morale.gd")
+const BotUtility := preload("res://scripts/bot_utility.gd")
+const RulesFacade := preload("res://scripts/rules_facade.gd")
 const ConceptRules := preload("res://scripts/concept_rules.gd")
 const BoardGeometry := preload("res://scripts/board_geometry.gd")
 const LapEventManager := preload("res://scripts/lap_event_manager.gd")
@@ -29,8 +33,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "6.0.0"
-const GAME_VERSION_CODE := 72
+const GAME_VERSION := "6.0.1"
+const GAME_VERSION_CODE := 73
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
 # external-config priority at startup. Log export still copies the
@@ -98,7 +102,7 @@ const CONFESSION_LEADER := {"judaism": "цадик", "islam": "имам", "chris
 const LEADER_SKILLS := ["цадик", "имам", "священник", "учёный"]
 const EVENT_CHANCE := 0.45  # шанс события вместо вопроса при выборе заповеди
 const EVENT_POINTS := 6  # очки заповеди действующему игроку за событие
-const EVENT_HOLDER_POINTS := 2  # очки исполнителю навыка
+const EVENT_HOLDER_POINTS := 0  # passive performer wisdom is 0
 const EVENT_PAY := {"шохет": 75, "моэль": 100, "цадик": 95, "имам": 95, "священник": 95, "учёный": 95, "софер": 80, "кантор": 65, "учитель": 60}
 # Профессии Бизнесмена: порог каждой профессии зависит от прибыльности
 # (эксперимент после v1.12). Три выбора (слоты) открываются при капитале
@@ -121,7 +125,7 @@ const ABILITY_LEVEL_MULT := [1.0, 1.25, 1.5]  # плата L2 +25%, L3 +50% (н�
 const ABILITY_LEVEL_POINTS := [2, 3, 4]  # очки исполнителя по уровню
 const BANKER_COMMISSION_RATE := 0.01  # банкир получает 1% с банковских операций: 5% давали ~600 монет/партию комиссии и перегревали профессию (симуляции эксперимента)
 const PROFESSION_EVENT_CHANCE := 0.25  # шанс события услуги при выборе бизнеса (п.37: было 0.25)
-const PROFESSION_EVENT_POINTS := 3  # очки заповеди плательщику за услугу
+const PROFESSION_EVENT_POINTS := 1  # active payer wisdom for a service
 const PROFESSION_PAY := {"повар": 100, "банкир": 120, "торговец": 90, "строитель": 110, "врач": 115, "водитель": 80, "адвокат": 120}
 const PENALTY_PROFESSION_SHARE := 0.5  # доля платежа штрафной клетки владельцу профессии (v1.12), остальное — банк
 const REVALUATION_MAX_PCT := 0.20  # переоценка предприятий: ±20% за круг, сумма ноль
@@ -287,6 +291,8 @@ var is_connecting: bool = false  # клиент ещё подключается 
 var is_bot_game: bool = false
 var bot_turn_running: bool = false
 var bot_generation: int = 0
+var _bot_watchdog_generation: int = 0
+var _bot_watchdog_signature: String = ""
 var suppress_bot_auto: bool = false
 var sim_fast: bool = false  # симуляции баланса: без перерисовки UI на каждый шаг
 var sim_strategy: String = ""
@@ -368,6 +374,9 @@ var right_sidebar: VBoxContainer = null  # v4.4 RightSidebar (journal/quick/prof
 var centre_board_hub: PanelContainer = null  # v4.4 CenterBoardHub inside board
 var hud_resources_label: Label = null
 var hud_stat_labels: Array = []  # 4 HUD pills: wallet/shares/wisdom/joy
+var hud_stat_icons: Array = []  # TileIcon emblem beside each HUD value
+var hud_player_button: Button  # compact «Игрок» right of current resources
+var stats_player_buttons: Array = []  # player list inside statistics
 var hud_counter_buttons: Array = []  # right counters: collection/upgrades
 var hud_capital_label: Label = null
 var centre_card_plate: PanelContainer = null
@@ -520,8 +529,8 @@ var dice_audit_business: Array = [0,0,0]  # п.37: [отрицательных, 
 var business_pct_sum: int = 0
 var players_scroll: ScrollContainer
 var players_box: VBoxContainer
-var players_tabs: HBoxContainer  # п.11: тени-имена сверху, в AdaptiveTabRow
-var players_tabs_row = null
+# The old top-left player pager was removed in 6.0.1; the player list
+# lives in the statistics modal opened by the HUD «Игрок» button.
 var _centre_selected_id: int = -1  # п.11: выбранный в центре игрок
 var _centre_last_current_id: int = -1
 var _turn_card_muted_test: bool = false  # п.8: закрыл карточки в тесте — больше не показывать в этом прогоне
@@ -542,6 +551,9 @@ var safe_mode: bool = false
 var _breadcrumb_last: String = ""
 var log_prev_button: Button
 var log_next_button: Button
+var log_next_timer: Timer
+var _log_next_pending: bool = false
+var _log_next_generation: int = 0
 var log_top_button: Button
 var log_bottom_button: Button
 var _log_programmatic_scroll: bool = false
@@ -4853,16 +4865,7 @@ func _build_game() -> void:
 	top_row.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	top_row.mouse_filter = Control.MOUSE_FILTER_PASS  # контейнер не перехватывает клики по именам игроков
 	top_hud.add_child(top_row)
-	players_tabs_row = _make_adaptive_tab_row(48)
-	players_tabs_row.custom_minimum_size = Vector2(220, 40)  # minimal top panel: names only, scrolls
-	players_tabs_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	players_tabs_row.layout_direction = Control.LAYOUT_DIRECTION_LTR
-	players_tabs_row.mouse_filter = Control.MOUSE_FILTER_PASS
-	players_tabs = players_tabs_row.box
-	players_tabs.name = "PlayerTabs"
-	players_tabs.mouse_filter = Control.MOUSE_FILTER_PASS
-	players_tabs.add_theme_constant_override("separation", 8)
-	top_row.add_child(players_tabs_row)
+	# 6.0.1: no top-left player pager; resources + «Игрок» only.
 	hud_resources_label = _make_label("", 13)
 	hud_resources_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	hud_resources_label.name = "HUDResources"
@@ -4885,23 +4888,52 @@ func _build_game() -> void:
 	hud_pills.alignment = BoxContainer.ALIGNMENT_CENTER
 	hud_centre.add_child(hud_pills)
 	hud_stat_labels.clear()
+	hud_stat_icons.clear()
+	var hud_icon_kinds := ["coin", "shares", "points", "joy"]
+	var hud_icon_tips := ["tip_money", "tip_shares", "tip_points", "joy_short"]
 	for pill_i in range(4):
 		var pill := PanelContainer.new()
+		pill.name = "HUDResourcePill_%d" % pill_i
 		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		pill.add_theme_stylebox_override("panel", _panel_style(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, 8, 8.0, 8.0, 2.0, 2.0))
-		var pill_label := _make_label("", 13)
+		pill.add_theme_stylebox_override("panel", _panel_style(Color(1.0, 0.98, 0.90, 0.96), Color(0.72, 0.58, 0.28, 0.9), 1, 10, 5.0, 5.0, 2.0, 2.0))
+		var pill_row := HBoxContainer.new()
+		pill_row.name = "HUDResourceRow_%d" % pill_i
+		pill_row.add_theme_constant_override("separation", 3)
+		pill_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		pill.add_child(pill_row)
+		var pill_icon := TileIcon.new()
+		pill_icon.name = "HUDResourceIcon_%d" % pill_i
+		pill_icon.custom_minimum_size = Vector2(28, 28)
+		pill_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		pill_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pill_icon.tooltip_text = _tr(str(hud_icon_tips[pill_i]))
+		pill_icon.set_icon(str(hud_icon_kinds[pill_i]), _contrast_safe(Color.html([LogHighlight.COLOUR_NEUTRAL, LogHighlight.COLOUR_ENTERPRISE, LogHighlight.COLOUR_SPIRITUAL, LogHighlight.COLOUR_GAIN][pill_i]), Color(1.0, 0.98, 0.90)))
+		pill_row.add_child(pill_icon)
+		var pill_label := _make_label("", 14)
+		pill_label.name = "HUDResourceValue_%d" % pill_i
 		pill_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		pill_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		pill_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 		pill_label.clip_text = false
 		pill_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-		pill_label.custom_minimum_size = Vector2(64, 24)
+		pill_label.custom_minimum_size = Vector2(62, 28)
 		pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		pill_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		pill_label.add_theme_color_override("font_color", _contrast_safe(Color.html([LogHighlight.COLOUR_NEUTRAL, LogHighlight.COLOUR_ENTERPRISE, LogHighlight.COLOUR_SPIRITUAL, LogHighlight.COLOUR_GAIN][pill_i]), _theme_colour("panel")))
+		pill_label.add_theme_color_override("font_color", _contrast_safe(Color.html([LogHighlight.COLOUR_NEUTRAL, LogHighlight.COLOUR_ENTERPRISE, LogHighlight.COLOUR_SPIRITUAL, LogHighlight.COLOUR_GAIN][pill_i]), Color(1.0, 0.98, 0.90)))
 		themed_labels.erase(pill_label)
-		pill.add_child(pill_label)
+		pill_row.add_child(pill_label)
 		hud_pills.add_child(pill)
 		hud_stat_labels.append(pill_label)
+		hud_stat_icons.append(pill_icon)
+	hud_player_button = _make_button(_tr("short_player"), 15, false, "player", _tr("tip_player"))
+	hud_player_button.name = "HUDPlayerButton"
+	hud_player_button.custom_minimum_size = Vector2(104, 44)
+	hud_player_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	hud_player_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hud_player_button.clip_text = true
+	hud_player_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	hud_player_button.pressed.connect(_on_hud_player_pressed)
+	hud_pills.add_child(hud_player_button)
 	hud_capital_label = _make_label("", 12)
 	hud_capital_label.name = "HUDCapitalLap"
 	hud_capital_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -5614,6 +5646,8 @@ func _close_overlay(overlay: Control) -> void:
 	if overlay == turn_card_overlay:
 		_dismiss_turn_cards()  # п.8: крестик/затемнение закрывают, а не листают
 	else:
+		if overlay == journal_overlay:
+			_cancel_log_next()
 		overlay.visible = false
 
 
@@ -7324,6 +7358,44 @@ func _build_stats_overlay() -> void:
 	if not get_viewport().size_changed.is_connected(_layout_stats_overlay):
 		get_viewport().size_changed.connect(_layout_stats_overlay)
 
+func _rebuild_stats_player_focus() -> void:
+	stats_player_buttons.clear()
+	if stats_chart_box == null or player_order.is_empty():
+		return
+	var plate_box := _plate(stats_chart_box)
+	plate_box.name = "StatsPlayerList"
+	plate_box.add_child(_icon_caption("player", _tr("stats_players_focus"), _tr("tip_player"), 26.0, 19))
+	var row := HBoxContainer.new()
+	row.name = "StatsPlayerButtons"
+	row.add_theme_constant_override("separation", 6)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	plate_box.add_child(row)
+	var current_id := _current_player_id()
+	for peer_id_variant in player_order:
+		var peer_id := int(peer_id_variant)
+		if not players.has(peer_id):
+			continue
+		var is_current := peer_id == current_id and phase == "playing"
+		var is_selected := peer_id == _centre_selected_id
+		var button := _make_button(("▶ " if is_current else "") + _display_name(peer_id), 15, is_current or is_selected, "player", _tr("tip_player"))
+		button.name = "StatsPlayerButton_%d" % peer_id
+		button.set_meta("peer_id", peer_id)
+		button.set_meta("profile_name", _character_profile_name(peer_id))
+		button.toggle_mode = true
+		button.set_pressed_no_signal(is_selected)
+		button.custom_minimum_size = Vector2(104, 44)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.clip_text = true
+		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		var colour := _player_colour(int(players[peer_id].get("colour_index", 0)))
+		button.add_theme_color_override("font_color", _contrast_safe(colour.darkened(0.25), _theme_colour("centre")))
+		button.pressed.connect(_on_centre_player_tab.bind(peer_id))
+		row.add_child(button)
+		stats_player_buttons.append(button)
+		if is_selected:
+			button.call_deferred("grab_focus")
+
+
 func _rebuild_stats_chart() -> void:
 	# п.7: имена/звания сверху, ресурсы строками баров: монеты, очки
 	# праведности, акции; значение у каждого бара, цвет игрока.
@@ -7331,6 +7403,7 @@ func _rebuild_stats_chart() -> void:
 		return
 	for child in stats_chart_box.get_children():
 		child.queue_free()
+	_rebuild_stats_player_focus()
 	var data := _standings_chart_data()
 	if data.is_empty():
 		return
@@ -7625,6 +7698,7 @@ func _open_stats_overlay() -> void:
 	elif stats_chart_box != null:
 		for child in stats_chart_box.get_children():
 			child.queue_free()
+		_rebuild_stats_player_focus()
 	_stats_grouped_charts()
 	_stats_enterprise_table()
 	if stats_body != null:
@@ -8174,8 +8248,15 @@ func _build_journal_overlay() -> void:
 	header.add_child(log_page_label)
 	log_next_button = _make_button("", 26, false, "next", _tr("tip_back"))
 	log_next_button.custom_minimum_size = Vector2(64, 46)
+	log_next_button.name = "LogNextButton"
 	log_next_button.pressed.connect(_on_log_page_pressed.bind(1))
 	header.add_child(log_next_button)
+	log_next_timer = Timer.new()
+	log_next_timer.name = "LogNextDelayTimer"
+	log_next_timer.one_shot = true
+	log_next_timer.wait_time = BalanceConfig.LOG_NEXT_DELAY_SEC
+	log_next_timer.timeout.connect(_on_log_next_timer_timeout)
+	journal_overlay.add_child(log_next_timer)
 	log_top_button = _make_button("", 22, false, "up", _tr("log_scroll_top"))
 	log_top_button.custom_minimum_size = Vector2(44, 44)
 	log_top_button.tooltip_text = _tr("log_scroll_top")
@@ -8218,7 +8299,7 @@ func _build_journal_overlay() -> void:
 	log_view.get_v_scroll_bar().value_changed.connect(_on_log_scroll_value_changed)
 	outer.add_child(log_view)
 	var close_button := _make_button(_tr("short_close"), 21, true, "close", _tr("tip_close"))
-	close_button.pressed.connect(func(): journal_overlay.visible = false)
+	close_button.pressed.connect(_close_journal_overlay)
 	outer.add_child(close_button)
 
 
@@ -8334,6 +8415,7 @@ func _log_entry_matches_filters(entry: Dictionary) -> bool:
 
 
 func _open_journal_overlay() -> void:
+	_cancel_log_next()
 	_logger().info("UI", "open _open_journal_overlay")
 	_log_bottom_follow = false
 	log_follow_latest = true
@@ -9039,10 +9121,35 @@ func _stat_t(tile_index: int, key: String, delta: int) -> void:
 	(game_stats["tiles"] as Dictionary)[str(tile_index)] = entry
 
 
+func _total_wealth(peer_id: int) -> int:
+	if not players.has(peer_id):
+		return BalanceConfig.WEALTH_FLOOR
+	return RulesFacade.total_wealth(int(players[peer_id].get("money", 0)), _share_value(peer_id), _cfg_int("wealth_floor", BalanceConfig.WEALTH_FLOOR))
+
+
+func _apply_wealth_joy(peer_id: int, delta_wealth: int, total_wealth_before: int, source: String) -> int:
+	# Exact fractional joy is accumulated per player so a rich
+	# player's +100 ₪ is near-zero (not rounded up), while repeated
+	# small gains eventually count.  Integer joy changes are logged
+	# through the normal _add_joy path and respect joy caps.
+	if not players.has(peer_id) or delta_wealth <= 0:
+		return 0
+	var exact := RulesFacade.joy_from_wealth_gain_exact(delta_wealth, total_wealth_before, _cfg_float("joy_wealth_scale", BalanceConfig.JOY_WEALTH_SCALE), _cfg_int("joy_wealth_cap", BalanceConfig.JOY_WEALTH_CAP))
+	var accumulated := float(players[peer_id].get("joy_wealth_fraction", 0.0)) + exact
+	var whole := int(floor(accumulated))
+	players[peer_id]["joy_wealth_fraction"] = accumulated - float(whole)
+	if whole > 0:
+		_add_joy(peer_id, whole, "wealth_" + source)
+	if not sim_fast:
+		_logger().debug("ECONOMY", "player=%d wealth_joy delta=%d total_before=%d exact=%.3f applied=%d source=%s" % [peer_id, delta_wealth, total_wealth_before, exact, whole, source])
+	return whole
+
+
 func _add_money(peer_id: int, delta: int, category: String) -> void:
 	if not players.has(peer_id) or delta == 0:
 		return
 	var before := int(players[peer_id].get("money", 0))
+	var wealth_before := _total_wealth(peer_id)
 	players[peer_id]["money"] = before + delta
 	# Прибыль круга для десятины (v1.15): доходы минус расходы круга.
 	# Не прибыль: бонус СТАРТА, покупка акций/навыков (инвестиции),
@@ -9058,6 +9165,12 @@ func _add_money(peer_id: int, delta: int, category: String) -> void:
 	if before > 0 and before + delta <= 0:
 		stats["negative_occurrences"] = int(stats.get("negative_occurrences", 0)) + 1
 		_stat_p(peer_id, "negative_count", 1)
+	# Proportional material joy.  Principal conversions are excluded:
+	# share purchases/sales and trade cash do not create wealth by
+	# themselves.  Salary, business, dividends, NPC/asset/passive
+	# income, event money and bonuses are genuine gains.
+	if delta > 0 and category in ["money_business_in", "money_start_in", "money_dividends_in", "money_events_in", "money_tithe_bonus_in", "money_penalty_insurance_in", "money_npc_demand_in", "money_asset_income_in", "passive_income_in", "money_penalty_in", "money_banker_commission_in"]:
+		_apply_wealth_joy(peer_id, delta, wealth_before, category)
 
 
 func _banker_commission(source_peer: int, amount: int, operation: String) -> Dictionary:
@@ -9418,11 +9531,9 @@ func _ability_fee(base_pay: int, recipient: int, ability: String) -> int:
 	return int(round(float(base_pay) * float(ABILITY_LEVEL_MULT[clampi(level - 1, 0, 2)])))
 
 
-func _performer_points(recipient: int, ability: String) -> int:
-	var pts := 1  # calibrated performer morality
-	if ability in LEADER_SKILLS and recipient > 0:
-		pts = _spiritual_gain(recipient, pts)  # п.5
-	return pts
+func _performer_points(_recipient: int, _ability: String) -> int:
+	# Passive/selected performer income grants money, not wisdom.
+	return Morale.performer_wisdom()
 
 
 func _skills_text(peer_id: int) -> String:
@@ -10604,12 +10715,15 @@ func _refresh_sidebar() -> void:
 			hud_resources_label.text = _bidi("%d %s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d · %s" % [int(hp.get("money", 0)), _tr("coins"), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps, _skills_text(current_id)])
 	if players.has(current_id) and hud_stat_labels.size() == 4:
 		var hp2: Dictionary = players[current_id]
-		var pill_texts := ["👛 " + ConceptRules.format_money(int(hp2.get("money", 0))), "📈 %d" % _share_value(current_id), "📖 %d" % int(hp2.get("points", 0)), "😊 %+d" % int(hp2.get("joy", 0))]  # minimal icons+numbers
+		var pill_texts := [ConceptRules.format_money(int(hp2.get("money", 0))), "%d" % _share_value(current_id), "%d" % int(hp2.get("points", 0)), "%+d" % int(hp2.get("joy", 0))]  # TileIcon emblem + number
 		var pill_kinds := ["neutral", "enterprise", "spiritual", "gain"]
 		for pill_i in range(4):
 			(hud_stat_labels[pill_i] as Label).add_theme_color_override("font_color", Color.html(_highlight_colour(str(pill_kinds[pill_i]), _skin_colour("#1B201E"))))
 			(hud_stat_labels[pill_i] as Label).text = _bidi(str(pill_texts[pill_i]))
-			(hud_stat_labels[pill_i] as Label).tooltip_text = ""
+			(hud_stat_labels[pill_i] as Label).tooltip_text = _tr(["tip_money", "tip_shares", "tip_points", "joy_short"][pill_i])
+		if hud_player_button != null:
+			hud_player_button.text = _bidi(_tr("short_player"))
+			hud_player_button.tooltip_text = _tr("tip_player")
 	if hud_capital_label != null and players.has(current_id):
 		if hud_stat_labels.size() > 3:
 			(hud_stat_labels[3] as Label).add_theme_color_override("font_color", Color.html(_highlight_colour("loss" if int(players[current_id].get("joy", 0)) <= 0 else "gain", _skin_colour("#1B201E"))))
@@ -10651,6 +10765,17 @@ func _refresh_sidebar() -> void:
 	_rebuild_action_buttons(my_id, current_id)
 
 
+func _on_hud_player_pressed() -> void:
+	# «Игрок» opens the existing statistics modal (player list +
+	# resources/points/money tabs), focused on the active player.
+	var current_id := _current_player_id()
+	if players.has(current_id):
+		_centre_selected_id = current_id
+		_centre_last_current_id = current_id
+	stats_tab = "resources"
+	_open_stats_overlay()
+
+
 func _on_centre_player_tab(peer_id: int) -> void:
 	# Нажатие на имя игрока в HUD: выбрать его и сразу открыть подробную
 	# карточку (баланс/бизнесы/очки/статус). Раньше клик только менял
@@ -10672,38 +10797,8 @@ func _rebuild_player_buttons(my_id: int, current_id: int) -> void:
 		_centre_selected_id = current_id
 	if not players.has(_centre_selected_id):
 		_centre_selected_id = current_id if players.has(current_id) else (int(player_order[0]) if not player_order.is_empty() else -1)
-	for child in players_tabs.get_children():
-		players_tabs.remove_child(child)
-		child.free()
-	for peer_id_variant in player_order:
-		var peer_id := int(peer_id_variant)
-		if not players.has(peer_id):
-			continue
-		var is_current := peer_id == current_id and phase == "playing"
-		var is_selected := peer_id == _centre_selected_id
-		var you := _tr("you_suffix") if peer_id == my_id else ""
-		var profile_name := _character_profile_name(peer_id)
-		var tab := _make_button(("▶ " if is_current else "") + _display_name(peer_id), 14, is_current, "", "")  # minimal top panel: name only
-		tab.set_meta("profile_name", profile_name)
-		tab.name = "PlayerTab_%d" % peer_id
-		tab.set_meta("peer_id", peer_id)
-		tab.toggle_mode = true
-		tab.set_pressed_no_signal(is_selected)
-		tab.custom_minimum_size = Vector2(92, 40)
-		tab.autowrap_mode = TextServer.AUTOWRAP_OFF
-		tab.visible = true
-		tab.disabled = false
-		tab.mouse_filter = Control.MOUSE_FILTER_STOP  # имя игрока — полноценная кнопка
-		tab.focus_mode = Control.FOCUS_ALL
-		tab.clip_text = true
-		tab.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var colour := _player_colour(int(players[peer_id].get("colour_index", 0)))
-		tab.add_theme_color_override("font_color", _contrast_safe(colour.darkened(0.25), _theme_colour("centre")))
-		tab.pressed.connect(_on_centre_player_tab.bind(peer_id))
-		players_tabs.add_child(tab)
-		if is_selected and players_tabs_row != null:
-			players_tabs_row.refresh(tab)
+	# No HUD pager: selected-player info below is compatibility state;
+	# the visible player list is rebuilt inside statistics.
 	for child in players_box.get_children():
 		players_box.remove_child(child)
 		child.free()
@@ -13052,7 +13147,7 @@ func _refresh_log() -> void:
 		log_has_new = max_lap > log_page
 	log_page_label.text = _bidi((_tr("log_lap") % [log_page, max_lap]) + (_tr("log_new") if log_has_new else ""))
 	log_prev_button.disabled = log_page <= 1
-	log_next_button.disabled = log_page >= max_lap
+	log_next_button.disabled = _log_next_pending or log_page >= max_lap
 	var entries := _log_entries_for_lap(log_page).filter(func(entry): return _log_entry_matches_filters(entry))
 	var sig := "%d|%d|%d|%d|%d|%s|%s|%s|%s|%d|%s" % [log_page, max_lap, entries.size(), log_lines.size(), turn_cards.size(), str(log_follow_latest), language, theme_name, str(satirical_mode), log_filter_player_id, log_filter_tile_type]
 	if sig == _log_signature:
@@ -13119,7 +13214,22 @@ func _scroll_log_bottom_actual() -> void:
 		_set_log_scroll(log_view.get_v_scroll_bar().max_value)
 
 
-func _on_log_page_pressed(delta: int) -> void:
+func _cancel_log_next() -> void:
+	_log_next_generation += 1
+	_log_next_pending = false
+	if log_next_timer != null:
+		log_next_timer.stop()
+	if log_next_button != null:
+		log_next_button.disabled = log_page >= _log_max_lap()
+
+
+func _close_journal_overlay() -> void:
+	_cancel_log_next()
+	if journal_overlay != null:
+		journal_overlay.visible = false
+
+
+func _apply_log_page_delta(delta: int) -> void:
 	var max_lap := _log_max_lap()
 	log_page = clampi(log_page + delta, 1, max_lap)
 	log_follow_latest = log_page >= max_lap
@@ -13128,6 +13238,44 @@ func _on_log_page_pressed(delta: int) -> void:
 	_log_signature = ""
 	_refresh_log()
 
+
+func _on_log_next_timer_timeout() -> void:
+	if not _log_next_pending:
+		return
+	_log_next_pending = false
+	if journal_overlay == null or not journal_overlay.visible:
+		return
+	if log_page >= _log_max_lap():
+		_refresh_log()
+		return
+	_apply_log_page_delta(1)
+
+
+func _on_log_page_pressed(delta: int) -> void:
+	# «Следующее» is deliberately delayed by exactly 2.0 s.  One
+	# Timer + generation guard prevents overlapping clicks/swipes
+	# from skipping pages; closing the journal cancels the move.
+	if delta > 0:
+		if _log_next_pending or log_page >= _log_max_lap():
+			return
+		_log_next_pending = true
+		_log_next_generation += 1
+		if log_next_button != null:
+			log_next_button.disabled = true
+		if log_next_timer != null:
+			log_next_timer.stop()
+			log_next_timer.wait_time = BalanceConfig.LOG_NEXT_DELAY_SEC
+			log_next_timer.start()
+		else:
+			# Compatibility fallback if the overlay was built before
+			# the timer node existed in an old save/test harness.
+			var generation := _log_next_generation
+			get_tree().create_timer(BalanceConfig.LOG_NEXT_DELAY_SEC).timeout.connect(func():
+				if generation == _log_next_generation:
+					_on_log_next_timer_timeout())
+		return
+	_cancel_log_next()
+	_apply_log_page_delta(delta)
 
 func _on_centre_log_gui_input(event: InputEvent) -> void:
 	# Tap (press+release without drag) opens the full journal; dragging
@@ -13247,6 +13395,7 @@ func _begin_game() -> void:
 		players[peer_id]["money"] = int(profile.get("cash", 0))
 		players[peer_id]["points"] = clampi(int(profile.get("wisdom", 0)), 0, CharacterProfiles.wisdom_cap(profile, ConceptRules.MAX_WISDOM))
 		players[peer_id]["joy"] = 6
+		players[peer_id]["joy_wealth_fraction"] = 0.0
 		_logger().info("MATCH", "profile player=%d profile=%s archetype=%s wisdom=%d cash=%d asset_income=%d lap_income=%d" % [peer_id, str(profile.get("id", "")), str(profile.get("archetype", "")), int(profile.get("wisdom", 0)), int(profile.get("cash", 0)), CharacterProfiles.asset_income(profile), CharacterProfiles.lap_income(profile, ConceptRules.BASE_SALARY)])
 		players[peer_id]["position"] = 0
 		players[peer_id]["laps"] = 0
@@ -14304,7 +14453,7 @@ func _resolve_profession_event(peer_id: int, tile_index: int, resume_business: b
 		return
 	# п.37: услуга при бизнесе дешевле — 70% базовой платы (±20% разброс).
 	var pay := _rand_money(int(round(float(int(PROFESSION_PAY.get(profession, 80))) * _cfg_float("profession_pay_scale", 12.0) * _cfg_float("service_fee_scale", SERVICE_FEE_SCALE))))
-	var service_points := _spiritual_gain(peer_id, _rand_points(_cfg_int("profession_event_points", PROFESSION_EVENT_POINTS)))  # п.5
+	var service_points := Morale.service_wisdom()  # active payer only; performer gets 0
 	if _card_active(peer_id, "all_fixed"):
 		service_points = 0
 	stats["profession_events"] = int(stats.get("profession_events", 0)) + 1
@@ -14790,6 +14939,7 @@ func _apply_business(peer_id: int, rolled_pct: int, stake: int, tile_index: int 
 		var cash_gain := gross - shares_gain
 		if shares_gain > 0:
 			players[peer_id]["lap_net_profit"] = int(players[peer_id].get("lap_net_profit", 0)) + shares_gain
+			_apply_wealth_joy(peer_id, shares_gain, _total_wealth(peer_id), "business_shares")
 			_set_shares(peer_id, tile_index, _shares_of(peer_id, tile_index) + shares_gain)
 			if _shares_of(peer_id, tile_index) * 2 > value:
 				var majority: Dictionary = stats.get("majority", {})
@@ -14878,21 +15028,11 @@ func _bot_withstands_trial(actor: int) -> bool:
 	return BotAI.withstands_trial(str(players[actor].get("role", "")), loss, cheat_points)
 
 func _add_mitzvah_points(peer_id: int, gain: int, source: String = "questions") -> Array:
-	# Очки за заповедь: без контракта все игроку; по контракту делятся
-	# пополам с работодателем, нечётное очко — работнику (5 -> 3 и 2).
-	# Если работодатель — банк, его половина просто теряется.
-	# Очки за десятину сюда не попадают и не делятся.
-	var employer_id := int(players[peer_id].get("employer", 0))
-	if employer_id == 0:
-		_add_points(peer_id, gain, source)
-		return [gain, 0]
-	var employer_share := gain / 2
-	var worker_share := gain - employer_share
-	_add_points(peer_id, worker_share, source)
-	if employer_id > 0 and players.has(employer_id) and employer_share > 0:
-		_add_points(employer_id, employer_share, source)
-	return [worker_share, employer_share]
-
+	# Wisdom belongs to the acting player only.  An employer/performer
+	# may receive passive money, but passive wisdom is exactly 0;
+	# the returned pair keeps the old [worker, employer] log shape.
+	_add_points(peer_id, gain, source)
+	return [gain, Morale.passive_wisdom(source)]
 
 func _host_answer(peer_id: int, answer_index: int) -> void:
 	if str(pending.get("kind", "")) != "question" or _pending_actor() != peer_id:
@@ -15017,9 +15157,14 @@ func _apply_lap_event(peer_id: int, event: Dictionary, accept: bool) -> void:
 	if not choice.is_empty():
 		effects = choice.get("accept" if accept else "decline", {}).get("effects", {})
 	var result := LapEventManager.apply_effects(int(players[peer_id].get("money", 0)), int(players[peer_id].get("points", 0)), int(players[peer_id].get("joy", 0)), effects, _wisdom_cap(peer_id))
-	players[peer_id]["money"] = int(result["money"])
-	players[peer_id]["points"] = int(result["morality"])
-	players[peer_id]["joy"] = int(result["joy"])
+	var morality_delta := Morale.lap_event_delta(int(result["d_morality"]), not choice.is_empty())
+	result["d_morality"] = morality_delta
+	if int(result["d_money"]) != 0:
+		_add_money(peer_id, int(result["d_money"]), "money_events_in" if int(result["d_money"]) > 0 else "money_events_out")
+	if morality_delta != 0:
+		_add_points(peer_id, morality_delta, "lap_event")
+	if int(result["d_joy"]) != 0:
+		_add_joy(peer_id, int(result["d_joy"]), "lap_event")
 	_update_choice_queues()
 	if not sim_fast:
 		_logger().info("LAP_EVENT", "player=%d event=%s accept=%s dmoney=%+d dmorality=%+d djoy=%+d" % [peer_id, str(event.get("id", "")), str(accept), int(result["d_money"]), int(result["d_morality"]), int(result["d_joy"])])
@@ -15399,6 +15544,12 @@ func _revalue_enterprises(lap: int) -> void:
 			indices.append(i)
 	if indices.size() < 2:
 		return
+	var share_values_before := {}
+	var wealth_before_by_player := {}
+	for peer_id_variant in player_order:
+		var peer_id := int(peer_id_variant)
+		share_values_before[peer_id] = _share_value(peer_id)
+		wealth_before_by_player[peer_id] = _total_wealth(peer_id)
 	var start_values := {}
 	var total_before := 0
 	for i in indices:
@@ -15418,7 +15569,7 @@ func _revalue_enterprises(lap: int) -> void:
 		amount = maxi(amount, 10)
 		var donor_new := _enterprise_value(donor) - amount
 		var recipient_new := _enterprise_value(recipient) + amount
-		if donor_new < 8000 or recipient_new > 36000:
+		if donor_new < 96000 or recipient_new > 432000:  # annual scale bounds
 			continue
 		if float(donor_new) < float(int(start_values[donor])) * (1.0 - _cfg_float("revaluation_max_pct", REVALUATION_MAX_PCT)):
 			continue
@@ -15443,6 +15594,11 @@ func _revalue_enterprises(lap: int) -> void:
 		abs_change += absi(new_value - old_value)
 		if pct != 0:
 			changes.append({"index": i, "pct": pct, "value": new_value, "old": old_value, "delta": new_value - old_value})
+	for peer_id_variant in player_order:
+		var peer_id := int(peer_id_variant)
+		var share_delta := _share_value(peer_id) - int(share_values_before.get(peer_id, 0))
+		if share_delta > 0:
+			_apply_wealth_joy(peer_id, share_delta, int(wealth_before_by_player.get(peer_id, BalanceConfig.WEALTH_FLOOR)), "share_revaluation")
 	stats["revaluations"] = int(stats["revaluations"]) + 1
 	stats["market_abs_change"] = int(stats["market_abs_change"]) + abs_change
 	changes.sort_custom(func(a, b): return int(a["pct"]) > int(b["pct"]))
@@ -16262,12 +16418,127 @@ func _bot_actor_id() -> int:
 	return -1
 
 
+func _bot_state_signature(actor: int) -> String:
+	var player: Dictionary = players.get(actor, {})
+	return "%d|%d|%s|%d|%s|%d|%d|%d|%d" % [actor, _current_player_id(), str(pending.get("kind", "")), _pending_actor(), str(has_rolled), int(player.get("position", -1)), int(player.get("laps", -1)), int(player.get("money", 0)), trade_offers.size()]
+
+
+func _force_bot_end_turn(actor: int, reason: String) -> bool:
+	if phase != "playing" or not players.has(actor) or not bool(players[actor].get("is_bot", false)):
+		return false
+	if _current_player_id() != actor:
+		return false
+	if not sim_fast:
+		_logger().info("BOT", "force_end_turn player=%d reason=%s pending=%s has_rolled=%s" % [actor, reason, str(pending.get("kind", "")), str(has_rolled)])
+	pending = {}
+	has_rolled = true
+	_host_end_turn(actor)
+	if phase == "playing" and _current_player_id() == actor:
+		# Last-resort advance if end-turn was rejected by a stale
+		# voluntary-choice/contract branch.  Only a bot's own turn is
+		# ever advanced here; a human pending decision is untouched.
+		_finalize_turn_card()
+		_advance_turn()
+		has_rolled = false
+		pending = {}
+		_start_turn_card(_current_player_id())
+		_broadcast_state()
+	return _current_player_id() != actor or phase != "playing"
+
+
+func _bot_fallback(actor: int, reason: String) -> bool:
+	if phase != "playing" or not players.has(actor) or not bool(players[actor].get("is_bot", false)):
+		return false
+	var before := _bot_state_signature(actor)
+	for offer in trade_offers:
+		if int(offer.get("recipient", -1)) == actor:
+			_host_trade_response(actor, false, int(offer.get("id", -1)))
+			return _bot_state_signature(actor) != before
+	var kind := str(pending.get("kind", ""))
+	if kind != "" and _pending_actor() != actor:
+		return false  # never steal a human/other player's decision
+	if not sim_fast:
+		_logger().info("BOT", "fallback player=%d reason=%s kind=%s" % [actor, reason, kind])
+	match kind:
+		"buy_shares":
+			_host_buy_shares(actor, 0)
+		"buy_counter":
+			_host_buy_counter_response(actor, false)
+		"action":
+			var tile_index := int(pending.get("tile", -1))
+			var tile_type := str(tiles[tile_index].get("type", "")) if tile_index >= 0 and tile_index < tiles.size() else ""
+			var choice := BotUtility.available_choice(int(players[actor].get("joy", 0)), tile_type, "relax")
+			if choice == "":
+				pending = {}
+				_after_action(actor)
+				if pending.is_empty():
+					_force_bot_end_turn(actor, "no_available_action")
+			else:
+				_host_choose_action(actor, choice)
+		"action_roll":
+			_host_action_roll(actor)
+		"question":
+			_host_answer(actor, 0)
+		"tithe":
+			_host_tithe(actor, false)
+		"contract_employer":
+			_host_contract_employer(actor, BANK_EMPLOYER)
+		"contract_duration":
+			_host_contract_duration(actor, 1)
+		"contract_consent":
+			_host_contract_consent(actor, true)
+		"contract_end_offer":
+			_host_contract_end_response(actor, false)
+		"lap_event":
+			_host_lap_event(actor, false)
+		"event_notice":
+			_host_ack_event(actor)
+		"trial":
+			_host_trial(actor, true)
+		"":
+			if actor == _current_player_id():
+				if has_rolled:
+					_host_end_turn(actor)
+				else:
+					_host_roll(actor)
+		_:
+			pending = {}
+			_after_action(actor)
+			if pending.is_empty() and actor == _current_player_id():
+				_force_bot_end_turn(actor, "unknown_pending_" + kind)
+	if _bot_state_signature(actor) == before and actor == _current_player_id():
+		_force_bot_end_turn(actor, "fallback_no_progress_" + reason)
+	return _bot_state_signature(actor) != before
+
+
+func _schedule_bot_watchdog() -> void:
+	if not is_host or suppress_bot_auto or test_run_active or phase != "playing" or sim_fast:
+		return
+	var actor := _bot_actor_id()
+	if actor == -1:
+		return
+	_bot_watchdog_generation += 1
+	var generation := _bot_watchdog_generation
+	_bot_watchdog_signature = _bot_state_signature(actor)
+	get_tree().create_timer(_cfg_float("bot_watchdog_sec", BalanceConfig.BOT_WATCHDOG_SEC)).timeout.connect(func():
+		if generation != _bot_watchdog_generation or not is_host or suppress_bot_auto or test_run_active or phase != "playing":
+			return
+		var current_actor := _bot_actor_id()
+		if current_actor == -1:
+			return
+		if _bot_state_signature(current_actor) == _bot_watchdog_signature:
+			bot_turn_running = false
+			_bot_fallback(current_actor, "watchdog_timeout")
+		_maybe_run_bot_turn())
+
+
 func _maybe_run_bot_turn() -> void:
 	if not is_host or bot_turn_running or suppress_bot_auto or test_run_active or phase != "playing":
 		return
 	if _bot_actor_id() == -1:
 		return
 	bot_turn_running = true
+	_schedule_bot_watchdog()
 	_run_bot_turns(bot_generation)
 
 
@@ -16286,7 +16557,10 @@ func _run_bot_turns(generation: int) -> void:
 			break
 		if _bot_actor_id() != actor:
 			continue
+		var before_signature := _bot_state_signature(actor)
 		_perform_bot_step(actor)
+		if phase == "playing" and _bot_actor_id() == actor and _bot_state_signature(actor) == before_signature:
+			_bot_fallback(actor, "step_no_progress")
 	bot_turn_running = false
 	_maybe_run_bot_turn()
 
@@ -16320,7 +16594,10 @@ func _perform_bot_step(actor: int) -> void:
 			var bot_choice := BotAI.post_landing_choice(int(player.get("joy", 0)), str(player.get("role", "sage")), tile_type, spiritual, int(player.get("money", 0)), ConceptRules.ACTION_RELAX_COST)
 			if not sim_fast:
 				_logger().info("DECISION", "player=%d action=%s reason=%s joy=%d money=%d tile_type=%s" % [actor, bot_choice, BotAI.post_landing_reason(int(player.get("joy", 0)), tile_type, spiritual, int(player.get("money", 0)), ConceptRules.ACTION_RELAX_COST), int(player.get("joy", 0)), int(player.get("money", 0)), tile_type])
-			_host_choose_action(actor, bot_choice)
+			if bot_choice == "":
+				_bot_fallback(actor, "no_available_action")
+			else:
+				_host_choose_action(actor, bot_choice)
 		"action_roll":
 			if _pending_actor() != actor:
 				return
@@ -16409,6 +16686,8 @@ func _perform_bot_step(actor: int) -> void:
 					_host_roll(actor)
 			else:
 				_host_end_turn(actor)
+		_:
+			_bot_fallback(actor, "unknown_pending")
 
 
 # ------------------------------------------------------------------ самотесты (headless)
@@ -16632,7 +16911,7 @@ func _run_bot_self_test() -> void:
 	var wrong_index := (int(Questions.get_questions()[0]["answer"]) + 1) % (Questions.get_questions()[0]["options"] as Array).size()
 	pending = {"kind": "question", "actor": 1, "tile": 2, "q_index": 0, "q_text": "?", "options": ["а", "б"], "key": "test3"}
 	_host_answer(1, wrong_index)  # утешение +1 -> работнику 1, работодателю 0
-	ok = ok and int(players[1]["points"]) == 2 and int(players[bot_id]["points"]) == 1
+	ok = ok and int(players[1]["points"]) == 1 and int(players[bot_id]["points"]) == 0
 	players[1]["role"] = "businessman"
 	players[1]["points"] = 0
 	players[bot_id]["points"] = 0
@@ -17044,7 +17323,7 @@ func _run_bot_self_test() -> void:
 	players[1]["points"] = 0
 	players[bot_id]["points"] = 0
 	_resolve_mitzvah_event(1, 15)
-	ok = ok and int(players[1]["points"]) == 1 and int(players[bot_id]["points"]) == 1
+	ok = ok and int(players[1]["points"]) == 1 and int(players[bot_id]["points"]) == 0
 	_host_ack_event(1)
 	players[1]["employer"] = 0
 	checks.append("events")
@@ -17388,8 +17667,8 @@ func _run_bot_self_test() -> void:
 	panel_ok = panel_ok and (players_scroll.size.x > 170.0 or not right_sidebar.visible)
 	panel_ok = panel_ok and (not right_sidebar.visible or (players_scroll.size.y > 0.0 and players_scroll.size.y <= player_info_panel.size.y))
 	# п.6+11: кнопки-имени сверху видны, информация одного игрока ниже.
-	panel_ok = panel_ok and players_tabs.get_child_count() == 4 and players_box.get_child_count() == 1
-	panel_ok = panel_ok and (not right_sidebar.visible or players_tabs.get_global_rect().position.y < players_scroll.get_global_rect().position.y)
+	panel_ok = panel_ok and hud_player_button != null and hud_stat_icons.size() == 4 and players_box.get_child_count() == 1
+	panel_ok = panel_ok and top_hud.is_ancestor_of(hud_player_button)
 	panel_ok = panel_ok and main_layout != null and main_layout.get_child_count() == 1 and not right_sidebar.visible
 	panel_ok = panel_ok and centre_log_panel != null and centre_log_panel.is_visible_in_tree()
 	for tile_i in tiles.size():
@@ -17995,7 +18274,7 @@ func _run_bot_self_test() -> void:
 	_players_signature = ""
 	_refresh_ui()
 	await get_tree().process_frame
-	eight_ok = eight_ok and players_tabs.get_child_count() == 8 and players_box.get_child_count() == 1  # п.11: тени-имени + один игрок
+	eight_ok = eight_ok and hud_player_button != null and players_box.get_child_count() == 1
 	ok = ok and eight_ok
 	checks.append("eight_players_bots")
 	if not ok and not has_meta("bot_test_first_fail"):
@@ -19120,11 +19399,11 @@ func _run_bot_self_test() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	# 6+11: тени-имени сверху, информация текущего, перенос текста.
-	v127_ok = v127_ok and players_tabs.get_child_count() == player_order.size() and players_box.get_child_count() == 1
+	v127_ok = v127_ok and hud_player_button != null and hud_stat_icons.size() == 4 and players_box.get_child_count() == 1
 	v127_ok = v127_ok and _centre_selected_id == _current_player_id()
 	var info_btn := players_box.get_child(0) as Button
 	v127_ok = v127_ok and info_btn != null and info_btn.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART and not info_btn.clip_text
-	v127_ok = v127_ok and (not right_sidebar.visible or players_tabs.get_global_rect().position.y < players_scroll.get_global_rect().position.y)
+	v127_ok = v127_ok and top_hud.is_ancestor_of(hud_player_button)
 	# Нажатие на имя другого игрока выбирает его информацию.
 	var other_id := int(player_order[1]) if int(player_order[1]) != _current_player_id() else int(player_order[2])
 	_on_centre_player_tab(other_id)
@@ -19579,7 +19858,7 @@ func _run_bot_self_test() -> void:
 	v440_ok = v440_ok and centre_board_hub != null and board_panel.is_ancestor_of(centre_board_hub)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(centre_card_header)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(action_box)
-	v440_ok = v440_ok and top_hud.is_ancestor_of(players_tabs) and hud_resources_label != null
+	v440_ok = v440_ok and top_hud.is_ancestor_of(hud_player_button) and hud_resources_label != null
 	apply_board_layout(0)
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -19652,7 +19931,7 @@ func _run_bot_self_test() -> void:
 		v451_ok = v451_ok and ex451 != "" and not ex451.contains("+") and not ex451.contains("coeff")
 	v451_ok = v451_ok and examples451.size() == 5
 	v451_ok = v451_ok and test_status_label.autowrap_mode == TextServer.AUTOWRAP_OFF
-	v451_ok = v451_ok and players_tabs_row.custom_minimum_size.x >= 200.0
+	v451_ok = v451_ok and hud_player_button.custom_minimum_size.x >= 100.0
 	v451_ok = v451_ok and board_bg.anchor_right == 0.0 and board_bg.anchor_bottom == 0.0
 	apply_board_layout(0)
 	await get_tree().process_frame
@@ -19679,7 +19958,7 @@ func _run_bot_self_test() -> void:
 	_close_overlay(popup_overlay)
 	v451_ok = v451_ok and not popup_overlay.visible
 	test_run_active = saved_test451
-	if not v451_ok: print("BOT_TEST_BLOCK_FAIL v451_ok examples=", examples451, "status_wrap=", test_status_label.autowrap_mode, "tabs_min=", players_tabs.custom_minimum_size, "anchors=", board_bg.anchor_right, ",", board_bg.anchor_bottom, "board=", _board_square_rect(), "bgvis=", board_bg.visible, "hubvis=", centre_board_hub.visible, "tiles451=", tiles451, "tile0=", (tile_panels[0] as Control).get_rect(), "tile39=", (tile_panels[39] as Control).get_rect())
+	if not v451_ok: print("BOT_TEST_BLOCK_FAIL v451_ok examples=", examples451, "status_wrap=", test_status_label.autowrap_mode, "player_button=", hud_player_button.custom_minimum_size, "anchors=", board_bg.anchor_right, ",", board_bg.anchor_bottom, "board=", _board_square_rect(), "bgvis=", board_bg.visible, "hubvis=", centre_board_hub.visible, "tiles451=", tiles451, "tile0=", (tile_panels[0] as Control).get_rect(), "tile39=", (tile_panels[39] as Control).get_rect())
 	ok = ok and v451_ok
 	checks.append("patch_v451_economy_tts_ui")
 	# Регрессия утечки при смене языка: двойная перестройка UI не должна
@@ -19843,7 +20122,7 @@ func _run_bot_self_test() -> void:
 				modal_ok = modal_ok and is_instance_valid(tab_button2) and tab_button2.visible and tab_button2.modulate.a == 1.0
 	# AdaptiveTabRow: скролл без скроллбара, стрелки только при переполнении,
 	# выбранная вкладка докручивается в видимую зону.
-	var adapt_ok := stats_tabs_row != null and popup_tabs_row != null and lobby_tabs_row != null and players_tabs_row != null
+	var adapt_ok := stats_tabs_row != null and popup_tabs_row != null and lobby_tabs_row != null and hud_player_button != null
 	adapt_ok = adapt_ok and stats_tabs_row.scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	adapt_ok = adapt_ok and stats_tabs_row.scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED
 	adapt_ok = adapt_ok and not lobby_tabs.tabs_visible and lobby_tab_buttons.size() == 5
@@ -20016,19 +20295,17 @@ func _run_bot_self_test() -> void:
 			fixed_ids_after.append(fb2.get_instance_id())
 			hud_ok = hud_ok and fb2.visible
 	hud_ok = hud_ok and fixed_ids == fixed_ids_after
-	if players_tabs.get_child_count() > 0:
-		var name_tab := players_tabs.get_child(0) as Button
-		hud_ok = hud_ok and name_tab != null and not name_tab.disabled and name_tab.mouse_filter == Control.MOUSE_FILTER_STOP
-		hud_ok = hud_ok and hud_resources_label.mouse_filter == Control.MOUSE_FILTER_IGNORE
-		hud_ok = hud_ok and players_tabs_row.size_flags_horizontal == Control.SIZE_SHRINK_BEGIN and players_tabs_row.custom_minimum_size.x >= 200.0
-		hud_ok = hud_ok and game_box.anchor_right == 1.0 and game_margin.anchor_right == 1.0 and board_container.anchor_right == 1.0
-		hud_ok = hud_ok and centre_log_view.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART and not centre_log_view.fit_content
-		popup_overlay.visible = false
-		name_tab.pressed.emit()
-		await get_tree().process_frame
-		hud_ok = hud_ok and popup_overlay.visible and popup_player_id == int(name_tab.get_meta("peer_id", -1))
-		popup_overlay.visible = false
-	if not hud_ok: print("BOT_TEST_BLOCK_FAIL hud_player_click_fixed_actions row=", fixed_action_row != null and fixed_action_row.visible, " ids=", fixed_ids, "/", fixed_ids_after, " tabs=", players_tabs.get_child_count(), " popup=", popup_overlay.visible, "/", popup_player_id)
+	hud_ok = hud_ok and hud_player_button != null and not hud_player_button.disabled and hud_player_button.mouse_filter == Control.MOUSE_FILTER_STOP
+	hud_ok = hud_ok and hud_resources_label.mouse_filter == Control.MOUSE_FILTER_IGNORE
+	hud_ok = hud_ok and hud_stat_icons.size() == 4 and hud_stat_labels.size() == 4
+	hud_ok = hud_ok and game_box.anchor_right == 1.0 and game_margin.anchor_right == 1.0 and board_container.anchor_right == 1.0
+	hud_ok = hud_ok and centre_log_view.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART and not centre_log_view.fit_content
+	stats_overlay.visible = false
+	hud_player_button.pressed.emit()
+	await get_tree().process_frame
+	hud_ok = hud_ok and stats_overlay.visible and _centre_selected_id == _current_player_id() and stats_player_buttons.size() == player_order.size()
+	stats_overlay.visible = false
+	if not hud_ok: print("BOT_TEST_BLOCK_FAIL hud_player_click_fixed_actions row=", fixed_action_row != null and fixed_action_row.visible, " ids=", fixed_ids, "/", fixed_ids_after, " player_buttons=", stats_player_buttons.size(), " popup=", popup_overlay.visible, "/", popup_player_id)
 	ok = ok and hud_ok
 	checks.append("hud_player_click_fixed_actions")
 	# Связи/Защита, цены профессий, кайф и усиленная Учёба.
@@ -20267,10 +20544,12 @@ func _run_bot_self_test() -> void:
 	var advisor_close := consultation_overlay.find_child("AdvisorCloseButton", true, false) as Button
 	_show_player_popup(1)
 	var hud_profile_ok := popup_title.text.contains(_character_profile_name(1))
-	for tab_child in players_tabs.get_children():
-		var tab_button := tab_child as Button
+	_open_stats_overlay()
+	await get_tree().process_frame
+	for tab_button in stats_player_buttons:
 		if tab_button != null and int(tab_button.get_meta("peer_id", -1)) == 1:
 			hud_profile_ok = hud_profile_ok and not tab_button.text.contains(_character_profile_name(1)) and str(tab_button.get_meta("profile_name", "")) == _character_profile_name(1)
+	stats_overlay.visible = false
 	profiles_ok = profiles_ok and hud_profile_ok
 	profiles_ok = profiles_ok and advisor_layer != null and advisor_layer.layer == 20 and consultation_overlay.get_parent() == advisor_layer and advisor_close != null and advisor_close.custom_minimum_size.x <= 180.0 and advisor_close.size_flags_horizontal == Control.SIZE_SHRINK_END
 	consultation_cache_text = ""
@@ -20278,6 +20557,21 @@ func _run_bot_self_test() -> void:
 	if not profiles_ok: print("BOT_TEST_BLOCK_FAIL salary8500_profiles_bankruptcy_spiritual")
 	ok = ok and profiles_ok
 	checks.append("salary8500_profiles_bankruptcy_spiritual")
+	# 6.0.1 regressions: proportional joy, passive morale, bot burnout,
+	# log Next delay and extracted rule classes/facade.
+	var v601_ok := GAME_VERSION == "6.0.1" and GAME_VERSION_CODE == 73
+	v601_ok = v601_ok and RulesFacade.total_wealth(500, 200, 1000) == 1000
+	v601_ok = v601_ok and RulesFacade.joy_from_wealth_gain_exact(100, 1000) > 1.0
+	v601_ok = v601_ok and RulesFacade.joy_from_wealth_gain_exact(100, 1000000) < 0.01
+	v601_ok = v601_ok and Morale.passive_wisdom("passive_income_in") == 0 and _performer_points(1, "шохет") == 0
+	v601_ok = v601_ok and BotUtility.post_landing_choice(0, "enterprise", 0, 14400) == "relax"
+	v601_ok = v601_ok and BotUtility.post_landing_choice(-2, "mitzvah", 0, 14400) == "relax"
+	v601_ok = v601_ok and BotUtility.post_landing_choice(0, "loss", 0, 14400) == ""
+	v601_ok = v601_ok and log_next_timer != null and is_equal_approx(log_next_timer.wait_time, 2.0)
+	v601_ok = v601_ok and hud_player_button != null and hud_stat_icons.size() == 4
+	if not v601_ok: print("BOT_TEST_BLOCK_FAIL v601_rules_hud_bot_log")
+	ok = ok and v601_ok
+	checks.append("v601_rules_hud_bot_log_joy_morale")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
@@ -20396,7 +20690,7 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 		players.clear()
 		player_order.clear()
 		for bot_i in sim_player_count:
-			var sim_profile := CharacterProfiles.by_index([0, 4, 7, 6, 3, 9, 5, 8][bot_i % 8])
+			var sim_profile := CharacterProfiles.by_index([3, 4, 7, 6, 1, 9, 5, 8][bot_i % 8])  # representative sage; Lubavitch 120 is an exception
 			_add_player(bot_i + 1, "Бот %d" % (bot_i + 1), true, str(sim_profile.get("archetype", "sage")), str(sim_profile.get("path", "judaism")), str(sim_profile.get("id", "")))
 		total_laps = 10
 		_begin_game()
@@ -20413,7 +20707,10 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 			var actor := _pending_actor()
 			if actor <= 0 or not players.has(actor):
 				actor = _current_player_id()
+			var sim_before := _bot_state_signature(actor)
 			_perform_bot_step(actor)
+			if phase == "playing" and _bot_actor_id() == actor and _bot_state_signature(actor) == sim_before:
+				_bot_fallback(actor, "simulate_no_progress")
 			steps += 1
 			var sim_min_laps := 9999
 			for snap_pid in player_order:

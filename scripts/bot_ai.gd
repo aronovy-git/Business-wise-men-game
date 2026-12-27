@@ -1,5 +1,6 @@
 class_name BotAI
 extends RefCounted
+const RulesFacade := preload("res://scripts/rules_facade.gd")
 
 ## Чистые решения ботов, вынесенные из монолита main.gd (PR #5).
 ## Никакого состояния и доступа к сцене: main.gd собирает входные данные
@@ -75,6 +76,8 @@ static func post_landing_reason(joy: int, tile_type: String, spiritual_tile: boo
 		return "enterprise_business_bonus" if tile_type == "enterprise" else "spiritual_study_bonus"
 	if joy <= -3 and (money >= relax_cost or joy <= -10):
 		return "low_joy_relax"
+	if joy <= 0:
+		return "burnout_relax_or_no_action"
 	if joy <= -3:
 		return "low_cash_profile_action"
 	if tile_type == "enterprise":
@@ -85,15 +88,7 @@ static func post_landing_reason(joy: int, tile_type: String, spiritual_tile: boo
 
 
 static func post_landing_choice(joy: int, _role: String, tile_type: String, _spiritual_tile: bool, money: int = 999999999, relax_cost: int = 14400) -> String:
-	# Relax is an emergency recovery, not the default: at joy >= -2 bots
-	# use the tile profile (business/study). Paid relax also needs cash;
-	# only a deep joy hole (<= -10) justifies free basic rest.
-	if tile_type == "loss":
-		return "study"
-	if joy >= 90:
-		return "business" if tile_type == "enterprise" else "study"
-	if joy <= -3 and (money >= relax_cost or joy <= -10):
-		return "relax"
-	if tile_type == "enterprise":
-		return "business"
-	return "study"
+	# Compatibility wrapper: BotUtility guarantees the returned choice
+	# is available.  In particular joy <= 0 now rests instead of
+	# repeatedly requesting blocked Business/Study.
+	return RulesFacade.bot_choice(joy, tile_type, money, relax_cost)

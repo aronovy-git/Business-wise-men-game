@@ -1,5 +1,7 @@
 class_name ConceptRules
 extends RefCounted
+const BotUtility := preload("res://scripts/bot_utility.gd")
+const RulesFacade := preload("res://scripts/rules_facade.gd")
 
 ## Annual economy (2026-12-27): one lap = one year. Base START
 ## salary is deliberately reduced to 55 000 ₪/lap so business,
@@ -38,7 +40,7 @@ static func bankruptcy_saved(wisdom: int, roll: int) -> bool:
 	return shield_blocks(clampi(wisdom, 0, MAX_WISDOM), roll)
 
 static func clamp_joy(value: int) -> int:
-	return clampi(value, JOY_MIN, JOY_MAX)
+	return RulesFacade.clamp_joy(value)
 
 static func joy_block_reason(joy: int, tile_index: int) -> String:
 	if joy >= 0:
@@ -99,7 +101,7 @@ const ACTION_RELAX_FREE_JOY := 8
 # Manual business/pleasure roll on enterprise tiles: 4-6 success, 1-3 failure.
 const ACTION_ROLL_SUCCESS_MIN := 4
 const ACTION_BUSINESS_FAIL_MONEY := -6900
-const ACTION_BUSINESS_SUCCESS_JOY := 6
+const ACTION_BUSINESS_SUCCESS_JOY := 0  # material joy is proportional via Joy/RulesFacade
 const ACTION_BUSINESS_FAIL_JOY := -3
 const ACTION_PLEASURE_SUCCESS_BONUS := 6900
 const ACTION_PLEASURE_FAIL_JOY := -2
@@ -133,16 +135,9 @@ static func action_relax(money: int) -> Array:
 static func action_availability(tile_type: String, joy: int) -> Dictionary:
 	# Fixed Business / Study / Pleasure frame. Unavailable buttons stay
 	# visible in the UI and are grayed out; this is the host-side truth.
-	var can_work := action_can_work(joy)
-	match tile_type:
-		"enterprise":
-			return {"business": can_work, "study": can_work, "relax": true}
-		"loss":
-			# Mandatory penalty was already resolved before this choice.
-			return {"business": false, "study": can_work, "relax": false}
-		_:
-			# Mitzvah/start and other moral/spiritual tiles.
-			return {"business": false, "study": can_work, "relax": true}
+	# BotUtility owns the same table so bots cannot choose a blocked
+	# action and soft-lock the turn (joy <= 0 regression).
+	return BotUtility.action_availability(tile_type, joy)
 
 static func action_roll_success(roll: int) -> bool:
 	return roll >= ACTION_ROLL_SUCCESS_MIN and roll <= 6
