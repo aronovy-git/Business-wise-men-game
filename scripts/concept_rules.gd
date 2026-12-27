@@ -128,16 +128,20 @@ static func tile_donation_bonus(tile_id: int) -> int:
 	return 1 if tile_id in DONATION_BONUS_TILE_IDS else 0
 
 static func action_relax(money: int) -> Array:
-	# [cost, joy_gain]; free basic rest prevents a soft-lock.
+	# [cost, joy_gain].  Paid rest requires money >= cost; a positive
+	# balance below cost gets budget/free rest, but money <= 0 gets no
+	# positive joy (availability also blocks the button/host choice).
+	if money <= 0:
+		return [0, 0]
 	return [ACTION_RELAX_COST, ACTION_RELAX_JOY] if money >= ACTION_RELAX_COST else [0, ACTION_RELAX_FREE_JOY]
 
 
-static func action_availability(tile_type: String, joy: int) -> Dictionary:
+static func action_availability(tile_type: String, joy: int, money: int = 999999999) -> Dictionary:
 	# Fixed Business / Study / Pleasure frame. Unavailable buttons stay
 	# visible in the UI and are grayed out; this is the host-side truth.
 	# BotUtility owns the same table so bots cannot choose a blocked
 	# action and soft-lock the turn (joy <= 0 regression).
-	return BotUtility.action_availability(tile_type, joy)
+	return BotUtility.action_availability(tile_type, joy, money)
 
 static func action_roll_success(roll: int) -> bool:
 	return roll >= ACTION_ROLL_SUCCESS_MIN and roll <= 6
@@ -151,6 +155,8 @@ static func action_roll_outcome(choice: String, roll: int, money: int, tile_type
 		return [ACTION_BUSINESS_FAIL_MONEY, 0, ACTION_BUSINESS_FAIL_JOY, false]
 	# Pleasure on an enterprise: paid rest plus a business dividend on
 	# success; on failure the rest cost remains and joy drops by 2.
+	if money <= 0:
+		return [0, 0, 0, success]
 	var relax := action_relax(money)
 	var cost := int(relax[0])
 	if cost == 0:

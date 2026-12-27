@@ -6,19 +6,23 @@ extends RefCounted
 ## action that ConceptRules.action_availability() has blocked.
 
 
-static func action_availability(tile_type: String, joy: int) -> Dictionary:
+static func action_availability(tile_type: String, joy: int, money: int = 999999999) -> Dictionary:
 	var can_work := joy > 0
+	# Voluntary rest is not a free joy farm in debt: at money <= 0 it is
+	# unavailable.  A positive balance below the paid cost may still use
+	# the budget/free rest, which prevents a burnout soft-lock.
+	var can_relax := money > 0
 	match tile_type:
 		"enterprise":
-			return {"business": can_work, "study": can_work, "relax": true}
+			return {"business": can_work, "study": can_work, "relax": can_relax}
 		"loss":
 			return {"business": false, "study": can_work, "relax": false}
 		_:
-			return {"business": false, "study": can_work, "relax": true}
+			return {"business": false, "study": can_work, "relax": can_relax}
 
 
-static func available_choice(joy: int, tile_type: String, preferred: String) -> String:
-	var availability := action_availability(tile_type, joy)
+static func available_choice(joy: int, tile_type: String, preferred: String, money: int = 999999999) -> String:
+	var availability := action_availability(tile_type, joy, money)
 	if bool(availability.get(preferred, false)):
 		return preferred
 	# Burnout (joy <= 0) is the historical soft-lock: Business/Study
@@ -35,11 +39,11 @@ static func post_landing_choice(joy: int, tile_type: String, money: int = 999999
 		preferred = "study"
 	elif joy >= 90:
 		preferred = "business" if tile_type == "enterprise" else "study"
-	elif joy <= -3 and (money >= relax_cost or joy <= -10):
+	elif joy <= -3 and money > 0 and (money >= relax_cost or joy <= -10):
 		preferred = "relax"
 	elif tile_type == "enterprise":
 		preferred = "business"
-	return available_choice(joy, tile_type, preferred)
+	return available_choice(joy, tile_type, preferred, money)
 
 
 static func fallback_kind(pending_kind: String) -> String:

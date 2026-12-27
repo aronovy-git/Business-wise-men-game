@@ -33,8 +33,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "6.0.2"
-const GAME_VERSION_CODE := 74
+const GAME_VERSION := "6.0.3"
+const GAME_VERSION_CODE := 75
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
 # external-config priority at startup. Log export still copies the
@@ -1527,6 +1527,8 @@ func _narration_arg_text(arg: Variant) -> Variant:
 	if arg is Dictionary:
 		if arg.has("player"):
 			return _display_name(int(arg["player"]))
+		if arg.has("employer"):
+			return _employer_display_name(int(arg["employer"]))
 		if arg.has("tile"):
 			return _tile_name(int(arg["tile"]))
 		if arg.has("ability"):
@@ -7604,7 +7606,7 @@ func _rebuild_stats_tabs() -> void:
 		button.visible = true
 		button.modulate = Color(1, 1, 1, 1)
 		var chosen: String = tab_id
-		button.pressed.connect(func(): stats_tab = chosen; _open_stats_overlay())
+		button.pressed.connect(func(): stats_tab = chosen; _open_stats_overlay(true))
 		stats_tabs_box.add_child(button)
 		stats_tab_buttons.append(button)
 		_style_button(button)
@@ -7690,14 +7692,18 @@ func _refresh_live_statistics() -> void:
 		return
 	_live_stats_signature = sig
 	if stats_open:
-		_open_stats_overlay()
+		_open_stats_overlay(true)
 	if chart_open:
 		_open_chart_overlay()
 
 
-func _open_stats_overlay() -> void:
-	_logger().info("UI", "open _open_stats_overlay")
-	_write_breadcrumb("open_stats")
+func _open_stats_overlay(force_refresh: bool = false) -> void:
+	if stats_overlay != null and stats_overlay.visible and not force_refresh:
+		return
+	var was_visible := stats_overlay != null and stats_overlay.visible
+	if not was_visible:
+		_logger().info("UI", "open _open_stats_overlay")
+		_write_breadcrumb("open_stats")
 	_layout_stats_overlay()
 	if stats_title_label != null:
 		stats_title_label.text = _bidi(_tr("stats_title"))
@@ -11075,13 +11081,24 @@ func _set_fixed_action_button(button: Button, enabled: bool, tooltip: String, bl
 	_set_tooltip(button, tooltip)
 
 
+func _action_pending_has_no_available_choice(peer_id: int) -> bool:
+	if str(pending.get("kind", "")) != "action" or _pending_actor() != peer_id or not players.has(peer_id):
+		return false
+	var tile_index := int(pending.get("tile", -1))
+	if tile_index < 0 or tile_index >= tiles.size():
+		return true
+	var availability := ConceptRules.action_availability(str(tiles[tile_index].get("type", "")), int(players[peer_id].get("joy", 0)), int(players[peer_id].get("money", 0)))
+	return not bool(availability.get("business", false)) and not bool(availability.get("study", false)) and not bool(availability.get("relax", false))
+
+
 func _sync_end_turn_button(my_id: int, current_id: int) -> void:
 	if end_turn_button == null or not is_instance_valid(end_turn_button):
 		return
 	end_turn_button.visible = true
 	end_turn_button.text = _bidi(_tr("short_end"))
 	_set_tooltip(end_turn_button, _tr("tip_end"))
-	end_turn_button.disabled = not (phase == "playing" and current_id == my_id and has_rolled and pending.is_empty() and not test_run_active)
+	var can_end := pending.is_empty() or _action_pending_has_no_available_choice(my_id)
+	end_turn_button.disabled = not (phase == "playing" and current_id == my_id and has_rolled and can_end and not test_run_active)
 
 
 func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
@@ -11161,7 +11178,7 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		var action_tile: Dictionary = tiles[action_tile_index]
 		var action_tile_type := str(action_tile.get("type", ""))
 		var my_joy := int(players[my_id].get("joy", 0))
-		var availability := ConceptRules.action_availability(action_tile_type, my_joy)
+		var availability := ConceptRules.action_availability(action_tile_type, my_joy, my_money)
 		var business_money := ConceptRules.action_business_money(action_tile_type, int(action_tile.get("id", -1)))
 		var study_gain := _study_gain_for(my_id, action_tile_type, action_tile_index)
 		var relax_values := ConceptRules.action_relax(my_money)
@@ -14115,6 +14132,10 @@ func _maybe_spiritual_negative(peer_id: int, tile_index: int, force: bool = fals
 		return false
 	var variants := ["doubts", "pride", "focus", "donation"]
 	var variant := str(variants[randi_range(0, variants.size() - 1)])
+	if variant == "donation" and int(players[peer_id].get("money", 0)) < ConceptRules.SPIRITUAL_NEGATIVE_DONATION:
+		if not sim_fast:
+			_logger().info("ECONOMY", "player=%d spiritual_negative=donation blocked reason=insufficient_funds money=%d cost=%d tile=%d" % [peer_id, int(players[peer_id].get("money", 0)), ConceptRules.SPIRITUAL_NEGATIVE_DONATION, tile_index])
+		variant = "doubts"
 	if variant == "donation":
 		_add_money(peer_id, -ConceptRules.SPIRITUAL_NEGATIVE_DONATION, "money_spiritual_donation_out")
 		_add_points(peer_id, 1, "spiritual_negative_donation")
@@ -14811,7 +14832,7 @@ func _host_choose_action(peer_id: int, choice: String) -> void:
 	var tile: Dictionary = tiles[tile_index]
 	var tile_type := str(tile.get("type", ""))
 	var joy := int(players[peer_id].get("joy", 0))
-	var availability := ConceptRules.action_availability(tile_type, joy)
+	var availability := ConceptRules.action_availability(tile_type, joy, int(players[peer_id].get("money", 0)))
 	if not bool(availability.get(choice, false)):
 		if not sim_fast:
 			_logger().info("DECISION", "player=%d action=%s blocked tile_type=%s joy=%d tile=%d" % [peer_id, choice, tile_type, joy, tile_index])
@@ -15437,12 +15458,15 @@ func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -
 	if not _is_valid_turn(peer_id) or not pending_ok:
 		return false
 	if cash < 0 or share_amount < 0 or (cash <= 0 and share_amount <= 0):
+		if not sim_fast:
+			_logger().info("DECISION", "player=%d action=donate blocked reason=invalid_amount cash=%d shares=%d" % [peer_id, cash, share_amount])
 		return false
 	if int(players[peer_id].get("laps", 0)) >= maxi(total_laps - 1, 0):
 		return false  # v4.0: на последнем круге пожертвования запрещены
-	if int(players[peer_id].get("money", 0)) <= 0 or cash > int(players[peer_id].get("money", 0)):
+	var money_before_donate := int(players[peer_id].get("money", 0))
+	if money_before_donate <= 0 or cash > money_before_donate:
 		if not sim_fast:
-			_logger().info("DECISION", "player=%d action=donate blocked reason=negative_balance cash=%d money=%d" % [peer_id, cash, int(players[peer_id].get("money", 0))])
+			_logger().info("DECISION", "player=%d action=donate blocked reason=insufficient_funds cash=%d money=%d" % [peer_id, cash, money_before_donate])
 		return false
 	var share_value := 0
 	if share_amount > 0:
@@ -15458,15 +15482,28 @@ func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -
 		if not sim_fast:
 			_logger().info("DECISION", "player=%d action=donate blocked reason=duplicate_donate_lap lap_value=%d" % [peer_id, int(players[peer_id].get("donation_lap_value", 0))])
 		return false  # v0.3: one moral unit per lap (anti-arbitrage vs scoring)
+	if total_value <= 0:
+		return false
 	var points_value := total_value
 	var points_gain := 2 if total_value >= 24000 else 0
-	if _card_active(peer_id, "generous_hand"):
+	if points_gain > 0 and _card_active(peer_id, "generous_hand"):
 		points_gain += 2
 	if points_gain <= 0:
+		if not sim_fast:
+			_logger().info("DECISION", "player=%d action=donate blocked reason=below_scored_unit total=%d" % [peer_id, total_value])
 		return false
-	_add_money(peer_id, -cash, "money_donations_out")
+	# Atomic donate: deduct cash/shares first and verify the deduction
+	# actually happened before any wisdom/joy bonus is granted.
+	var shares_before_donate := _shares_of(peer_id, tile_index) if share_amount > 0 else 0
+	if cash > 0:
+		_add_money(peer_id, -cash, "money_donations_out")
 	if share_amount > 0:
-		_set_shares(peer_id, tile_index, _shares_of(peer_id, tile_index) - share_amount)
+		_set_shares(peer_id, tile_index, shares_before_donate - share_amount)
+	var cash_deducted := cash == 0 or int(players[peer_id].get("money", 0)) == money_before_donate - cash
+	var shares_deducted := share_amount == 0 or _shares_of(peer_id, tile_index) == shares_before_donate - share_amount
+	if not cash_deducted or not shares_deducted:
+		_logger().error("ECONOMY", "player=%d action=donate deduction_failed cash=%d shares=%d" % [peer_id, cash, share_amount])
+		return false
 	_add_points(peer_id, points_gain, "donations")
 	_add_joy(peer_id, 3, "mitzvah")  # v0.3 moral joy_gain
 	players[peer_id]["donation_lap_value"] = int(players[peer_id].get("donation_lap_value", 0)) + points_value
@@ -15654,8 +15691,13 @@ func _maybe_revalue_market() -> void:
 
 
 func _host_end_turn(peer_id: int) -> void:
-	if not _is_valid_turn(peer_id) or not has_rolled or not pending.is_empty():
+	if not _is_valid_turn(peer_id) or not has_rolled:
 		return
+	if not pending.is_empty():
+		if _action_pending_has_no_available_choice(peer_id):
+			pending = {}
+		else:
+			return
 	if _maybe_present_skill_choice(peer_id):
 		_broadcast_state()
 		return
@@ -16303,7 +16345,7 @@ func _perform_random_step() -> void:
 			_host_buy_counter_response(actor, randi_range(0, 1) == 0)
 		"action":
 			var test_tile := int(pending.get("tile", 0))
-			var test_availability := ConceptRules.action_availability(str(tiles[test_tile].get("type", "")), int(players[actor].get("joy", 0)))
+			var test_availability := ConceptRules.action_availability(str(tiles[test_tile].get("type", "")), int(players[actor].get("joy", 0)), int(players[actor].get("money", 0)))
 			var test_choices: Array = []
 			for test_choice in ["business", "study", "relax"]:
 				if bool(test_availability.get(test_choice, false)):
@@ -16551,7 +16593,7 @@ func _bot_fallback(actor: int, reason: String) -> bool:
 		"action":
 			var tile_index := int(pending.get("tile", -1))
 			var tile_type := str(tiles[tile_index].get("type", "")) if tile_index >= 0 and tile_index < tiles.size() else ""
-			var choice := BotUtility.available_choice(int(players[actor].get("joy", 0)), tile_type, "relax")
+			var choice := BotUtility.available_choice(int(players[actor].get("joy", 0)), tile_type, "relax", int(players[actor].get("money", 0)))
 			if choice == "":
 				pending = {}
 				_after_action(actor)
@@ -20322,7 +20364,7 @@ func _run_bot_self_test() -> void:
 	geo_ok = geo_ok and _board_rect().encloses(_centre_panel_rect())
 	geo_ok = geo_ok and ConceptRules.action_business_money("enterprise") == 20700 and ConceptRules.action_study_morality("mitzvah", 1) == 2
 	geo_ok = geo_ok and not ConceptRules.action_can_work(0) and ConceptRules.action_can_work(1)
-	geo_ok = geo_ok and ConceptRules.action_relax(0) == [0, 15] and ConceptRules.action_relax(1200) == [1200, 25]
+	geo_ok = geo_ok and ConceptRules.action_relax(0) == [0, 0] and ConceptRules.action_relax(1) == [0, 8] and ConceptRules.action_relax(14400) == [14400, 12]
 	geo_ok = geo_ok and BotAI.post_landing_choice(15, "businessman", "enterprise", false) == "business" and BotAI.post_landing_choice(-3, "businessman", "enterprise", false, 20000) == "relax" and BotAI.post_landing_choice(-3, "businessman", "enterprise", false, 0) == "business" and BotAI.buy_reserve(5, false, 0, 216000, false) == 36000 and ConceptRules.ACTION_STUDY_JOY == -2 and ConceptRules.BASE_SALARY == 55000 and ConceptRules.ACTION_RELAX_JOY == 12
 	geo_ok = geo_ok and BotAI.post_landing_choice(16, "businessman", "enterprise", false) == "business"
 	geo_ok = geo_ok and BotAI.post_landing_choice(16, "sage", "mitzvah", true) == "study"
@@ -20643,13 +20685,13 @@ func _run_bot_self_test() -> void:
 	checks.append("salary8500_profiles_bankruptcy_spiritual")
 	# 6.0.1 regressions: proportional joy, passive morale, bot burnout,
 	# log Next delay and extracted rule classes/facade.
-	var v601_ok := GAME_VERSION in ["6.0.1", "6.0.2"] and GAME_VERSION_CODE >= 73
+	var v601_ok := GAME_VERSION in ["6.0.1", "6.0.2", "6.0.3"] and GAME_VERSION_CODE >= 73
 	v601_ok = v601_ok and RulesFacade.total_wealth(500, 200, 1000) == 1000
 	v601_ok = v601_ok and RulesFacade.joy_from_wealth_gain_exact(100, 1000) > 1.0
 	v601_ok = v601_ok and RulesFacade.joy_from_wealth_gain_exact(100, 1000000) < 0.01
 	v601_ok = v601_ok and Morale.passive_wisdom("passive_income_in") == 0 and _performer_points(1, "шохет") == 0
-	v601_ok = v601_ok and BotUtility.post_landing_choice(0, "enterprise", 0, 14400) == "relax"
-	v601_ok = v601_ok and BotUtility.post_landing_choice(-2, "mitzvah", 0, 14400) == "relax"
+	v601_ok = v601_ok and BotUtility.post_landing_choice(0, "enterprise", 1, 14400) == "relax"
+	v601_ok = v601_ok and BotUtility.post_landing_choice(-2, "mitzvah", 1, 14400) == "relax"
 	v601_ok = v601_ok and BotUtility.post_landing_choice(0, "loss", 0, 14400) == ""
 	v601_ok = v601_ok and log_next_timer != null and is_equal_approx(log_next_timer.wait_time, 2.0)
 	v601_ok = v601_ok and hud_player_button != null and hud_stat_icons.size() == 4
@@ -20658,7 +20700,7 @@ func _run_bot_self_test() -> void:
 	checks.append("v601_rules_hud_bot_log_joy_morale")
 	# 6.0.2: stale modal/action cache must not deaden a new game, and
 	# the async visual test driver must actually advance/log steps.
-	var v602_ok := GAME_VERSION == "6.0.2" and GAME_VERSION_CODE == 74
+	var v602_ok := GAME_VERSION in ["6.0.2", "6.0.3"] and GAME_VERSION_CODE >= 74
 	var saved_dev_name_602 := name_edit.text if name_edit != null else ""
 	if name_edit != null:
 		name_edit.text = "YURA"
@@ -20694,6 +20736,49 @@ func _run_bot_self_test() -> void:
 	if not v602_ok: print("BOT_TEST_BLOCK_FAIL v602_visual_test_input overlays=", any_overlay_visible, " roll=", roll_button_602 != null, " steps=", test_run_steps)
 	ok = ok and v602_ok
 	checks.append("v602_visual_test_input")
+	# 6.0.3: no free donate/relax, readable TTS employer, stats guard.
+	var v603_ok := GAME_VERSION == "6.0.3" and GAME_VERSION_CODE == 75
+	current_index = player_order.find(1)
+	phase = "playing"
+	pending = {}
+	has_rolled = true
+	players[1]["laps"] = 0
+	players[1]["money"] = 1000
+	players[1]["points"] = 10
+	players[1]["joy"] = 10
+	players[1]["donation_lap_value"] = 0
+	players[1]["cards"] = {"generous_hand": 1}
+	v603_ok = v603_ok and not _host_donate(1, 24000, -1, 0)
+	v603_ok = v603_ok and int(players[1]["money"]) == 1000 and int(players[1]["points"]) == 10 and int(players[1]["joy"]) == 10
+	v603_ok = v603_ok and not _host_donate(1, 1, -1, 0)
+	v603_ok = v603_ok and int(players[1]["money"]) == 1000 and int(players[1]["points"]) == 10 and int(players[1]["joy"]) == 10
+	players[1]["cards"] = {}
+	players[1]["money"] = 30000
+	v603_ok = v603_ok and _host_donate(1, 24000, -1, 0)
+	v603_ok = v603_ok and int(players[1]["money"]) == 6000 and int(players[1]["points"]) == 12 and int(players[1]["joy"]) == 13
+	var contract_tts := _narration_text({"key": "narr_contract_detail", "args": [{"player": 1}, {"employer": BANK_EMPLOYER}, 2]})
+	v603_ok = v603_ok and not contract_tts.contains("employer") and not contract_tts.contains("-1") and contract_tts.contains(_employer_display_name(BANK_EMPLOYER))
+	v603_ok = v603_ok and ConceptRules.action_relax(0) == [0, 0] and ConceptRules.action_relax(-100) == [0, 0]
+	v603_ok = v603_ok and ConceptRules.action_roll_outcome("relax", 6, 0, "enterprise") == [0, 0, 0, true]
+	v603_ok = v603_ok and not bool(ConceptRules.action_availability("enterprise", 0, 0).get("relax", true))
+	v603_ok = v603_ok and BotUtility.post_landing_choice(0, "enterprise", 0, 14400) == ""
+	for spiritual_try in 20:
+		players[1]["money"] = 0
+		players[1]["points"] = 10
+		players[1]["joy"] = 10
+		v603_ok = v603_ok and _maybe_spiritual_negative(1, 0, true)
+		v603_ok = v603_ok and int(players[1]["money"]) == 0 and int(players[1]["points"]) < 10
+	stats_overlay.visible = false
+	_open_stats_overlay()
+	await get_tree().process_frame
+	var stats_children_before := stats_chart_box.get_child_count() if stats_chart_box != null else -1
+	_open_stats_overlay()
+	await get_tree().process_frame
+	v603_ok = v603_ok and stats_overlay.visible and (stats_chart_box == null or stats_chart_box.get_child_count() == stats_children_before)
+	stats_overlay.visible = false
+	if not v603_ok: print("BOT_TEST_BLOCK_FAIL v603_donate_tts_relax_stats tts=", contract_tts)
+	ok = ok and v603_ok
+	checks.append("v603_donate_tts_relax_stats")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
