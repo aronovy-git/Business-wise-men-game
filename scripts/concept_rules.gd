@@ -12,7 +12,7 @@ const MAX_WISDOM := 60
 const WISDOM_TARGET_PER_LAP := 6.0
 const BANKRUPTCY_BASE_CHANCE := 0.15
 const BANKRUPTCY_NO_ASSET_FINE := 18000
-const SPIRITUAL_NEGATIVE_CHANCE := 0.25
+const SPIRITUAL_NEGATIVE_CHANCE := 0.18
 const SPIRITUAL_NEGATIVE_DONATION := 12000
 const JOY_MIN := -50
 const JOY_MAX := 100
@@ -60,8 +60,27 @@ static func joy_business_coeff(joy: int) -> float:
 	return 1.0
 
 
-static func final_score(capital: int, morality: int, joy: int) -> float:
+static func victory_index(capital: int, morality: int, joy: int) -> float:
+	# Single Victory Index everywhere: capital/12000 + wisdom*2.2 + joy*1.2.
 	return float(capital) / 12000.0 + float(morality) * 2.2 + float(joy) * 1.2
+
+
+static func final_score(capital: int, morality: int, joy: int) -> float:
+	return victory_index(capital, morality, joy)
+
+
+static func demand_rotation(lap: int) -> Dictionary:
+	# Deterministic yearly rotation: one category is favoured (+25%),
+	# the opposite is cooled (-15%); all clients/host derive the same lap.
+	var order := ["daily", "services", "production", "education", "luxury", "municipal"]
+	var hot: String = str(order[posmod(maxi(lap, 1) - 1, order.size())])
+	var cold: String = str(order[posmod(maxi(lap, 1) + 2, order.size())])
+	var out := {}
+	for category in order:
+		out[category] = 1.25 if category == hot else (0.85 if category == cold else 1.0)
+	out["hot"] = hot
+	out["cold"] = cold
+	return out
 
 static func shield_threshold(morality: int) -> int:
 	if morality >= 50:
@@ -87,6 +106,16 @@ static func format_money(amount: int, symbol: String = "₪") -> String:
 		out = " " + digits.right(3) + out
 		digits = digits.left(digits.length() - 3)
 	return sign + digits + out + " " + symbol
+
+
+static func format_display_money(amount_ils: int, currency: String, rate: float) -> String:
+	# Internal economy is always ILS; display conversion is rounded only
+	# for presentation (USD to 1, RUB to 10, ILS exact) and never stored.
+	if currency == "USD":
+		return format_money(int(round(float(amount_ils) * maxf(rate, 0.0))), "$")
+	if currency == "RUB":
+		return format_money(int(round(float(amount_ils) * maxf(rate, 0.0) / 10.0)) * 10, "₽")
+	return format_money(amount_ils, "₪")
 
 ## 1d6 + three post-landing choices (2026-12-26).
 const ACTION_BUSINESS_MONEY := 13800
@@ -152,7 +181,7 @@ static func action_roll_outcome(choice: String, roll: int, money: int, tile_type
 	if choice == "business":
 		if success:
 			return [action_business_money(tile_type, tile_id), 0, ACTION_BUSINESS_SUCCESS_JOY, true]
-		return [ACTION_BUSINESS_FAIL_MONEY, 0, ACTION_BUSINESS_FAIL_JOY, false]
+		return [ACTION_BUSINESS_FAIL_MONEY, -1, ACTION_BUSINESS_FAIL_JOY, false]
 	# Pleasure on an enterprise: paid rest plus a business dividend on
 	# success; on failure the rest cost remains and joy drops by 2.
 	if money <= 0:

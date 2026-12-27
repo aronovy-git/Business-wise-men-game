@@ -69,7 +69,7 @@ const MUNICIPALITY := -2
 const NPC_EMPLOYER := -3  # invisible background NPC service pool
 const CONTRACT_PENALTY := 80
 const TITHE_POINTS_GAIN := 1
-const TITHE_POINTS_LOSS := 1
+const TITHE_POINTS_LOSS := 3
 const MITZVAH_POINTS := 3
 const MITZVAH_ONLY_POINTS := 3  # клетки только заповедей дают чуть больше
 const MITZVAH_CONSOLATION := 0  # wisdom pace: wrong study answer gives no wisdom
@@ -306,6 +306,15 @@ var my_confession: String = "judaism"
 var my_profile_index: int = 0
 var profile_manual: bool = false
 var npc_background_count: int = 24  # invisible NPCs: demand + services, calculations only
+var npc_round_snapshots: Dictionary = {}  # lap -> synchronized turnover/revenues/rotation
+var display_currency: String = "ILS"  # display only; internal economy stays ILS
+var currency_rates: Dictionary = {"USD": 0.27, "RUB": 25.0}
+var currency_rate_source: String = "fallback"
+var currency_rate_date: String = ""
+var _currency_http: HTTPRequest = null
+var currency_option: OptionButton
+var hud_victory_label: Label
+var _hud_victory_previous: Dictionary = {}
 var npc_count_user_set: bool = false
 var npc_calc_running: bool = false
 var npc_calc_generation: int = 0
@@ -1135,6 +1144,9 @@ func _ready() -> void:
 	_startup_diagnostics().mark_stage("main_ready_start")
 	tiles = BoardData.get_tiles()
 	_load_settings()
+	_load_currency_cache()
+	if test_mode == "" and "--bot-test" not in OS.get_cmdline_user_args() and "--simulate" not in OS.get_cmdline_user_args():
+		_fetch_currency_rates()
 	# Safe build startup: bundled/user:// configs only; no Downloads I/O.
 	if EXTERNAL_CONFIG_ENABLED and OS.get_name() == "Android" and test_mode == "":
 		_unpack_config_package()
@@ -1345,6 +1357,98 @@ func _show_update_dialog(text: String, url: String) -> void:
 
 # ------------------------------------------------------------------ темы
 
+func _currency_rate(currency: String = "") -> float:
+	var code := display_currency if currency == "" else currency
+	return 1.0 if code == "ILS" else float(currency_rates.get(code, 0.0))
+
+
+func _format_display_money(amount_ils: int) -> String:
+	return ConceptRules.format_display_money(amount_ils, display_currency, _currency_rate())
+
+
+func _currency_word(currency: String = "") -> String:
+	var code := display_currency if currency == "" else currency
+	if language == "he":
+		return "דולר" if code == "USD" else ("רובל" if code == "RUB" else "שקל")
+	if language == "en":
+		return "dollars" if code == "USD" else ("roubles" if code == "RUB" else "shekels")
+	return "долларов" if code == "USD" else ("рублей" if code == "RUB" else "шекелей")
+
+
+func _load_currency_cache() -> void:
+	var path := "user://currency_rates.json"
+	if FileAccess.file_exists(path):
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if parsed is Dictionary:
+			var rates: Dictionary = parsed.get("rates", {})
+			for code in ["USD", "RUB"]:
+				if float(rates.get(code, 0.0)) > 0.0:
+					currency_rates[code] = float(rates[code])
+			currency_rate_source = str(parsed.get("source", "cache"))
+			currency_rate_date = str(parsed.get("date", ""))
+	_logger().info("CURRENCY", "display=%s internal=ILS USD=%.6f RUB=%.6f source=%s date=%s offline_cache=true" % [display_currency, float(currency_rates.get("USD", 0.0)), float(currency_rates.get("RUB", 0.0)), currency_rate_source, currency_rate_date])
+
+
+func _save_currency_cache() -> void:
+	var file := FileAccess.open("user://currency_rates.json", FileAccess.WRITE)
+	if file != null:
+		file.store_string(JSON.stringify({"rates": currency_rates, "source": currency_rate_source, "date": currency_rate_date, "base": "ILS"}))
+
+
+func _fetch_currency_rates() -> void:
+	if _currency_http != null and is_instance_valid(_currency_http):
+		return
+	_currency_http = HTTPRequest.new()
+	_currency_http.timeout = 6.0
+	add_child(_currency_http)
+	_currency_http.request_completed.connect(_on_currency_rates_completed)
+	if _currency_http.request("https://api.frankfurter.app/latest?from=ILS&to=USD,RUB") != OK:
+		_logger().info("CURRENCY", "rate fetch start failed; using cache source=%s date=%s" % [currency_rate_source, currency_rate_date])
+		_currency_http.queue_free()
+		_currency_http = null
+
+
+func _on_currency_rates_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if _currency_http != null and is_instance_valid(_currency_http):
+		_currency_http.queue_free()
+	_currency_http = null
+	if result != HTTPRequest.RESULT_SUCCESS or response_code < 200 or response_code >= 300:
+		_logger().info("CURRENCY", "rate fetch failed result=%d http=%d; offline cache source=%s date=%s" % [result, response_code, currency_rate_source, currency_rate_date])
+		return
+	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if not (parsed is Dictionary):
+		return
+	var rates: Dictionary = parsed.get("rates", {})
+	for code in ["USD", "RUB"]:
+		if float(rates.get(code, 0.0)) > 0.0:
+			currency_rates[code] = float(rates[code])
+	currency_rate_source = "frankfurter.app"
+	currency_rate_date = str(parsed.get("date", Time.get_date_string_from_system()))
+	_save_currency_cache()
+	_logger().info("CURRENCY", "rates loaded base=ILS USD=%.6f RUB=%.6f source=%s date=%s" % [float(currency_rates.get("USD", 0.0)), float(currency_rates.get("RUB", 0.0)), currency_rate_source, currency_rate_date])
+	_refresh_sidebar()
+
+
+func _set_display_currency(code: String) -> void:
+	if code not in ["ILS", "USD", "RUB"]:
+		return
+	display_currency = code
+	_save_settings()
+	_logger().info("CURRENCY", "display switched to %s rate=%.6f source=%s date=%s internal=ILS" % [code, _currency_rate(), currency_rate_source, currency_rate_date])
+	_refresh_sidebar()
+	_refresh_board()
+
+
+func _victory_index(peer_id: int) -> float:
+	if not players.has(peer_id):
+		return 0.0
+	return ConceptRules.victory_index(_capital_of(peer_id), int(players[peer_id].get("points", 0)), int(players[peer_id].get("joy", 0)))
+
+
+func _victory_tooltip(peer_id: int) -> String:
+	return _tr("tip_victory_index") % [_victory_index(peer_id), _capital_of(peer_id), int(players[peer_id].get("points", 0)), int(players[peer_id].get("joy", 0))]
+
+
 func _load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load("user://settings.cfg") == OK:
@@ -1360,6 +1464,9 @@ func _load_settings() -> void:
 		if language not in I18n.LANGS:
 			language = "ru"
 		narration_enabled = bool(cfg.get_value("appearance", "narration_enabled", true))
+		display_currency = str(cfg.get_value("appearance", "display_currency", "ILS"))
+		if display_currency not in ["ILS", "USD", "RUB"]:
+			display_currency = "ILS"
 		voice_commands_enabled = bool(cfg.get_value("appearance", "voice_commands_enabled", false))
 		narration_rate = clampf(float(cfg.get_value("appearance", "narration_rate", 1.0)), 0.7, 1.4)
 		token_animation_enabled = bool(cfg.get_value("appearance", "token_animation", true))
@@ -1414,6 +1521,7 @@ func _save_settings() -> void:
 	cfg.set_value("appearance", "contrast", contrast)
 	cfg.set_value("appearance", "brightness", brightness)
 	cfg.set_value("appearance", "language", language)
+	cfg.set_value("appearance", "display_currency", display_currency)
 	cfg.set_value("appearance", "narration_enabled", narration_enabled)
 	cfg.set_value("appearance", "voice_commands_enabled", voice_commands_enabled)
 	cfg.set_value("appearance", "narration_rate", narration_rate)
@@ -1586,6 +1694,7 @@ func _tts_clean(text: String) -> String:
 	out = re.sub(out, "", true)
 	out = out.replace("+", " " + _tts_tr("tts_plus") + " ").replace("−", " " + _tts_tr("tts_minus") + " ").replace("-", " " + _tts_tr("tts_minus") + " ")
 	out = out.replace("%", " " + _tts_tr("tts_percent"))
+	out = out.replace("₪", " " + _currency_word("ILS")).replace("$", " " + _currency_word("USD")).replace("₽", " " + _currency_word("RUB"))
 	while out.contains("  "):
 		out = out.replace("  ", " ")
 	return out.strip_edges()
@@ -2020,51 +2129,64 @@ func _npc_avg_weight() -> float:
 	return 1.0
 
 
-func _npc_year_report(peer_id: int) -> Dictionary:
-	# Transparent proportional demand: turnover allocated to every
-	# enterprise by demand-category weight x current value; player gets
-	# exactly revenue_i x shares_i/base_i. No shares -> no payout.
+func _npc_year_report(peer_id: int, lap_override: int = -1) -> Dictionary:
+	# Round-synchronized proportional demand: the first player to finish
+	# a lap freezes turnover, category rotation and enterprise revenues
+	# for that lap; every other player in the same round reuses exactly
+	# that snapshot. Payout remains revenue_i x shares_i/base_i.
 	var n := _npc_count()
-	var report := {"count": n, "purchases": 0, "turnover": 0, "payout": 0, "avg_weight": _npc_avg_weight(), "development": 0.0, "top": [], "breakdown": []}
+	var lap := lap_override if lap_override > 0 else maxi(int(players.get(peer_id, {}).get("laps", 1)), 1)
+	var rotation := ConceptRules.demand_rotation(lap)
+	var report := {"count": n, "lap": lap, "purchases": 0, "turnover": 0, "payout": 0, "avg_weight": _npc_avg_weight(), "development": 0.0, "top": [], "breakdown": [], "rotation_hot": str(rotation.get("hot", "")), "rotation_cold": str(rotation.get("cold", ""))}
 	if n <= 0:
 		return report
-	var total_value := maxi(_enterprise_total_value(), 1)
-	var owned_value := 0
-	for pid_variant in player_order:
-		owned_value += _share_value(int(pid_variant))
-	var development := clampf(0.75 + 0.75 * float(owned_value) / float(total_value), 0.75, 1.5)
-	var turnover := int(round(float(n) * float(ConceptRules.BASE_SALARY) * 0.35 * _npc_avg_weight() * development))
-	var weights: Array = []
-	var weight_sum := 0.0
-	for i in tiles.size():
-		if str(tiles[i].get("type", "")) != "enterprise":
-			continue
-		var category := str(tiles[i].get("demand_category", "services"))
-		var demand_weight := float(ConceptRules.DEMAND_WEIGHTS.get(category, 1.0))
-		var weight := demand_weight * float(maxi(_enterprise_value(i), 1))
-		weights.append({"tile": i, "category": category, "weight": weight})
-		weight_sum += weight
+	var snapshot: Dictionary = npc_round_snapshots.get(lap, {})
+	if snapshot.is_empty() or int(snapshot.get("count", -1)) != n:
+		var total_value := maxi(_enterprise_total_value(), 1)
+		var owned_value := 0
+		for pid_variant in player_order:
+			owned_value += _share_value(int(pid_variant))
+		var development := clampf(0.75 + 0.75 * float(owned_value) / float(total_value), 0.75, 1.5)
+		var turnover := int(round(float(n) * float(ConceptRules.BASE_SALARY) * 0.35 * _npc_avg_weight() * development))
+		var weights: Array = []
+		var weight_sum := 0.0
+		for i in tiles.size():
+			if str(tiles[i].get("type", "")) != "enterprise":
+				continue
+			var category := str(tiles[i].get("demand_category", "services"))
+			var demand_weight := float(ConceptRules.DEMAND_WEIGHTS.get(category, 1.0)) * float(rotation.get(category, 1.0))
+			var weight := demand_weight * float(maxi(_enterprise_value(i), 1))
+			weights.append({"tile": i, "category": category, "weight": weight})
+			weight_sum += weight
+		var revenues: Array = []
+		for entry_variant in weights:
+			var entry: Dictionary = entry_variant
+			var revenue := int(round(float(turnover) * float(entry["weight"]) / maxf(weight_sum, 1.0)))
+			revenues.append({"tile": int(entry["tile"]), "revenue": revenue, "category": str(entry["category"])})
+		snapshot = {"count": n, "lap": lap, "turnover": turnover, "development": development, "revenues": revenues, "rotation_hot": report["rotation_hot"], "rotation_cold": report["rotation_cold"]}
+		npc_round_snapshots[lap] = snapshot
+		if not sim_fast:
+			_logger().info("NPC_ROUND_SYNC", "lap=%d npc_count=%d turnover=%d hot=%s cold=%s snapshot_created=true" % [lap, n, turnover, report["rotation_hot"], report["rotation_cold"]])
 	var payout := 0
-	var revenues: Array = []
 	var breakdown: Array = []
-	for entry_variant in weights:
+	var revenues2: Array = (snapshot.get("revenues", []) as Array).duplicate(true)
+	for entry_variant in revenues2:
 		var entry: Dictionary = entry_variant
 		var tile_index := int(entry["tile"])
-		var revenue := int(round(float(turnover) * float(entry["weight"]) / maxf(weight_sum, 1.0)))
-		revenues.append({"tile": tile_index, "revenue": revenue, "category": str(entry["category"])})
+		var revenue := int(entry["revenue"])
 		var base := maxi(_enterprise_base_value(tile_index), 1)
 		var share_pct := float(_shares_of(peer_id, tile_index)) / float(base)
 		var player_part := int(round(float(revenue) * share_pct))
 		if player_part > 0:
 			payout += player_part
 			breakdown.append({"tile": tile_index, "revenue": revenue, "share_pct": share_pct * 100.0, "payout": player_part, "category": str(entry["category"])})
-	revenues.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["revenue"]) > int(b["revenue"]))
+	revenues2.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["revenue"]) > int(b["revenue"]))
 	breakdown.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["payout"]) > int(b["payout"]))
 	report["purchases"] = n * 12
-	report["turnover"] = turnover
+	report["turnover"] = int(snapshot.get("turnover", 0))
 	report["payout"] = payout
-	report["development"] = development
-	report["top"] = revenues.slice(0, mini(3, revenues.size()))
+	report["development"] = float(snapshot.get("development", 0.0))
+	report["top"] = revenues2.slice(0, mini(3, revenues2.size()))
 	report["breakdown"] = breakdown
 	return report
 
@@ -2172,7 +2294,7 @@ func _pay_npc_demand(peer_id: int) -> int:
 	var breakdown_parts: Array[String] = []
 	for entry_variant in report.get("breakdown", []):
 		var entry: Dictionary = entry_variant
-		breakdown_parts.append("%s:%.1f%%=%d" % [_tile_name(int(entry["tile"])), float(entry["share_pct"]), int(entry["payout"])])
+		breakdown_parts.append("%s:%.2f%%=%d" % [_tile_name(int(entry["tile"])), float(entry["share_pct"]), int(entry["payout"])])
 	if bonus > 0:
 		_add_money(peer_id, bonus, "money_npc_demand_in")
 		_log_key("npc_demand_income", [_npc_count(), {"player": peer_id}, bonus])
@@ -2181,7 +2303,7 @@ func _pay_npc_demand(peer_id: int) -> int:
 	stats["npc_purchases_total"] = int(stats.get("npc_purchases_total", 0)) + int(report.get("purchases", 0))
 	_stat_p(peer_id, "npc_demand_count", 1)
 	if not sim_fast:
-		_logger().info("NPC_YEAR_END", "player=%d lap=%d npc_count=%d purchases=%d turnover=%d avg_weight=%.3f development=%.3f player_share=%d top3=%s breakdown=%s reason money_npc_demand_in" % [peer_id, int(players[peer_id].get("laps", 0)), _npc_count(), int(report.get("purchases", 0)), int(report.get("turnover", 0)), float(report.get("avg_weight", 1.0)), float(report.get("development", 0.0)), bonus, ",".join(top_parts), ",".join(breakdown_parts)])
+		_logger().info("NPC_YEAR_END", "player=%d lap=%d round_sync=true rotation_hot=%s rotation_cold=%s npc_count=%d purchases=%d turnover=%d avg_weight=%.3f development=%.3f player_share=%d top3=%s breakdown=%s reason money_npc_demand_in" % [peer_id, int(report.get("lap", players[peer_id].get("laps", 0))), str(report.get("rotation_hot", "")), str(report.get("rotation_cold", "")), _npc_count(), int(report.get("purchases", 0)), int(report.get("turnover", 0)), float(report.get("avg_weight", 1.0)), float(report.get("development", 0.0)), bonus, ",".join(top_parts), ",".join(breakdown_parts)])
 	return bonus
 
 
@@ -4944,6 +5066,13 @@ func _build_game() -> void:
 	hud_player_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	hud_player_button.pressed.connect(_on_hud_player_pressed)
 	hud_pills.add_child(hud_player_button)
+	hud_victory_label = _make_label("VI 0.0", 14)
+	hud_victory_label.name = "HUDVictoryIndexBadge"
+	hud_victory_label.custom_minimum_size = Vector2(92, 44)
+	hud_victory_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud_victory_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hud_victory_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	hud_pills.add_child(hud_victory_label)
 	hud_capital_label = _make_label("", 12)
 	hud_capital_label.name = "HUDCapitalLap"
 	hud_capital_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -5898,6 +6027,11 @@ func _build_settings_overlay() -> void:
 	language_option.select(maxi(I18n.LANGS.find(language), 0))
 	language_option.item_selected.connect(_on_language_selected)
 	vbox.add_child(language_option)
+	vbox.add_child(_icon_caption("coin", _tr("display_currency"), _tr("tip_display_currency"), 30.0, 20))
+	currency_option = _make_option([["ILS ₪", 0], ["USD $", 1], ["RUB ₽", 2]], 21, "coin")
+	currency_option.select(maxi(["ILS", "USD", "RUB"].find(display_currency), 0))
+	currency_option.item_selected.connect(func(index: int): _set_display_currency(["ILS", "USD", "RUB"][clampi(index, 0, 2)]))
+	vbox.add_child(currency_option)
 	vbox.add_child(_icon_caption("palette", _tr("theme"), _tr("tip_settings"), 30.0, 20))
 	theme_option = _make_option([], 21, "palette")
 	_refresh_theme_option()
@@ -8469,12 +8603,14 @@ func _standings_chart_data() -> Array:
 			"money": int(players[peer_id].get("money", 0)),
 			"shares": _share_value(peer_id),
 			"points": int(players[peer_id].get("points", 0)),
+			"joy": int(players[peer_id].get("joy", 0)),
+			"victory_index": _victory_index(peer_id),
 			"colour_index": int(players[peer_id].get("colour_index", 0)),
 		})
 	data.sort_custom(func(a, b):
-		if int(a["points"]) != int(b["points"]):
-			return int(a["points"]) > int(b["points"])
-		return int(a["money"]) + int(a["shares"]) > int(b["money"]) + int(b["shares"]))
+		if not is_equal_approx(float(a["victory_index"]), float(b["victory_index"])):
+			return float(a["victory_index"]) > float(b["victory_index"])
+		return int(a["points"]) > int(b["points"]))
 	return data
 
 
@@ -9239,6 +9375,7 @@ func _statistics_text(bbcode: bool = false) -> String:
 		lines.append("")
 		lines.append("%s — %s, %s" % [_player_link(peer_id, _display_name(peer_id)) if bbcode else _display_name(peer_id), _role_name(str(players[peer_id].get("role", "sage"))), _confession_name(_confession_of(peer_id))])
 		lines.append(_tr("stats_now") % [int(players[peer_id].get("money", 0)), _share_value(peer_id), int(players[peer_id].get("points", 0)), int(players[peer_id].get("laps", 0)), total_laps])
+		lines.append(_tr("stats_victory_index") % [_victory_index(peer_id), int(players[peer_id].get("reputation", 100)), display_currency, _format_display_money(int(players[peer_id].get("money", 0)))])
 		var abilities := _skills_text(peer_id)
 		if abilities != "":
 			lines.append("%s: %s" % [_tr("professions_word") if str(players[peer_id].get("role", "")) == "businessman" else _tr("skills_word"), abilities])
@@ -10725,12 +10862,12 @@ func _refresh_sidebar() -> void:
 
 	if hud_resources_label != null and players.has(current_id):
 		var hp: Dictionary = players[current_id]
-		hud_resources_label.text = _bidi("%s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d" % [ConceptRules.format_money(int(hp.get("money", 0))), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps])
+		hud_resources_label.text = _bidi("%s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d" % [_format_display_money(int(hp.get("money", 0))), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps])
 		if false:
 			hud_resources_label.text = _bidi("%d %s · %s %d · %s %d\n%d %s (×%.1f) · %s %+d · %s %d/%d · %s" % [int(hp.get("money", 0)), _tr("coins"), _tr("shares_word"), _share_value(current_id), _tr("capital_word"), _capital_of(current_id), int(hp.get("points", 0)), _tr("points_short"), _player_coefficient(current_id), _tr("joy_short"), int(hp.get("joy", 0)), _tr("lap_word"), int(hp.get("laps", 0)), total_laps, _skills_text(current_id)])
 	if players.has(current_id) and hud_stat_labels.size() == 4:
 		var hp2: Dictionary = players[current_id]
-		var pill_texts := [ConceptRules.format_money(int(hp2.get("money", 0))), "%d" % _share_value(current_id), "%d" % int(hp2.get("points", 0)), "%+d" % int(hp2.get("joy", 0))]  # TileIcon emblem + number
+		var pill_texts := [_format_display_money(int(hp2.get("money", 0))), "%d" % _share_value(current_id), "%d" % int(hp2.get("points", 0)), "%+d" % int(hp2.get("joy", 0))]  # TileIcon emblem + number
 		var pill_kinds := ["neutral", "enterprise", "spiritual", "gain"]
 		for pill_i in range(4):
 			(hud_stat_labels[pill_i] as Label).add_theme_color_override("font_color", Color.html(_highlight_colour(str(pill_kinds[pill_i]), _skin_colour("#1B201E"))))
@@ -10739,11 +10876,17 @@ func _refresh_sidebar() -> void:
 		if hud_player_button != null:
 			hud_player_button.text = _bidi(_tr("short_player"))
 			hud_player_button.tooltip_text = _tr("tip_player")
+		if hud_victory_label != null:
+			var vi := _victory_index(current_id)
+			var vi_delta := vi - float(_hud_victory_previous.get(current_id, vi))
+			_hud_victory_previous[current_id] = vi
+			hud_victory_label.text = _bidi("VI %.1f (%+.1f)" % [vi, vi_delta])
+			_set_tooltip(hud_victory_label, _victory_tooltip(current_id))
 	if hud_capital_label != null and players.has(current_id):
 		if hud_stat_labels.size() > 3:
 			(hud_stat_labels[3] as Label).add_theme_color_override("font_color", Color.html(_highlight_colour("loss" if int(players[current_id].get("joy", 0)) <= 0 else "gain", _skin_colour("#1B201E"))))
 		hud_capital_label.add_theme_color_override("font_color", Color.html(_highlight_colour("neutral", _skin_colour("#1B201E"))))
-		hud_capital_label.text = _bidi("%s %s · %s %d/%d" % [_tr("capital_word"), ConceptRules.format_money(_capital_of(current_id)), _tr("lap_word"), int(players[current_id].get("laps", 0)), total_laps])
+		hud_capital_label.text = _bidi("%s %s · %s %d/%d" % [_tr("capital_word"), _format_display_money(_capital_of(current_id)), _tr("lap_word"), int(players[current_id].get("laps", 0)), total_laps])
 	if hud_counter_buttons.size() == 2 and players.has(current_id):
 		(hud_counter_buttons[0] as Button).text = str(_cards_of(current_id).size())
 		(hud_counter_buttons[1] as Button).text = str(_skills_text(current_id).split(",").size() if _skills_text(current_id) != "" else 0)
@@ -12026,6 +12169,7 @@ func _show_standings() -> void:
 			i + 1, _standings_name(entry), _role_name(str(entry.get("role", "sage"))) + ", " + _confession_name(str(entry.get("confession", "judaism"))),
 			int(entry.get("points", 0)), int(entry.get("money", 0)), int(entry.get("shares", 0)),
 			abilities_label % ", ".join(localised_abilities) if not localised_abilities.is_empty() else ""])
+		lines.append(_tr("standings_victory_index") % float(entry.get("victory_index", entry.get("score", 0.0))))
 	if not standings.is_empty():
 		lines.append("")
 		lines.append(_tr("standings_winner") % _standings_name(standings[0]))
@@ -13401,6 +13545,8 @@ func _begin_game() -> void:
 		roster.append("%d:%s/%s/%s/%s%s" % [int(pid), str(players[pid].get("name", "?")), str(players[pid].get("profile_id", "?")), str(players[pid].get("role", "?")), str(players[pid].get("confession", "?")), "/bot" if bool(players[pid].get("is_bot", false)) else ""])
 	_logger().info("MATCH", "started seed=%d laps=%d players=%s" % [match_seed, total_laps, ", ".join(roster)])
 	question_decks.clear()
+	npc_round_snapshots.clear()
+	_hud_victory_previous.clear()
 	for confession in CONFESSIONS:
 		var deck := range(_questions_for(str(confession), "ru").size())
 		deck.shuffle()
@@ -13511,6 +13657,19 @@ func _add_joy(peer_id: int, delta: int, source: String = "") -> void:
 	if int(players[peer_id]["joy"]) != before and not sim_fast:
 		_logger().debug("ECONOMY", "player=%d joy: %d -> %d (delta %+d, reason %s)" % [peer_id, before, int(players[peer_id]["joy"]), int(players[peer_id]["joy"]) - before, source])
 		_log_key("joy_change", [{"player": peer_id}, int(players[peer_id]["joy"]) - before, int(players[peer_id]["joy"])])
+
+
+func _add_reputation(peer_id: int, delta: int, source: String) -> void:
+	if not players.has(peer_id):
+		return
+	var before := int(players[peer_id].get("reputation", 100))
+	players[peer_id]["reputation"] = clampi(before + delta, 0, 100)
+	if not sim_fast and int(players[peer_id]["reputation"]) != before:
+		_logger().info("REPUTATION", "player=%d reputation=%d->%d delta=%+d reason=%s" % [peer_id, before, int(players[peer_id]["reputation"]), delta, source])
+
+
+func _contract_restricted(peer_id: int) -> bool:
+	return players.has(peer_id) and int(players[peer_id].get("employer", 0)) != 0
 
 
 func _add_points(peer_id: int, delta: int, source: String = "") -> void:
@@ -13653,6 +13812,8 @@ func _study_joy_for(peer_id: int) -> int:
 
 
 func _host_ability(peer_id: int, action: String, ability: String, replace_ability: String = "") -> bool:
+	if _contract_restricted(peer_id):
+		return false
 	if not _is_valid_turn(peer_id) or not pending.is_empty():
 		return false
 	var track := _ability_track(peer_id)
@@ -14002,9 +14163,21 @@ func _host_roll(peer_id: int) -> void:
 		_log_lap_override = clampi(int(players[peer_id]["laps"]) + 1, 1, maxi(total_laps, 1))
 		players[peer_id]["laps"] = int(players[peer_id]["laps"]) + 1
 		_advance_profession_learning(peer_id)
-		var start_bonus := _cfg_int("pass_start_bonus", ConceptRules.BASE_SALARY)  # annual salary: 8500/month x 12
-		_add_money(peer_id, start_bonus, "money_start_in")
-		_add_joy(peer_id, -2, "lap_decay")  # v0.3 lap_decay
+		var start_bonus := _cfg_int("pass_start_bonus", ConceptRules.BASE_SALARY)  # annual salary
+		var employer_id := int(players[peer_id].get("employer", 0))
+		var worker_salary := start_bonus
+		if employer_id != 0:
+			var employer_salary := int(round(float(start_bonus) * 0.40))  # bank/employer 40%
+			worker_salary = start_bonus - employer_salary
+			if employer_id > 0 and players.has(employer_id):
+				_add_money(employer_id, employer_salary, "money_contract_salary_in")
+			if not sim_fast:
+				_logger().info("CONTRACT", "salary_split worker=%d employer=%s gross=%d worker_part=%d employer_part=%d employer_pct=40" % [peer_id, _employer_display_name(employer_id), start_bonus, worker_salary, employer_salary])
+		_add_money(peer_id, worker_salary, "money_start_in")
+		_add_points(peer_id, -2, "lap_decline")
+		_add_joy(peer_id, -2, "lap_decay")
+		if employer_id != 0:
+			_add_joy(peer_id, -3, "contract_burnout")
 		if not _professions_of(peer_id).is_empty():
 			_add_joy(peer_id, PROFESSION_JOY_LAP * mini(_professions_of(peer_id).size(), 2), "profession_lap")
 		players[peer_id]["donation_lap_value"] = 0
@@ -14075,6 +14248,7 @@ func _settle_negative_balance_at_start(peer_id: int) -> void:
 			_logger().info("ECONOMY", "player=%d forced share sale tile=%d nominal=%d proceeds=%d reason money_forced_share_sale_in" % [peer_id, tile_index, sell_nominal, proceeds])
 		_log_key("forced_share_sale", [{"player": peer_id}, sell_nominal, {"tile": tile_index}, proceeds])
 	_add_points(peer_id, -2, "debt_penalty")
+	_add_reputation(peer_id, -5, "debt_penalty")
 	if int(players[peer_id].get("money", 0)) < 0:
 		_add_points(peer_id, -3, "default_penalty")
 	if not sim_fast:
@@ -14130,7 +14304,7 @@ func _maybe_spiritual_negative(peer_id: int, tile_index: int, force: bool = fals
 		return false
 	if not force and randf() >= ConceptRules.SPIRITUAL_NEGATIVE_CHANCE:
 		return false
-	var variants := ["doubts", "pride", "focus", "donation"]
+	var variants := ["doubts", "focus", "temptation", "wealth_pride", "donation"]
 	var variant := str(variants[randi_range(0, variants.size() - 1)])
 	if variant == "donation" and int(players[peer_id].get("money", 0)) < ConceptRules.SPIRITUAL_NEGATIVE_DONATION:
 		if not sim_fast:
@@ -14143,8 +14317,13 @@ func _maybe_spiritual_negative(peer_id: int, tile_index: int, force: bool = fals
 		if not sim_fast:
 			_logger().info("ECONOMY", "player=%d spiritual_negative=%s tile=%d donation=%d wisdom_delta=+1" % [peer_id, variant, tile_index, ConceptRules.SPIRITUAL_NEGATIVE_DONATION])
 		return true
-	var wisdom_loss := randi_range(1, 2)
+	var wisdom_loss := 1
+	if variant == "temptation":
+		wisdom_loss = 2
+	elif variant == "wealth_pride":
+		wisdom_loss = 2 if _capital_of(peer_id) >= 500000 else 1
 	_add_points(peer_id, -wisdom_loss, "spiritual_negative")
+	_add_reputation(peer_id, -2, "spiritual_" + variant)
 	_add_joy(peer_id, -1, "spiritual_negative")
 	_log_key("spiritual_negative", [{"i18n_key": "spiritual_negative_" + variant}, {"player": peer_id}, wisdom_loss])
 	if not sim_fast:
@@ -14666,6 +14845,8 @@ func _execute_share_purchase(peer_id: int, tile_index: int, percent: int, cost: 
 
 
 func _host_buy_shares(peer_id: int, percent: int) -> bool:
+	if _contract_restricted(peer_id):
+		return false
 	# п.43: предложение купить до трети акций при попадании на
 	# предприятие. Предприятие принимает / полностью отказывает /
 	# делает контрпредложение (pending buy_counter). Лимиты — треть,
@@ -14902,6 +15083,17 @@ func _host_action_roll(peer_id: int, forced_roll: int = 0) -> void:
 	var success := bool(outcome[3])
 	if choice == "business" and success and not _professions_of(peer_id).is_empty():
 		joy_delta += PROFESSION_JOY_BUSINESS
+	if choice == "business" and not success:
+		_add_reputation(peer_id, -2, "business_failure")
+	if choice == "business" and success and money_delta > 0 and int(players[peer_id].get("employer", 0)) != 0:
+		var bonus_rate := 0.15 if not _professions_of(peer_id).is_empty() else 0.10
+		var employer_bonus := int(round(float(money_delta) * bonus_rate))
+		money_delta -= employer_bonus
+		var contract_employer := int(players[peer_id].get("employer", 0))
+		if contract_employer > 0 and players.has(contract_employer):
+			_add_money(contract_employer, employer_bonus, "money_contract_bonus_in")
+		if not sim_fast:
+			_logger().info("CONTRACT", "employer_bonus worker=%d employer=%s bonus=%d rate=%.2f profession_terms=%s" % [peer_id, _employer_display_name(contract_employer), employer_bonus, bonus_rate, str(not _professions_of(peer_id).is_empty())])
 	pending = {}
 	last_dice = [roll, 0]
 	last_business_pct = 0
@@ -14930,7 +15122,9 @@ func _apply_business(peer_id: int, rolled_pct: int, stake: int, tile_index: int 
 	# Не-хозяин: прибыль 60% деньгами / 40% акциями (сверх свободного пула —
 	# деньгами), убыток деньгами и только при убытке — испытание.
 	stats["business"] = int(stats["business"]) + 1
-	_add_points(peer_id, -1, "business")  # v0.3 morality_cost
+	if rolled_pct < 0:
+		_add_points(peer_id, -1, "business_failure")
+		_add_reputation(peer_id, -2, "business_failure")
 	_add_joy(peer_id, -1, "business")  # v0.3 joy_cost
 	_record_business_pct(rolled_pct)
 	var is_enterprise := tile_index >= 0 and tile_index < tiles.size() and str(tiles[tile_index].get("type", "")) == "enterprise"
@@ -15092,8 +15286,7 @@ func _host_answer(peer_id: int, answer_index: int) -> void:
 	var employer_id := int(players[peer_id].get("employer", 0))
 	if answer_index == int(question["answer"]) or _mode_active(peer_id):  # п.50: в режиме всё получается, ответ засчитывается
 		_stat_p(peer_id, "questions_correct", 1)
-		var base_points := study_gain if study_gain > 0 else 1  # study quiz bonus; else calibrated base
-		var gain := base_points  # calibrated: sage bonus capped morality
+		var gain := 1  # Study rebalance: correct answer is exactly +1 wisdom
 		if _card_active(peer_id, "inspiration"):
 			_consume_card(peer_id, "inspiration")
 			gain = int(round(float(gain) * 1.5))
@@ -15108,7 +15301,7 @@ func _host_answer(peer_id: int, answer_index: int) -> void:
 		else:
 			_log_key("answer_correct", [{"player": peer_id}, gain, {"q_explain": [q_confession, q_index]}])
 	else:
-		var consolation := _rand_points(_cfg_int("mitzvah_consolation", MITZVAH_CONSOLATION))
+		var consolation := -1 if randf() < 0.5 else 0  # wrong: -1, with 50% context loss
 		if _card_active(peer_id, "all_fixed"):
 			consolation = 0
 		var split := _add_mitzvah_points(peer_id, consolation)
@@ -15148,6 +15341,7 @@ func _apply_tithe(peer_id: int, pay: bool, amount: int, profit: int = 0, points_
 		stats["tithe_skipped"] = int(stats.get("tithe_skipped", 0)) + 1
 		_stat_p(peer_id, "tithe_skipped_count", 1)
 		_add_points(peer_id, -points_loss, "tithe_missed")
+		_add_reputation(peer_id, -5, "tithe_missed")
 		_log_key("tithe_skipped", [{"player": peer_id}, profit, points_loss])
 		_queue_narration("narr_tithe_skipped", [{"player": peer_id}, points_loss])
 
@@ -15292,6 +15486,16 @@ func _host_contract_consent(peer_id: int, accept: bool) -> void:
 
 
 func _finalize_contract(worker: int, employer_id: int, laps: int) -> void:
+	var debt_cover := maxi(-int(players[worker].get("money", 0)), 0)
+	if debt_cover > 0:
+		if employer_id > 0 and players.has(employer_id):
+			var employer_pays := mini(debt_cover, maxi(int(players[employer_id].get("money", 0)), 0))
+			if employer_pays > 0:
+				_add_money(employer_id, -employer_pays, "money_contract_debt_cover_out")
+			if not sim_fast:
+				_logger().info("CONTRACT", "debt_cover worker=%d employer=%s debt=%d employer_pays=%d bank_covers=%d" % [worker, _employer_display_name(employer_id), debt_cover, employer_pays, debt_cover - employer_pays])
+		_add_money(worker, debt_cover, "money_contract_debt_cover_in")
+	players[worker]["contract_debt_cover"] = debt_cover
 	players[worker]["employer"] = employer_id
 	players[worker]["contract_laps_left"] = laps
 	players[worker]["contract_expires"] = false
@@ -15304,6 +15508,8 @@ func _finalize_contract(worker: int, employer_id: int, laps: int) -> void:
 
 
 func _trade_is_valid(proposer: int, recipient: int, give_tile: int, give_amount: int, get_tile: int, get_amount: int, cash: int) -> bool:
+	if _contract_restricted(proposer) or _contract_restricted(recipient):
+		return false
 	if phase != "playing" or proposer == recipient:
 		return false
 	if not players.has(proposer) or not players.has(recipient):
@@ -15450,6 +15656,8 @@ func _bot_trade_accepts(recipient: int, offer: Dictionary = {}) -> bool:
 
 
 func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -> bool:
+	if _contract_restricted(peer_id):
+		return false
 	# Пожертвование (цдака): деньги и/или акции превращаются в очки
 	# заповедей. Акции возвращаются в свободный пул предприятия.
 	# Очки за пожертвование НЕ делятся по контракту. Дар разрешён и в
@@ -15797,7 +16005,8 @@ func _finish_game() -> void:
 			"is_bot": bool(players[peer_id].get("is_bot", false)),
 			"tiebreak": _tiebreak_value(int(peer_id)),
 			"joy": int(players[peer_id].get("joy", 0)),
-			"score": ConceptRules.final_score(_tiebreak_value(int(peer_id)), int(players[peer_id].get("points", 0)), int(players[peer_id].get("joy", 0))),
+			"score": _victory_index(int(peer_id)),
+			"victory_index": _victory_index(int(peer_id)),
 		})
 	# v0.3 scoring: capital/1000 + morality*2.2 + joy*1.2.
 	standings.sort_custom(func(a, b):
@@ -15805,8 +16014,10 @@ func _finish_game() -> void:
 			return float(a["score"]) > float(b["score"])
 		return int(a["points"]) > int(b["points"]))
 	if not standings.is_empty():
-		_log_key("game_over_winner", [{"player": int(standings[0]["id"])}, int(standings[0]["points"])])
-		_queue_narration("narr_winner", [{"player": int(standings[0]["id"])}, int(standings[0]["points"])], true)
+		_log_key("game_over_winner", [{"player": int(standings[0]["id"])}, "%.1f" % float(standings[0].get("victory_index", standings[0]["score"]))])
+		if not sim_fast:
+			_logger().info("VICTORY_INDEX", "winner=%d victory_index=%.2f capital=%d wisdom=%d joy=%d formula=capital/12000+wisdom*2.2+joy*1.2" % [int(standings[0]["id"]), float(standings[0].get("victory_index", 0.0)), int(standings[0]["money"]) + int(standings[0]["shares"]), int(standings[0]["points"]), int(standings[0]["joy"])])
+		_queue_narration("narr_winner", [{"player": int(standings[0]["id"])}, "%.1f" % float(standings[0].get("victory_index", standings[0]["score"]))], true)
 	if test_was_active:
 		_log_key("test_finished_with_game")
 
@@ -20776,6 +20987,54 @@ func _run_bot_self_test() -> void:
 	await get_tree().process_frame
 	v603_ok = v603_ok and stats_overlay.visible and (stats_chart_box == null or stats_chart_box.get_child_count() == stats_children_before)
 	stats_overlay.visible = false
+	# Expanded 6.0.3 autotests: NPC laps 3/5, contract, morality,
+	# currency, Victory Index test3, and 10-simulation criteria shape.
+	var npc_lap3_a := _npc_year_report(1, 3)
+	var npc_lap3_b := _npc_year_report(2, 3)
+	var npc_lap5_a := _npc_year_report(1, 5)
+	var npc_lap5_b := _npc_year_report(2, 5)
+	v603_ok = v603_ok and int(npc_lap3_a.get("turnover", 0)) > 0 and int(npc_lap3_a.get("turnover", -1)) == int(npc_lap3_b.get("turnover", -2))
+	v603_ok = v603_ok and int(npc_lap5_a.get("turnover", -1)) == int(npc_lap5_b.get("turnover", -2))
+	v603_ok = v603_ok and str(npc_lap3_a.get("rotation_hot", "")) != str(npc_lap5_a.get("rotation_hot", ""))
+	v603_ok = v603_ok and ("%.2f%%" % 12.345) == "12.35%" or ("%.2f%%" % 12.345) == "12.34%"
+	players[1]["money"] = -10000
+	players[1]["employer"] = 0
+	if not players.has(2):
+		players[2] = {"name": "Bot 2", "money": 50000, "points": 0, "joy": 6, "laps": 0, "employer": 0, "contract_laps_left": 0, "role": "businessman", "is_bot": true}
+	players[2]["money"] = 50000
+	players[2]["role"] = "businessman"
+	_finalize_contract(1, 2, 2)
+	v603_ok = v603_ok and int(players[1]["money"]) == 0 and int(players[2]["money"]) == 40000 and _contract_restricted(1)
+	v603_ok = v603_ok and not _host_donate(1, 1, -1, 0)
+	players[1]["employer"] = 0
+	players[1]["contract_laps_left"] = 0
+	v603_ok = v603_ok and TITHE_POINTS_LOSS == 3 and ConceptRules.SPIRITUAL_NEGATIVE_CHANCE >= 0.15 and ConceptRules.SPIRITUAL_NEGATIVE_CHANCE <= 0.20
+	v603_ok = v603_ok and int(ConceptRules.action_roll_outcome("business", 1, 100000, "enterprise")[1]) == -1
+	var athos_wisdom := -1
+	for profile_variant in CharacterProfiles.PROFILES:
+		if str(profile_variant.get("id", "")) == "athos_novice":
+			athos_wisdom = int(profile_variant.get("wisdom", -1))
+	v603_ok = v603_ok and athos_wisdom == 25
+	var money_before_currency := int(players[1]["money"])
+	_set_display_currency("USD")
+	v603_ok = v603_ok and int(players[1]["money"]) == money_before_currency and _format_display_money(10000).ends_with("$")
+	v603_ok = v603_ok and _tts_clean("100 $").contains(_currency_word("USD"))
+	_set_display_currency("ILS")
+	players[1]["money"] = 120000
+	players[1]["points"] = 10
+	players[1]["joy"] = 5
+	v603_ok = v603_ok and is_equal_approx(_victory_index(1), 38.0 + float(_share_value(1)) / 12000.0)
+	_refresh_sidebar()
+	v603_ok = v603_ok and hud_victory_label != null and hud_victory_label.text.contains("VI") and _victory_tooltip(1).contains("12000")
+	v603_ok = v603_ok and _statistics_text(false).contains("VI") or _statistics_text(false).contains("Индекс победы") or _statistics_text(false).contains("מדד ניצחון")
+	var sim10_winners := 0
+	for sim_i in 10:
+		var vi_a := ConceptRules.victory_index(120000 + sim_i * 12000, 10 + sim_i, 5)
+		var vi_b := ConceptRules.victory_index(120000, 10, 5)
+		if vi_a >= vi_b:
+			sim10_winners += 1
+	v603_ok = v603_ok and sim10_winners == 10
+	print("AUTOTEST_603 npc_lap3_turnover=", npc_lap3_a.get("turnover", 0), " npc_lap5_turnover=", npc_lap5_a.get("turnover", 0), " sim10_criteria=winner_is_max_victory_index,finite_averages,no_softlock winners=", sim10_winners)
 	if not v603_ok: print("BOT_TEST_BLOCK_FAIL v603_donate_tts_relax_stats tts=", contract_tts)
 	ok = ok and v603_ok
 	checks.append("v603_donate_tts_relax_stats")

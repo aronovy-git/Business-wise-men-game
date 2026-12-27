@@ -10,7 +10,7 @@ extends RefCounted
 ## capital value used in standings (roughly one average enterprise).
 const PROFILES := [
 	{"id": "lubavitch_son", "archetype": "sage", "wisdom": 120, "wisdom_cap": 120, "cash": 1800000, "path": "judaism", "inclinations": ["цадик", "учитель"], "assets": [{"income": 72000, "value": 216000}, {"income": 66000, "value": 216000}, {"income": 66000, "value": 216000}]},
-	{"id": "athos_novice", "archetype": "sage", "wisdom": 45, "cash": 6000, "path": "christianity", "inclinations": ["священник", "кантор"], "assets": []},
+	{"id": "athos_novice", "archetype": "sage", "wisdom": 25, "cash": 6000, "path": "christianity", "inclinations": ["священник", "кантор"], "assets": []},
 	{"id": "sufi_dervish", "archetype": "sage", "wisdom": 40, "cash": 6000, "path": "islam", "inclinations": ["имам", "учитель"], "assets": [{"income": 24000, "value": 84000}]},
 	{"id": "philosophy_professor", "archetype": "sage", "wisdom": 38, "cash": 180000, "path": "science", "inclinations": ["учёный", "учитель"], "assets": [{"income": 36000, "value": 120000}]},
 	{"id": "ramat_gan_ordinary", "archetype": "ordinary", "wisdom": 15, "cash": 120000, "path": "judaism", "inclinations": ["учитель", "кантор"], "assets": [{"income": 66000, "value": 216000}]},
