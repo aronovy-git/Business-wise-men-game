@@ -7,9 +7,16 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
     </queries>
 
     <application>
+        <provider
+            android:name="com.example.wifiboardgame.speech.DiagnosticFileProvider"
+            android:authorities="${applicationId}.diagnosticfileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <meta-data
             android:name="org.godotengine.plugin.v2.SpeechRecognizerPlugin"
             android:value="com.example.wifiboardgame.speech.SpeechRecognizerPlugin" />

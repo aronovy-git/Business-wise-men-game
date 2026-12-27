@@ -28,8 +28,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "4.7.8"
-const GAME_VERSION_CODE := 53
+const GAME_VERSION := "5.0.0"
+const GAME_VERSION_CODE := 55
 # п.47: адрес маленького файла последней версии (JSON или текст вида
 # "1.24 https://.../wifi-board-game-debug.apk"). Пусто = проверка
 # выключена и игра работает полностью офлайн; родитель при каждой
@@ -143,6 +143,7 @@ const PROFESSION_JOY_PROMOTE := 3
 const PROFESSION_JOY_LAP := 3  # половина регулярного кайфа профессии
 const PROFESSION_JOY_BUSINESS := 3  # вторая половина: успешный Бизнес
 const PROFESSION_STUDY_BONUS := 1  # +1 морали за верную Учёбу в круг профессии
+const PROFESSION_EXPENSIVE_PRICE := 3300  # банкир/строитель/CEO: обучение 2 круга, остальные 1
 const CARD_ORDER := ["blessing", "good_name", "intercession", "inspiration", "generous_hand", "bank_friend", "accountant", "lawyer", "insider", "lobbyist", "raider", "credit_line", "monopolist", "grey_scheme", "all_fixed"]
 const TEST_RUN_MAX_STEPS := 8000
 const TEST_RUN_STEP_DELAY := 0.42
@@ -195,7 +196,9 @@ var test_run_generation: int = 0
 var test_run_steps: int = 0
 var test_run_start_laps: Dictionary = {}
 var test_run_included: Dictionary = {}
-var test_run_target_laps: int = 1  # 1 = случайный круг, 10 = тест на 10 кругов
+var test_run_target_laps: int = 1  # выбранное число кругов тестового прогона
+var test_selected_laps: int = 1  # селектор числа кругов, по умолчанию 1
+var test_visualization_enabled: bool = true  # toggle: анимация/задержки или быстрый прогон
 var _log_lap_override: int = 0
 # Текущие рыночные стоимости предприятий (индекс клетки -> стоимость).
 # Акции хранятся в номинальных единицах от базовой стоимости клетки,
@@ -511,7 +514,8 @@ var _log_swipe_done: bool = false
 var _log_swipe_start: Vector2 = Vector2.ZERO
 var _log_last_swipe_msec: int = 0
 var test_button: Button
-var test10_button: Button
+var test_count_spin: SpinBox
+var test_visual_toggle: Button
 var test_stop_button: Button
 var trade_overlay: Control
 var trade_recipient_option: OptionButton
@@ -1792,11 +1796,119 @@ func _refresh_developer_tools() -> void:
 		developer_tools_container.visible = dev
 	if test_row_ref != null:
 		test_row_ref.visible = dev
-		for button in [test_button, test10_button]:
+		for button in [test_button, test_visual_toggle]:
 			if button != null:
 				button.visible = dev
 				button.mouse_filter = Control.MOUSE_FILTER_STOP
 	_refresh_test_controls()
+
+
+func _journal_text_newest_first() -> String:
+	var lines: Array[String] = ["Game journal", "Order: newest first", "---"]
+	for i in range(log_lines.size() - 1, maxi(log_lines.size() - 1001, -1), -1):
+		var entry: Dictionary = log_lines[i]
+		lines.append("[lap %d] %s" % [int(entry.get("lap", 1)), _render_log_entry(entry, language, false)])
+	return _mask_codes_in_text(str(_logger().mask_sensitive("\n".join(lines))))
+
+
+func _prune_diagnostic_bundles(keep_path: String) -> void:
+	var dir := DirAccess.open("user://exports")
+	if dir == null:
+		return
+	var files: Array[String] = []
+	for file_name in dir.get_files():
+		if file_name.begins_with("mudrets-log-") and file_name.ends_with(".zip"):
+			files.append(file_name)
+	files.sort()
+	files.reverse()  # newest first
+	for i in range(files.size()):
+		var path := "user://exports/" + files[i]
+		if i >= 5 and path != keep_path:
+			DirAccess.remove_absolute(path)
+
+
+func _create_diagnostic_bundle(level: int, match_paths: Array = []) -> Dictionary:
+	# One compressed file for WhatsApp: newest-first logs, journal,
+	# network diagnostics and the autosave game file (when present).
+	# Room codes are masked in every text part; no settings/secrets.
+	if phase == "playing" and not test_run_active:
+		_autosave_game()  # refresh host/bot autosave before attaching
+	DirAccess.make_dir_recursive_absolute("user://exports")
+	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
+	var zip_path := "user://exports/mudrets-log-%s.zip" % stamp
+	var autosave_path := _save_slot_path(0)
+	var autosave_bytes := FileAccess.get_file_as_bytes(autosave_path) if FileAccess.file_exists(autosave_path) else PackedByteArray()
+	var selected_paths: Array = match_paths.duplicate()
+	if selected_paths.is_empty() and str(_logger().current_match_path()) != "":
+		selected_paths = [str(_logger().current_match_path())]
+	var readme_lines: Array[String] = [
+		"Mudrets i Biznesmen diagnostic bundle",
+		"Version: %s (%d)" % [GAME_VERSION, GAME_VERSION_CODE],
+		"Created: %s" % Time.get_datetime_string_from_system(),
+		"Platform: %s / %s" % [OS.get_name(), OS.get_model_name()],
+		"Log order: newest first",
+		"Log level: %d+" % level,
+		"Phase: %s" % phase,
+		"Autosave included: %s" % str(not autosave_bytes.is_empty()),
+	]
+	if not autosave_bytes.is_empty():
+		readme_lines.append("Autosave modified unix: %d" % FileAccess.get_modified_time(autosave_path))
+	else:
+		readme_lines.append("Autosave note: no autosave file yet (host autosaves after a turn).")
+	readme_lines.append("Files: README.txt, log/session-log-newest-first.txt, log/match-logs-newest-first.txt, log/game-journal-newest-first.txt, diagnostics/network.txt, autosave/save_autosave.json")
+	var files: Array = [
+		["README.txt", _mask_codes_in_text("\n".join(readme_lines)).to_utf8_buffer()],
+		["log/session-log-newest-first.txt", str(_logger().get_filtered_logs(level, 250000)).to_utf8_buffer()],
+		["log/match-logs-newest-first.txt", str(_logger().compile_match_report(selected_paths, level, 250000)).to_utf8_buffer()],
+		["log/game-journal-newest-first.txt", _journal_text_newest_first().to_utf8_buffer()],
+		["diagnostics/network.txt", _network_diag_text().to_utf8_buffer()],
+	]
+	if autosave_bytes.is_empty():
+		files.append(["autosave/AUTOSAVE_MISSING.txt", "No autosave file existed when this bundle was created.\n".to_utf8_buffer()])
+	else:
+		files.append(["autosave/save_autosave.json", autosave_bytes])
+	var packer := ZIPPacker.new()
+	if packer.open(zip_path) != OK:
+		return {"ok": false, "path": zip_path, "size": 0, "autosave_included": false}
+	for item in files:
+		if packer.start_file(str(item[0])) != OK:
+			packer.close()
+			return {"ok": false, "path": zip_path, "size": 0, "autosave_included": false}
+		packer.write_file(item[1])
+		packer.close_file()
+	packer.close()
+	_prune_diagnostic_bundles(zip_path)
+	var size := FileAccess.get_file_as_bytes(zip_path).size() if FileAccess.file_exists(zip_path) else 0
+	return {"ok": size > 0, "path": zip_path, "size": size, "autosave_included": not autosave_bytes.is_empty()}
+
+
+func _share_diagnostic_bundle(bundle: Dictionary) -> bool:
+	var zip_path := str(bundle.get("path", ""))
+	var absolute_path := ProjectSettings.globalize_path(zip_path)
+	if Engine.has_singleton("SpeechRecognizerPlugin"):
+		var plugin: Object = Engine.get_singleton("SpeechRecognizerPlugin")
+		if plugin != null and plugin.has_method("shareFile"):
+			var shared: bool = bool(plugin.call("shareFile", absolute_path, "application/zip", _tr("log_send_whatsapp"), "Mudrets i Biznesmen log + autosave (%s)" % GAME_VERSION))
+			if shared:
+				_set_status(_tr("log_bundle_opening"))
+				return true
+	# Fallback (template export without the Android plugin, desktop):
+	# the ZIP is ready; copy its path and open WhatsApp with a note.
+	DisplayServer.clipboard_set(absolute_path)
+	_set_status(_tr("log_bundle_ready") % absolute_path)
+	OS.shell_open("https://wa.me/?text=" + (_tr("log_bundle_ready") % zip_path.get_file()).uri_encode())
+	return false
+
+
+func _send_diagnostic_bundle(level: int, match_paths: Array = []) -> void:
+	var bundle := _create_diagnostic_bundle(level, match_paths)
+	if not bool(bundle.get("ok", false)):
+		_set_status(_tr("log_bundle_failed"))
+		_logger().error("UI", "diagnostic bundle failed path=%s" % str(bundle.get("path", "")))
+		return
+	DisplayServer.clipboard_set(str(_logger().get_filtered_logs(level, 250000)))
+	_logger().info("UI", "diagnostic bundle WhatsApp level=%d path=%s size=%d autosave=%s" % [level, str(bundle["path"]), int(bundle["size"]), str(bool(bundle["autosave_included"]))])
+	_share_diagnostic_bundle(bundle)
 
 
 func _on_send_log_whatsapp_pressed() -> void:
@@ -1804,12 +1916,7 @@ func _on_send_log_whatsapp_pressed() -> void:
 		return
 	var level: int = log_level_option.selected if log_level_option != null else int(_logger().min_level)
 	_logger().set_min_level(level)
-	var full_text: String = _logger().get_filtered_logs(level, 100000)
-	var report: String = _logger().get_filtered_logs(level, 3500)
-	DisplayServer.clipboard_set(full_text)
-	_logger().info("UI", "log export WhatsApp level=%d chars=%d session=%s" % [level, full_text.length(), str(_logger().session_log_path())])
-	_set_status(_tr("log_copied_opening"))
-	OS.shell_open("https://wa.me/?text=" + report.uri_encode())
+	_send_diagnostic_bundle(level)
 
 
 func _network_diag_text() -> String:
@@ -2573,8 +2680,16 @@ func _apply_theme() -> void:
 				panel_bg.a = float(_theme_dict().get("panel_alpha", 1.0))
 				panel.add_theme_stylebox_override("panel", _panel_style(panel_bg, _theme_colour("border"), 1 if theme_name == "neo" else 2, _theme_radius(16)))
 	_apply_skin_chrome()
+	if centre_card_plate != null:
+		centre_card_plate.add_theme_stylebox_override("panel", _skin_style(_theme_colour("tile"), _theme_colour("accent2"), 2, 14, Color(0, 0, 0, 0.45)))
+	if centre_tile_info_label != null:
+		centre_tile_info_label.add_theme_color_override("font_color", _readable_on(_theme_colour("tile")))
+	if action_warning_label != null:
+		action_warning_label.add_theme_color_override("font_color", _contrast_safe(Color.html(LogHighlight.COLOUR_LOSS), _theme_colour("tile")))
+	_log_signature = ""
 	_refresh_board()
 	_refresh_sidebar()
+	_refresh_log()
 
 
 # ------------------------------------------------------------------ Safe Area (п.18)
@@ -2683,12 +2798,18 @@ func _make_rich_label(font_size: int = 18) -> RichTextLabel:
 	return label
 
 
-func _set_parameter_text(label: RichTextLabel, text: String, already_bbcode: bool = false) -> void:
+func _highlight_colour(kind: String, bg: Color) -> String:
+	return str(LogHighlight.palette_for_background(bg).get(kind, "#ffffff"))
+
+
+func _set_parameter_text(label: RichTextLabel, text: String, already_bbcode: bool = false, bg: Color = Color(0, 0, 0, 0)) -> void:
 	if label == null:
 		return
+	var surface := _theme_colour("panel") if bg.a <= 0.0 else bg
+	label.add_theme_color_override("default_color", _contrast_safe(_theme_colour("text"), surface))
 	var rendered := text if already_bbcode else LogHighlight.bbcode_escape(text)
 	label.layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "he" else Control.LAYOUT_DIRECTION_LTR
-	label.text = _bidi(LogHighlight.highlight_log_numbers(rendered))
+	label.text = _bidi(LogHighlight.highlight_log_numbers(rendered, surface))
 
 
 func _make_button(text: String, font_size: int = 20, primary: bool = false, icon_kind: String = "", tooltip: String = "") -> Button:
@@ -3985,7 +4106,7 @@ func _build_game() -> void:
 		pill_label.custom_minimum_size = Vector2(86, 24)
 		pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		pill_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		pill_label.add_theme_color_override("font_color", Color.html([LogHighlight.COLOUR_NEUTRAL, LogHighlight.COLOUR_ENTERPRISE, LogHighlight.COLOUR_SPIRITUAL, LogHighlight.COLOUR_GAIN][pill_i]))
+		pill_label.add_theme_color_override("font_color", _contrast_safe(Color.html([LogHighlight.COLOUR_NEUTRAL, LogHighlight.COLOUR_ENTERPRISE, LogHighlight.COLOUR_SPIRITUAL, LogHighlight.COLOUR_GAIN][pill_i]), _theme_colour("panel")))
 		themed_labels.erase(pill_label)
 		pill.add_child(pill_label)
 		hud_pills.add_child(pill)
@@ -3995,7 +4116,7 @@ func _build_game() -> void:
 	hud_capital_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud_capital_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_capital_label.clip_text = false
-	hud_capital_label.add_theme_color_override("font_color", Color.html(LogHighlight.COLOUR_NEUTRAL))
+	hud_capital_label.add_theme_color_override("font_color", _contrast_safe(Color.html(LogHighlight.COLOUR_NEUTRAL), _theme_colour("panel")))
 	themed_labels.erase(hud_capital_label)
 	hud_centre.add_child(hud_capital_label)
 	var hud_right_stats := HBoxContainer.new()
@@ -4236,7 +4357,7 @@ func _build_game() -> void:
 	var test_row := HBoxContainer.new()
 	test_row_ref = test_row
 	test_row.add_theme_constant_override("separation", 6)
-	test_row.visible = false  # Тест 1/10 скрыты по умолчанию: живут в настройках разработчика
+	test_row.visible = false  # Тест скрыт по умолчанию: только YURA
 	sidebar_quick_label = _make_label(_tr("short_actions") if _tr("short_actions") != "short_actions" else "Actions", 17)
 	sidebar_quick_label.visible = true
 	sidebar_quick_label.custom_minimum_size = Vector2.ZERO
@@ -4250,7 +4371,7 @@ func _build_game() -> void:
 	test_row.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	test_row.offset_left = 12
 	test_row.offset_top = -58
-	test_row.offset_right = 412
+	test_row.offset_right = 620
 	test_row.offset_bottom = -12
 	developer_layer.add_child(test_row)
 	var quick_row := HBoxContainer.new()
@@ -4299,24 +4420,43 @@ func _build_game() -> void:
 	quick_row.add_child(quick_profession)
 	quick_row.move_child(quick_cards, 1)  # Обмен, Карточки, Дар, Профессия — один ряд
 	quick_action_buttons = [quick_trade, quick_cards, quick_donate, quick_profession]
-	test_button = _make_button(_tr("short_test") + " 1", 18, false, "refresh", _tr("tip_test"))
+	# One Test button + lap-count selector (default 1) + visualization
+	# toggle pushbutton. YURA only, DeveloperLayer below modal layer.
+	test_button = _make_button(_tr("short_test"), 18, false, "refresh", _tr("tip_test"))
+	test_button.name = "TestRunButton"
 	test_button.custom_minimum_size = Vector2(96, 44)
-	test_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	test_button.clip_text = true
 	test_button.mouse_filter = Control.MOUSE_FILTER_STOP
 	test_button.focus_mode = Control.FOCUS_ALL
 	test_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	test_button.pressed.connect(_on_test_run_pressed.bind(1))
+	test_button.pressed.connect(_on_test_run_pressed)
 	test_row.add_child(test_button)
-	test10_button = _make_button(_tr("short_test") + " 10", 18, false, "refresh", _tr("tip_test"))
-	test10_button.custom_minimum_size = Vector2(96, 44)
-	test10_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	test10_button.clip_text = true
-	test10_button.mouse_filter = Control.MOUSE_FILTER_STOP
-	test10_button.focus_mode = Control.FOCUS_ALL
-	test10_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	test10_button.pressed.connect(_on_test_run_pressed.bind(10))
-	test_row.add_child(test10_button)
+	test_count_spin = SpinBox.new()
+	test_count_spin.name = "TestLapCount"
+	test_count_spin.min_value = 1
+	test_count_spin.max_value = 100
+	test_count_spin.step = 1
+	test_count_spin.value = 1
+	test_selected_laps = 1
+	test_count_spin.custom_minimum_size = Vector2(84, 44)
+	test_count_spin.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	test_count_spin.tooltip_text = _tr("tip_test_count")
+	test_count_spin.add_theme_font_size_override("font_size", 18)
+	test_count_spin.value_changed.connect(func(value: float): test_selected_laps = clampi(int(value), 1, 100))
+	test_row.add_child(test_count_spin)
+	test_visual_toggle = _make_button(_tr("test_visual_on"), 16, false, "eye", _tr("tip_test_visual"))
+	test_visual_toggle.name = "TestVisualizationToggle"
+	test_visual_toggle.toggle_mode = true
+	test_visual_toggle.button_pressed = test_visualization_enabled
+	test_visual_toggle.custom_minimum_size = Vector2(168, 44)
+	test_visual_toggle.clip_text = true
+	test_visual_toggle.mouse_filter = Control.MOUSE_FILTER_STOP
+	test_visual_toggle.focus_mode = Control.FOCUS_ALL
+	test_visual_toggle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	test_visual_toggle.toggled.connect(func(enabled: bool):
+		test_visualization_enabled = enabled
+		_refresh_test_controls())
+	test_row.add_child(test_visual_toggle)
 	test_status_label = _make_label("", 16)
 	test_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	test_status_label.custom_minimum_size = Vector2(0, 44)
@@ -4352,11 +4492,11 @@ func _build_game() -> void:
 	centre_tile_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	centre_tile_info_label.clip_text = false
 	centre_tile_info_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-	centre_tile_info_label.add_theme_color_override("font_color", Color.html("#231A10"))
+	centre_tile_info_label.add_theme_color_override("font_color", _readable_on(_theme_colour("tile")))
 	themed_labels.erase(centre_tile_info_label)
 	centre_info_box.add_child(centre_tile_info_label)
 	action_warning_label = _make_label("", 16)
-	action_warning_label.add_theme_color_override("font_color", Color("#E05252"))
+	action_warning_label.add_theme_color_override("font_color", _contrast_safe(Color.html(LogHighlight.COLOUR_LOSS), _theme_colour("tile")))
 	action_warning_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	action_warning_label.clip_text = false
 	action_warning_label.visible = false
@@ -4690,7 +4830,7 @@ func _refresh_match_logs_list() -> void:
 		return
 	for item in logs:
 		var check := CheckBox.new()
-		check.text = _bidi("%s · %d B" % [str(item["name"]), int(item["size"])])
+		check.text = _bidi("%s · %d B" % [_mask_codes_in_text(str(_logger().mask_sensitive(str(item["name"])))), int(item["size"])])
 		check.add_theme_font_size_override("font_size", 15)
 		check.add_theme_color_override("font_color", _theme_colour("text"))
 		check.set_meta("path", str(item["path"]))
@@ -4726,11 +4866,11 @@ func _on_send_match_logs_pressed() -> void:
 		return
 	var level := log_level_option.selected if log_level_option != null else int(_logger().min_level)
 	var paths := _selected_match_log_paths()
-	var full_report: String = _logger().compile_match_report(paths, level, 1000000)
-	var preview: String = _logger().compile_match_report(paths, level, 3500)
-	DisplayServer.clipboard_set(full_report)
-	_set_status(_tr("log_copied_opening"))
-	OS.shell_open("https://wa.me/?text=" + preview.uri_encode())
+	if paths.is_empty():
+		var logs: Array = _logger().list_match_logs()  # newest first
+		if not logs.is_empty():
+			paths = [str(logs[0]["path"])]
+	_send_diagnostic_bundle(level, paths)
 
 
 func _open_settings_overlay() -> void:
@@ -4990,7 +5130,7 @@ func _build_settings_overlay() -> void:
 	developer_tools_container.visible = is_developer_mode()
 	vbox.add_child(developer_tools_container)
 	developer_tools_container.add_child(_icon_caption("gear", _tr("developer_tools"), _tr("developer_tools"), 30.0, 20))
-	# Test 1/10 stay on DeveloperLayer; settings only holds log tools.
+	# Test controls stay on DeveloperLayer; settings only holds log tools.
 	developer_tools_container.add_child(_make_label(_tr("log_level_title"), 19))
 	log_level_option = _make_option([["DEBUG", 0], ["INFO", 1], ["WARNING", 2], ["ERROR", 3]], 20, "table")
 	log_level_option.select(int(_logger().min_level))
@@ -6172,21 +6312,21 @@ func _bbcode_bold_colour(text: String, colour: String) -> String:
 func _player_link(peer_id: int, text: String) -> String:
 	# Journal highlight only (no clickable [url], which stays deferred):
 	# the player's own token colour, adjusted for theme contrast.
-	var colour := "#ffd166"
+	var colour := _highlight_colour("neutral", _theme_colour("panel"))
 	if players.has(peer_id):
-		colour = "#" + _player_colour(int(players[peer_id].get("colour_index", 0))).to_html(false)
+		colour = "#" + _contrast_safe(_player_colour(int(players[peer_id].get("colour_index", 0))), _theme_colour("panel")).to_html(false)
 	return _bbcode_bold_colour(text, colour)
 
 
 func _tile_link(tile_index: int, text: String) -> String:
-	var colour := "#35c4b5"  # turquoise: spiritual / general tiles
+	var colour := _highlight_colour("spiritual", _theme_colour("panel"))
 	if tile_index >= 0 and tile_index < tiles.size() and str(tiles[tile_index].get("type", "")) == "enterprise":
-		colour = "#ffb35c"  # light orange: businesses
+		colour = _highlight_colour("enterprise", _theme_colour("panel"))
 	return _bbcode_bold_colour(text, colour)
 
 
 func _highlight_log_numbers(text: String) -> String:
-	return LogHighlight.highlight_log_numbers(text)
+	return LogHighlight.highlight_log_numbers(text, _theme_colour("panel"))
 
 
 func _on_link_meta(meta: Variant) -> void:
@@ -6664,13 +6804,17 @@ func _refresh_centre_card(current_id: int) -> void:
 		var price_text := ""
 		if str(tile.get("type", "")) == "enterprise":
 			price_text = " · " + ConceptRules.format_money(_enterprise_base_value(tile_index))
-		centre_tile_info_label.add_theme_color_override("font_color", Color.html("#231A10"))
+		centre_tile_info_label.add_theme_color_override("font_color", _readable_on(_theme_colour("tile")))
 		centre_tile_info_label.text = _bidi(_tile_name(tile_index) + price_text)
-	centre_card_label.add_theme_color_override("font_color", _skin_colour("#231A10"))
+	centre_card_label.add_theme_color_override("font_color", _readable_on(_theme_colour("tile")))
+	if centre_card_plate != null:
+		centre_card_plate.add_theme_stylebox_override("panel", _skin_style(_theme_colour("tile"), _theme_colour("accent2"), 2, 14, Color(0, 0, 0, 0.45)))
+	if action_warning_label != null:
+		action_warning_label.add_theme_color_override("font_color", _contrast_safe(Color.html(LogHighlight.COLOUR_LOSS), _theme_colour("tile")))
 	if action_title != null and str(pending.get("kind", "")) not in ["action", "action_roll"]:
 		var detail_text := _tile_detail_text(tile_index)
 		action_title.text = _bidi(_tile_name(tile_index) + ("\n" + detail_text if detail_text != "" else ""))
-		action_title.add_theme_color_override("font_color", _theme_colour("text"))
+		action_title.add_theme_color_override("font_color", _contrast_safe(_theme_colour("text"), _theme_colour("tile")))
 
 
 func _build_journal_overlay() -> void:
@@ -7267,6 +7411,11 @@ func _refresh_ability_overlay() -> void:
 			pie_row.add_child(pie)
 			pie_row.add_child(legend)
 	var owned: Array = _professions_of(my_id) if track == "profession" else _skills_of(my_id)
+	var learning_now := _profession_learning(my_id) if track == "profession" else {}
+	if not learning_now.is_empty():
+		var learn_label := _make_label(_tr("profession_learning_now") % [I18n.skill_name(str(learning_now.get("ability", "")), language, my_confession), int(learning_now.get("laps_left", 1)), int(learning_now.get("total_laps", 1))], 19)
+		learn_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ability_box.add_child(learn_label)
 	if ability_replace_target != "":
 		ability_box.add_child(_icon_caption(_ability_icon_kind(ability_replace_target), _tr("ability_replace_title") % I18n.skill_name(ability_replace_target, language), _tr("tip_ability"), 34.0, 20))
 		for old_ability in owned:
@@ -7297,7 +7446,7 @@ func _refresh_ability_overlay() -> void:
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row.add_child(label)
 		var promote_button := _make_button(_tr("ability_max") if level >= 3 else _tr("ability_promote") % [level + 1, _ability_price(ability, level + 1)], 18, level < 3, "up", _tr("tip_ability"))
-		promote_button.disabled = level >= 3 or money <= _ability_price(ability, mini(level + 1, 3))
+		promote_button.disabled = level >= 3 or money <= _ability_price(ability, mini(level + 1, 3)) or not learning_now.is_empty()
 		promote_button.pressed.connect(_on_ability_pressed.bind("promote", ability, ""))
 		row.add_child(promote_button)
 	for ability_variant in _all_choices(my_id, track):
@@ -7313,14 +7462,15 @@ func _refresh_ability_overlay() -> void:
 		var lock_text := ""
 		if not reached:
 			lock_text = " · " + (_tr("ability_locked_shares") % [threshold, _share_value(my_id)] if track == "profession" else _tr("ability_locked_points") % [threshold, have])
-		var label := _make_label("%s%s\n%d / %d / %d" % [I18n.skill_name(ability, language, my_confession), lock_text, price, _ability_price(ability, 2), _ability_price(ability, 3)], 18)
+		var learn_text := (" · " + (_tr("profession_learning_laps") % _profession_learning_laps(ability))) if track == "profession" else ""
+		var label := _make_label("%s%s%s\n%d / %d / %d" % [I18n.skill_name(ability, language, my_confession), lock_text, learn_text, price, _ability_price(ability, 2), _ability_price(ability, 3)], 18)
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row.add_child(label)
 		if not reached:
 			row.add_child(_make_icon("lock", 30.0, lock_text))
 		var buy_button := _make_button(_tr("ability_buy") % price, 18, reached, "coin", _tr("tip_ability"))
-		buy_button.disabled = not reached or money <= price
+		buy_button.disabled = not reached or money <= price or not learning_now.is_empty()
 		if owned.size() >= ABILITY_CAP:
 			buy_button.pressed.connect(func(a := ability): ability_replace_target = a; _refresh_ability_overlay())
 		else:
@@ -8398,13 +8548,13 @@ func _detect_turn_sfx_and_quips() -> void:
 	if dice_sig != _last_dice_sig:
 		var had_dice := _last_dice_sig != ""
 		_last_dice_sig = dice_sig
-		if had_dice and int(last_dice[0]) > 0 and not instant_bot and not test_run_active:
+		if had_dice and int(last_dice[0]) > 0 and not instant_bot and (not test_run_active or test_visualization_enabled):
 			_play_sfx("dice")
 	var pending_sig := str(pending.get("kind", "")) + "|" + str(pending.get("actor", -1))
 	if pending_sig != _last_pending_sig:
 		var had_pending := _last_pending_sig != ""
 		_last_pending_sig = pending_sig
-		if had_pending and str(pending.get("kind", "")) in ["question", "event", "trial", "tithe", "contract"] and not instant_bot and not test_run_active:
+		if had_pending and str(pending.get("kind", "")) in ["question", "event", "trial", "tithe", "contract"] and not instant_bot and (not test_run_active or test_visualization_enabled):
 			_play_sfx("event")
 
 
@@ -8932,7 +9082,7 @@ func _sync_tokens() -> void:
 
 func _queue_token_animation(peer_id: int, new_position: int) -> void:
 	var is_bot_peer := players.has(peer_id) and bool(players[peer_id].get("is_bot", false))
-	if sim_fast or not token_animation_enabled or (is_bot_peer and not animate_bot_turns):
+	if sim_fast or not token_animation_enabled or (test_run_active and not test_visualization_enabled) or (is_bot_peer and not animate_bot_turns and not (test_run_active and test_visualization_enabled)):
 		displayed_pos[peer_id] = new_position
 		anim_queues[peer_id] = []
 		if token_nodes.has(peer_id):
@@ -9100,12 +9250,15 @@ func _refresh_sidebar() -> void:
 	if players.has(current_id) and hud_stat_labels.size() == 4:
 		var hp2: Dictionary = players[current_id]
 		var pill_texts := ["👛 " + ConceptRules.format_money(int(hp2.get("money", 0))), "📈 %s %d" % [_tr("shares_word"), _share_value(current_id)], "📖 %s %d" % [_tr("points_short"), int(hp2.get("points", 0))], "😊 %s %+d" % [_tr("joy_short"), int(hp2.get("joy", 0))]]
+		var pill_kinds := ["neutral", "enterprise", "spiritual", "gain"]
 		for pill_i in range(4):
+			(hud_stat_labels[pill_i] as Label).add_theme_color_override("font_color", Color.html(_highlight_colour(str(pill_kinds[pill_i]), _skin_colour("#1B201E"))))
 			(hud_stat_labels[pill_i] as Label).text = _bidi(str(pill_texts[pill_i]))
 			(hud_stat_labels[pill_i] as Label).tooltip_text = _bidi("%s %d · %s %d/%d" % [_tr("capital_word"), _capital_of(current_id), _tr("lap_word"), int(hp2.get("laps", 0)), total_laps])
 	if hud_capital_label != null and players.has(current_id):
 		if hud_stat_labels.size() > 3:
-			(hud_stat_labels[3] as Label).add_theme_color_override("font_color", Color.html(LogHighlight.COLOUR_LOSS if int(players[current_id].get("joy", 0)) <= 0 else LogHighlight.COLOUR_GAIN))
+			(hud_stat_labels[3] as Label).add_theme_color_override("font_color", Color.html(_highlight_colour("loss" if int(players[current_id].get("joy", 0)) <= 0 else "gain", _skin_colour("#1B201E"))))
+		hud_capital_label.add_theme_color_override("font_color", Color.html(_highlight_colour("neutral", _skin_colour("#1B201E"))))
 		hud_capital_label.text = _bidi("%s %s · %s %d/%d" % [_tr("capital_word"), ConceptRules.format_money(_capital_of(current_id)), _tr("lap_word"), int(players[current_id].get("laps", 0)), total_laps])
 	if hud_counter_buttons.size() == 2 and players.has(current_id):
 		(hud_counter_buttons[0] as Button).text = str(_cards_of(current_id).size())
@@ -9278,7 +9431,7 @@ func _action_row(buttons: Array) -> void:
 	if buttons.is_empty():
 		return
 	# После броска результат остаётся в центральной кнопке до конца хода.
-	if has_rolled and int(last_dice[0]) > 0 and phase == "playing" and not test_run_active and (buttons.is_empty() or not bool(buttons[0].get_meta("square_dice", false))) and not bool(action_box.get_meta("dice_result_shown", false)):
+	if has_rolled and int(last_dice[0]) > 0 and phase == "playing" and (not test_run_active or test_visualization_enabled) and (buttons.is_empty() or not bool(buttons[0].get_meta("square_dice", false))) and not bool(action_box.get_meta("dice_result_shown", false)):
 		action_box.set_meta("dice_result_shown", true)
 		buttons = [_make_central_dice_result()] + buttons
 	# Квадратные кубики по центру, остальные действия симметрично по бокам.
@@ -9451,8 +9604,8 @@ func _set_fixed_action_button(button: Button, enabled: bool, tooltip: String, bl
 	if resource_blocked:
 		for style_name in ["normal", "disabled", "hover", "pressed", "focus"]:
 			button.add_theme_stylebox_override(style_name, _panel_style(Color("#7A2E2E"), Color("#E05252"), 2, 8))
-		button.add_theme_color_override("font_disabled_color", Color("#FFD7D7"))
-		button.add_theme_color_override("font_color", Color("#FFD7D7"))
+		button.add_theme_color_override("font_disabled_color", _readable_on(Color("#7A2E2E")))
+		button.add_theme_color_override("font_color", _readable_on(Color("#7A2E2E")))
 	_set_tooltip(button, tooltip)
 
 
@@ -9894,7 +10047,7 @@ func _add_popup_plate(heading: String, lines: Array) -> void:
 	if text != "":
 		var rich := _make_rich_label(20)
 		rich.add_theme_color_override("default_color", _readable_on(plate_bg))
-		_set_parameter_text(rich, text)
+		_set_parameter_text(rich, text, false, plate_bg)
 		box.add_child(rich)
 	popup_sections_box.add_child(plate)
 
@@ -11134,6 +11287,7 @@ func _add_player(peer_id: int, player_name: String, is_bot: bool, role: String, 
 		"profession_levels": {},
 		"professions_claimed": 0,
 		"profession_choices_queued": 0,
+		"profession_learning": {},
 		"lap_net_profit": 0,
 		"peak_points": int(start_values[0]),
 		"peak_shares": 0,
@@ -11324,14 +11478,14 @@ func _log_arg_text(arg: Variant, lang: String, bbcode: bool = false) -> String:
 			return "?"
 		if dict.has("ability"):
 			var ability_text := I18n.skill_name(str(dict["ability"]), lang, my_confession)
-			return _bbcode_bold_colour(ability_text, "#ffb35c") if bbcode else ability_text
+			return _bbcode_bold_colour(ability_text, _highlight_colour("enterprise", _theme_colour("panel"))) if bbcode else ability_text
 		if dict.has("action_choice"):
 			return I18n.t("action_" + str(dict["action_choice"]), lang)
 		if dict.has("i18n_key"):
 			return I18n.t(str(dict["i18n_key"]), lang)
 		if dict.has("card"):
 			var card_text := I18n.t("card_name_" + str(dict["card"]), lang)
-			return _bbcode_bold_colour(card_text, "#ffb35c") if bbcode else card_text
+			return _bbcode_bold_colour(card_text, _highlight_colour("enterprise", _theme_colour("panel"))) if bbcode else card_text
 		if dict.has("employer"):
 			var employer_id := int(dict["employer"])
 			if employer_id == MUNICIPALITY:
@@ -11345,7 +11499,7 @@ func _log_arg_text(arg: Variant, lang: String, bbcode: bool = false) -> String:
 			return I18n.t("op_" + str(dict["operation"]), lang)
 		if dict.has("event"):
 			var event_text := _event_name_localised(int(dict["event"]), str(dict.get("confession", "judaism")), lang)
-			return _bbcode_bold_colour(event_text, "#35c4b5") if bbcode else event_text
+			return _bbcode_bold_colour(event_text, _highlight_colour("spiritual", _theme_colour("panel"))) if bbcode else event_text
 		if dict.has("service_event"):
 			var service_tile := int(dict["service_event"])
 			if service_tile >= 0 and service_tile < tiles.size():
@@ -11490,10 +11644,10 @@ func _refresh_log() -> void:
 	for i in range(entries.size() - 1, -1, -1):
 		var is_last_turn: bool = entries[i] in last_turn_entries
 		if is_last_turn and not header_added:
-			localised.append("[b][color=#ffd166]━━ " + _bbcode_escape(_tr("log_last_turn")) + " ━━[/color][/b]")
+			localised.append("[b][color=%s]━━ " % _highlight_colour("neutral", _theme_colour("panel")) + _bbcode_escape(_tr("log_last_turn")) + " ━━[/color][/b]")
 			header_added = true
 		var line := _render_log_entry(entries[i], language, true)
-		localised.append(("[color=#ffd166]▶[/color] " + line) if is_last_turn else ("    " + line))
+		localised.append(("[color=%s]▶[/color] " % _highlight_colour("neutral", _theme_colour("panel")) + line) if is_last_turn else ("    " + line))
 	var text := "\n".join(localised) if not localised.is_empty() else _bbcode_escape(_tr("log_filter_empty") if log_filter_player_id >= 0 or log_filter_tile_type != "all" else _tr("log_empty"))
 	_write_breadcrumb("in_game_log lap=%d entries=%d pending=%s" % [log_page, entries.size(), str(pending.get("kind", ""))])
 	if log_view.text != text:
@@ -11587,11 +11741,18 @@ func _refresh_test_controls() -> void:
 	var can_control := (is_bot_game or is_host) and is_developer_mode()
 	test_button.visible = is_developer_mode()
 	test_button.disabled = phase != "playing" or test_run_active or not can_control
-	test_button.text = _bidi(_tr("short_test") + " 1")
-	if test10_button != null:
-		test10_button.visible = is_developer_mode()
-		test10_button.disabled = phase != "playing" or test_run_active or not can_control
-		test10_button.text = _bidi(_tr("short_test") + " 10")
+	test_button.text = _bidi(_tr("short_test"))
+	if test_count_spin != null:
+		test_count_spin.visible = is_developer_mode()
+		test_count_spin.editable = not test_run_active and can_control
+		if int(test_count_spin.value) != test_selected_laps:
+			test_count_spin.set_value_no_signal(test_selected_laps)
+	if test_visual_toggle != null:
+		test_visual_toggle.visible = is_developer_mode()
+		test_visual_toggle.disabled = not can_control
+		test_visual_toggle.set_pressed_no_signal(test_visualization_enabled)
+		test_visual_toggle.text = _bidi(_tr("test_visual_on" if test_visualization_enabled else "test_visual_off"))
+		test_visual_toggle.tooltip_text = _tr("tip_test_visual")
 	test_stop_button.visible = test_run_active and can_control
 	if test_run_active:
 		test_status_label.text = _bidi(_tr("test_status") % test_run_target_laps)
@@ -11755,7 +11916,10 @@ func _available_choices(peer_id: int, track: String) -> Array:
 		return []
 	var level := _choice_level(peer_id, track)
 	var available: Array = []
+	var learning_ability := str(_profession_learning(peer_id).get("ability", "")) if track == "profession" else ""
 	for ability in _all_choices(peer_id, track):
+		if str(ability) == learning_ability:
+			continue
 		if level >= _ability_threshold(str(ability), track):
 			available.append(ability)
 	return available
@@ -11765,6 +11929,8 @@ func _ability_action_available(peer_id: int) -> bool:
 	if not players.has(peer_id) or bool(players[peer_id].get("left", false)):
 		return false
 	var track := _ability_track(peer_id)
+	if track == "profession" and not _profession_learning(peer_id).is_empty():
+		return false
 	if not _available_choices(peer_id, track).is_empty():
 		return true
 	for ability in _abilities_of(peer_id):
@@ -11786,7 +11952,7 @@ func _update_choice_queues() -> void:
 		player["skills_claimed"] = _skills_of(peer_id).size()
 		player["professions_claimed"] = _professions_of(peer_id).size()
 		player["skill_choices_queued"] = 1 if str(player.get("role", "")) != "businessman" and _ability_action_available(peer_id) else 0
-		player["profession_choices_queued"] = 1 if str(player.get("role", "")) == "businessman" and _ability_action_available(peer_id) else 0
+		player["profession_choices_queued"] = 1 if str(player.get("role", "")) == "businessman" and (_ability_action_available(peer_id) or not _profession_learning(peer_id).is_empty()) else 0
 		players[peer_id] = player
 
 
@@ -11805,7 +11971,21 @@ func _sim_ability_add(ability: String, field: String, amount: int) -> void:
 	sim_ability_stats[ability] = bucket
 
 
+func _profession_learning(peer_id: int) -> Dictionary:
+	if not players.has(peer_id):
+		return {}
+	var learning: Variant = players[peer_id].get("profession_learning", {})
+	return learning if learning is Dictionary else {}
+
+
+func _profession_learning_laps(ability: String) -> int:
+	# One learning at a time; expensive professions take two laps.
+	return 2 if _ability_price(ability, 1) >= PROFESSION_EXPENSIVE_PRICE else 1
+
+
 func _profession_lap_active(peer_id: int) -> bool:
+	if not _profession_learning(peer_id).is_empty():
+		return true
 	return players.has(peer_id) and not _professions_of(peer_id).is_empty() and int(players[peer_id].get("profession_lap", -1)) == int(players[peer_id].get("laps", 0))
 
 
@@ -11832,6 +12012,40 @@ func _host_ability(peer_id: int, action: String, ability: String, replace_abilit
 	var owned: Array = _professions_of(peer_id) if track == "profession" else _skills_of(peer_id)
 	var levels := _ability_levels(peer_id)
 	var money := int(players[peer_id].get("money", 0))
+	if track == "profession":
+		# Only one learning at a time: no parallel second profession,
+		# neither acquiring nor promoting another one meanwhile.
+		if not _profession_learning(peer_id).is_empty():
+			return false
+		var target_level := 0
+		if action == "promote":
+			if ability not in owned:
+				return false
+			target_level = _ability_level(peer_id, ability) + 1
+			if target_level > 3:
+				return false
+		elif action == "acquire":
+			if ability in owned or _choice_level(peer_id, track) < _ability_threshold(ability, track):
+				return false
+			if owned.size() >= ABILITY_CAP and replace_ability not in owned:
+				return false
+			if owned.size() < ABILITY_CAP and replace_ability != "":
+				return false
+			target_level = 1
+		else:
+			return false
+		var learn_price := _ability_price(ability, target_level)
+		if money <= learn_price:
+			return false
+		_add_money(peer_id, -learn_price, "money_abilities_out")
+		var learn_laps := _profession_learning_laps(ability)
+		players[peer_id]["profession_learning"] = {"ability": ability, "action": action, "target_level": target_level, "laps_left": learn_laps, "total_laps": learn_laps, "replace": replace_ability, "price": learn_price}
+		players[peer_id]["profession_lap"] = int(players[peer_id].get("laps", 0))
+		_log_key("profession_learning_started", [{"player": peer_id}, {"ability": ability}, learn_laps, learn_price])
+		_queue_narration("narr_profession_learning", [{"player": peer_id}, {"ability": ability}, learn_laps])
+		_update_choice_queues()
+		_broadcast_state()
+		return true
 	if action == "promote":
 		if ability not in owned:
 			return false
@@ -11898,6 +12112,47 @@ func _host_ability(peer_id: int, action: String, ability: String, replace_abilit
 	return true
 
 
+func _advance_profession_learning(peer_id: int) -> void:
+	# Called when the player completes a lap: one learning lap is done.
+	var learning := _profession_learning(peer_id)
+	if learning.is_empty():
+		return
+	var laps_left := int(learning.get("laps_left", 1)) - 1
+	var ability := str(learning.get("ability", ""))
+	if laps_left > 0:
+		learning["laps_left"] = laps_left
+		players[peer_id]["profession_learning"] = learning
+		_log_key("profession_learning_progress", [{"player": peer_id}, {"ability": ability}, laps_left])
+		return
+	var owned: Array = _professions_of(peer_id)
+	var levels := _ability_levels(peer_id)
+	var replace_ability := str(learning.get("replace", ""))
+	if replace_ability != "" and replace_ability in owned and replace_ability != ability:
+		owned.erase(replace_ability)
+		levels.erase(replace_ability)
+	if ability not in owned:
+		owned.append(ability)
+	var target_level := clampi(int(learning.get("target_level", 1)), 1, 3)
+	levels[ability] = target_level
+	players[peer_id]["professions"] = owned
+	players[peer_id]["profession_levels"] = levels
+	players[peer_id]["profession_learning"] = {}
+	players[peer_id]["profession_lap"] = int(players[peer_id].get("laps", 0))
+	var action := str(learning.get("action", "acquire"))
+	_add_joy(peer_id, PROFESSION_JOY_ACQUIRE if action == "acquire" else PROFESSION_JOY_PROMOTE, "profession_" + action)
+	if action == "acquire":
+		stats["professions"] = int(stats.get("professions", 0)) + 1
+		_stat_p(peer_id, "professions_earned", 1)
+		_log_key("profession_gained", [{"player": peer_id}, {"ability": ability}])
+		_queue_narration("narr_profession_gained", [{"player": peer_id}, {"ability": ability}])
+	else:
+		stats["ability_promotions"] = int(stats.get("ability_promotions", 0)) + 1
+		_stat_p(peer_id, "ability_promotions", 1)
+		_log_key("ability_promoted", [{"player": peer_id}, {"ability": ability}, target_level, int(learning.get("price", 0))])
+		_queue_narration("narr_ability_promoted", [{"player": peer_id}, {"ability": ability}, target_level])
+	_update_choice_queues()
+
+
 func _host_choose_skill(peer_id: int, skill: String, replace_ability: String = "") -> bool:
 	# Совместимость со старыми вызовами/тестами: теперь это добровольная покупка.
 	return _host_ability(peer_id, "acquire", skill, replace_ability)
@@ -11908,6 +12163,8 @@ func _ability_expected() -> Dictionary:
 
 
 func _bot_choose_skill(actor: int) -> String:
+	if not _profession_learning(actor).is_empty():
+		return ""
 	var track := _ability_track(actor)
 	var expected := _ability_expected()
 	var best := ""
@@ -12076,6 +12333,7 @@ func _host_roll(peer_id: int) -> void:
 	if raw_position >= tiles.size():
 		_log_lap_override = clampi(int(players[peer_id]["laps"]) + 1, 1, maxi(total_laps, 1))
 		players[peer_id]["laps"] = int(players[peer_id]["laps"]) + 1
+		_advance_profession_learning(peer_id)
 		var start_bonus := 13500 # v0.3 salary
 		_add_money(peer_id, start_bonus, "money_start_in")
 		_add_joy(peer_id, -2, "lap_decay")  # v0.3 lap_decay
@@ -14032,8 +14290,10 @@ func _can_start_test_run() -> bool:
 	return phase == "playing" and not test_run_active and (is_bot_game or is_host) and not player_order.is_empty()
 
 
-func _on_test_run_pressed(target_laps: int = 1) -> void:
-	_logger().info("UI", "test run pressed laps=%d dev=%s" % [target_laps, str(is_developer_mode())])
+func _on_test_run_pressed(target_laps: int = 0) -> void:
+	if target_laps <= 0:
+		target_laps = clampi(test_selected_laps, 1, 100)
+	_logger().info("UI", "test run pressed laps=%d visual=%s dev=%s" % [target_laps, str(test_visualization_enabled), str(is_developer_mode())])
 	if not is_developer_mode():
 		return
 	if _can_start_test_run():
@@ -14077,11 +14337,25 @@ func _start_test_run(run_async: bool, target_laps: int = 1) -> void:
 
 func _run_test_driver(generation: int) -> void:
 	while test_run_active and generation == test_run_generation and phase == "playing":
-		await get_tree().create_timer(TEST_RUN_STEP_DELAY).timeout
-		if not test_run_active or generation != test_run_generation or phase != "playing":
-			break
-		if _test_run_step_and_check():
-			break
+		if test_visualization_enabled:
+			await get_tree().create_timer(TEST_RUN_STEP_DELAY).timeout
+			if not test_run_active or generation != test_run_generation or phase != "playing":
+				break
+			if _test_run_step_and_check():
+				break
+		else:
+			# Fast run: batch steps, yield a frame so Stop stays responsive.
+			var finished := false
+			for i in 40:
+				if not test_run_active or generation != test_run_generation or phase != "playing":
+					finished = true
+					break
+				if _test_run_step_and_check():
+					finished = true
+					break
+			if finished:
+				break
+			await get_tree().process_frame
 
 
 func _test_run_all_done() -> bool:
@@ -14621,7 +14895,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and _short_name(int(player_order[1])) == "Б1" and _short_name(int(player_order[2])) == "Б2"
 	ok = ok and host_cancel_ok
 	checks.append("host_cancel")
-	var refactor_ok := _version_compatible("4.7.9", "4.7.0") and not _version_compatible("4.8.0", "4.7.0")
+	var refactor_ok := _version_compatible("5.0.9", "5.0.0") and not _version_compatible("5.1.0", "5.0.0")
 	refactor_ok = refactor_ok and _parse_host_code("example.org:1234") == ["example.org", 1234]
 	refactor_ok = refactor_ok and _trial_cheat_boundary(-100) == 2 and _trial_cheat_boundary(100) == 16
 	refactor_ok = refactor_ok and _trial_withstand_boundary(-100) == 6 and _trial_withstand_boundary(100) == 2
@@ -15014,6 +15288,9 @@ func _run_bot_self_test() -> void:
 	ok = ok and _bot_choose_skill(bot_id) != ""
 	var bot_profession := _bot_choose_skill(bot_id)
 	ok = ok and _host_choose_skill(bot_id, bot_profession)
+	ok = ok and bot_profession not in _professions_of(bot_id) and not _profession_learning(bot_id).is_empty() and not _host_choose_skill(bot_id, "водитель")
+	_advance_profession_learning(bot_id)
+	_advance_profession_learning(bot_id)
 	ok = ok and bot_profession in _professions_of(bot_id) and _ability_level(bot_id, bot_profession) == 1 and pending.is_empty()
 	players[bot_id]["shares"] = {}
 	# Человек-Бизнесмен тоже сам выбирает профессию кнопками.
@@ -15034,7 +15311,13 @@ func _run_bot_self_test() -> void:
 	ok = ok and ability_overlay.visible and ability_title_label.text.contains("Выберите профессию")
 	ability_overlay.visible = false
 	_on_skill_choice_pressed("банкир")
-	ok = ok and "банкир" in _professions_of(1) and int(players[1]["money"]) == 30000 - _ability_price("банкир", 1) and pending.is_empty()
+	ok = ok and "банкир" not in _professions_of(1) and int(_profession_learning(1).get("laps_left", 0)) == 2 and int(players[1]["money"]) == 30000 - _ability_price("банкир", 1) and pending.is_empty()
+	ok = ok and not _host_ability(1, "acquire", "водитель")
+	_advance_profession_learning(1)
+	ok = ok and "банкир" not in _professions_of(1) and int(_profession_learning(1).get("laps_left", 0)) == 1
+	_advance_profession_learning(1)
+	ok = ok and "банкир" in _professions_of(1) and _profession_learning(1).is_empty()
+	players[1]["profession_learning"] = {}
 	players[1]["role"] = "sage"
 	players[1]["professions"] = []
 	players[1]["professions_claimed"] = 0
@@ -15222,6 +15505,8 @@ func _run_bot_self_test() -> void:
 	pending = {}
 	penalty_ok = penalty_ok and not _maybe_present_skill_choice(1) and pending.is_empty() and "адвокат" in _available_choices(1, "profession")
 	penalty_ok = penalty_ok and _host_choose_skill(1, "адвокат")
+	penalty_ok = penalty_ok and "адвокат" not in _professions_of(1) and int(_profession_learning(1).get("laps_left", 0)) == 1
+	_advance_profession_learning(1)
 	penalty_ok = penalty_ok and "адвокат" in _professions_of(1) and pending.is_empty()
 	players[1]["role"] = "sage"
 	players[1]["professions"] = []
@@ -16177,7 +16462,7 @@ func _run_bot_self_test() -> void:
 	# colours), never clickable [url]; Hebrew bidi keeps tags intact.
 	var link_log := _render_log_entry({"lap": 1, "key": "dice_move", "args": [{"player": vbot}, 3, {"tile": 15}]}, "ru", true)
 	var link_ok := not link_log.contains("[url=") and log_view.bbcode_enabled and stats_body is RichTextLabel
-	link_ok = link_ok and link_log.contains("[b][color=#") and link_log.contains("#ffd166")
+	link_ok = link_ok and link_log.contains("[b][color=#") and link_log.contains(_highlight_colour("neutral", _theme_colour("panel")))
 	if not link_ok: print("BOT_TEST_DIAG journal_bbcode=", link_log, " enabled=", log_view.bbcode_enabled)
 	var link_he := _render_log_entry({"lap": 1, "key": "dice_move", "args": [{"player": vbot}, 3, {"tile": 15}]}, "he", true)
 	link_ok = link_ok and not link_he.contains("[url=") and link_he.contains("[b][color=#")
@@ -17304,8 +17589,8 @@ func _run_bot_self_test() -> void:
 	# v2.0 MAJOR: версия, контрпредложение, интернет-код, озвучка,
 	# золотые иконки, групповая статистика, конфессии везде.
 	var v200_ok := true
-	v200_ok = v200_ok and GAME_VERSION == "4.7.8" and GAME_VERSION_CODE == 53
-	v200_ok = v200_ok and _version_compatible("4.7") and _version_compatible("4.7.9") and not _version_compatible("4.6")
+	v200_ok = v200_ok and GAME_VERSION == "5.0.0" and GAME_VERSION_CODE == 55
+	v200_ok = v200_ok and _version_compatible("5.0") and _version_compatible("5.0.0") and not _version_compatible("4.7")
 	v200_ok = v200_ok and not _version_compatible("3.0") and not _version_compatible("2.1") and not _version_compatible("4.2") and not _version_compatible("")
 	v200_ok = v200_ok and _parse_host_code("example.ddns.net:7777") == ["example.ddns.net", 7777]
 	v200_ok = v200_ok and _parse_host_code("203.0.113.7") == ["203.0.113.7", PORT]
@@ -17388,7 +17673,7 @@ func _run_bot_self_test() -> void:
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
-	var v300_ok := GAME_VERSION == "4.7.8" and GAME_VERSION_CODE == 53
+	var v300_ok := GAME_VERSION == "5.0.0" and GAME_VERSION_CODE == 55
 	v300_ok = v300_ok and _is_relay_code("ABCD2345") and _is_relay_code("abcd-2345") and not _is_relay_code("ABC234") and not _is_relay_code("192.168.1.20") and not _is_relay_code("host.example:7777")
 	v300_ok = v300_ok and relay_host_button != null and _cfg_int("penalty_tile_max", 0) == 4025 and absf(_cfg_float("business_loss_cap_share_of_33pct", 0.0) - 0.2) < 0.001
 	for tile300 in tiles:
@@ -17472,7 +17757,7 @@ func _run_bot_self_test() -> void:
 	# v4.1 п.3-10: панель, пресеты, пай профессий, журнал, вкладки,
 	# приглашение, ответ вопроса, статистика саб-табами.
 	var v410_ok := true
-	v410_ok = v410_ok and GAME_VERSION == "4.7.8" and GAME_VERSION_CODE == 53
+	v410_ok = v410_ok and GAME_VERSION == "5.0.0" and GAME_VERSION_CODE == 55
 	for preset_id in ["optimistic", "random", "apocalypse"]:
 		v410_ok = v410_ok and not _read_json_dict("res://presets/%s.json" % preset_id).is_empty()
 	_on_preset_selected(1)
@@ -17558,7 +17843,7 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# v4.3 п.3-7: Мудрец/пути/tr_path, layout, ключ комнаты, журнал, YURA.
-	var v430_ok := GAME_VERSION == "4.7.8" and GAME_VERSION_CODE == 53
+	var v430_ok := GAME_VERSION == "5.0.0" and GAME_VERSION_CODE == 55
 	v430_ok = v430_ok and I18n.tr_path("path_place", "judaism", "ru") == "синагога"
 	v430_ok = v430_ok and I18n.tr_path("path_place", "science", "ru").contains("университет")
 	v430_ok = v430_ok and (I18n.tr_path("path_action_button", "science", "en") % 5).contains("Research")
@@ -17589,7 +17874,7 @@ func _run_bot_self_test() -> void:
 	for dev_name in ["YURA", "yura", "yURA"]:
 		name_edit.text = dev_name
 		_refresh_developer_tools()
-		v430_ok = v430_ok and is_developer_mode() and developer_tools_container.visible and test_row_ref.visible and test_button.visible and test10_button.visible and test_button.mouse_filter == Control.MOUSE_FILTER_STOP
+		v430_ok = v430_ok and is_developer_mode() and developer_tools_container.visible and test_row_ref.visible and test_button.visible and test_count_spin.visible and test_visual_toggle.visible and test_button.mouse_filter == Control.MOUSE_FILTER_STOP
 	name_edit.text = "Shunya"
 	v430_ok = v430_ok and not is_developer_mode()
 	name_edit.text = saved_name430
@@ -17644,7 +17929,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v430_ok
 	checks.append("minor_v430_sage_layout_roomkey_logger_dev_yura")
 	# v4.4 Focus in center: TopHUD + CenterBoardHub + RightSidebar.
-	var v440_ok := GAME_VERSION == "4.7.8" and GAME_VERSION_CODE == 53
+	var v440_ok := GAME_VERSION == "5.0.0" and GAME_VERSION_CODE == 55
 	v440_ok = v440_ok and top_hud != null and absf(top_hud.size_flags_stretch_ratio - 0.08) < 0.001
 	v440_ok = v440_ok and centre_board_hub != null and board_panel.is_ancestor_of(centre_board_hub)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(centre_card_header)
@@ -17695,7 +17980,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v441_ok
 	checks.append("patch_v441_square_board_sidebar_fit_session_logger")
 	# v4.5 relay reliability: strict code, invite extraction, masking, timeouts.
-	var v450_ok := GAME_VERSION == "4.7.8" and GAME_VERSION_CODE == 53
+	var v450_ok := GAME_VERSION == "5.0.0" and GAME_VERSION_CODE == 55
 	v450_ok = v450_ok and RelayPeer.is_valid_room_code("ABCD2345") and not RelayPeer.is_valid_room_code("ABCD1234") and not RelayPeer.is_valid_room_code("ABCD234") and not RelayPeer.is_valid_room_code("ABCD23456")
 	v450_ok = v450_ok and _normalize_relay_code("Код комнаты: ABCD2345. Android: https://example.invalid/a.apk") == "ABCD2345"
 	v450_ok = v450_ok and RelayPeer.mask_room_code("ABCD2345") == "AB***45"
@@ -17709,7 +17994,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v450_ok
 	checks.append("minor_v450_relay_reliability")
 	# v4.5.1: одна транзакция события, passive/good_deeds, TTS, UI скриншотов.
-	var v451_ok := GAME_VERSION == "4.7.8" and GAME_VERSION_CODE == 53
+	var v451_ok := GAME_VERSION == "5.0.0" and GAME_VERSION_CODE == 55
 	var src451 := FileAccess.get_file_as_string("res://scripts/main.gd")
 	v451_ok = v451_ok and src451.count("_add_money(payer, -") == 2
 	v451_ok = v451_ok and src451.count("mitzvah" + "_events") == 0
@@ -18130,6 +18415,45 @@ func _run_bot_self_test() -> void:
 	if not gift_ok: print("BOT_TEST_BLOCK_FAIL gift_journal_highlight_negotiation donate=", donate_overlay.visible, " filters=", log_player_filter != null, "/", log_tile_type_filter != null, " badges=", buy_badge_labels.size(), " slider=", buy_percent_slider != null)
 	ok = ok and gift_ok
 	checks.append("gift_journal_filters_highlight_negotiation")
+	# Log bundle newest-first + autosave ZIP, single Test controls,
+	# automatic highlight contrast on every theme surface.
+	var bundle_ok := test_count_spin != null and int(test_count_spin.value) == 1
+	bundle_ok = bundle_ok and test_visual_toggle != null and test_visual_toggle.toggle_mode and test_visual_toggle.button_pressed
+	bundle_ok = bundle_ok and test_button != null and test_button.text.contains(_tr("short_test"))
+	_logger().info("TEST", "bundle-order-old-marker")
+	_logger().info("TEST", "bundle-order-new-marker")
+	var ordered_log := str(_logger().get_filtered_logs(1, 100000))
+	bundle_ok = bundle_ok and ordered_log.find("bundle-order-new-marker") < ordered_log.find("bundle-order-old-marker")
+	var match_list: Array = _logger().list_match_logs()
+	for i in range(1, match_list.size()):
+		bundle_ok = bundle_ok and int(match_list[i - 1]["mtime"]) >= int(match_list[i]["mtime"])
+	var bundle := _create_diagnostic_bundle(1, [])
+	bundle_ok = bundle_ok and bool(bundle.get("ok", false)) and int(bundle.get("size", 0)) > 0
+	var zip_reader := ZIPReader.new()
+	if zip_reader.open(str(bundle.get("path", ""))) == OK:
+		var zip_files := zip_reader.get_files()
+		bundle_ok = bundle_ok and "README.txt" in zip_files
+		bundle_ok = bundle_ok and "log/session-log-newest-first.txt" in zip_files
+		bundle_ok = bundle_ok and "log/match-logs-newest-first.txt" in zip_files
+		bundle_ok = bundle_ok and "log/game-journal-newest-first.txt" in zip_files
+		bundle_ok = bundle_ok and ("autosave/save_autosave.json" in zip_files or "autosave/AUTOSAVE_MISSING.txt" in zip_files)
+		bundle_ok = bundle_ok and zip_reader.read_file("README.txt").get_string_from_utf8().contains("newest first")
+		zip_reader.close()
+	else:
+		bundle_ok = false
+	var saved_theme_name := theme_name
+	for theme_id in _theme_order():
+		theme_name = str(theme_id)
+		for surface_key in ["bg", "panel", "centre", "tile", "secondary"]:
+			var surface := _theme_colour(surface_key)
+			bundle_ok = bundle_ok and _contrast_ratio(_readable_on(surface), surface) >= 4.5
+			for kind in ["gain", "loss", "neutral", "enterprise", "spiritual"]:
+				bundle_ok = bundle_ok and _contrast_ratio(Color.html(_highlight_colour(kind, surface)), surface) >= 4.5
+	theme_name = saved_theme_name
+	_apply_theme()
+	if not bundle_ok: print("BOT_TEST_BLOCK_FAIL log_bundle_test_controls_contrast bundle=", bundle, " spin=", test_count_spin.value if test_count_spin != null else -1)
+	ok = ok and bundle_ok
+	checks.append("log_bundle_test_controls_contrast_audit")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 

@@ -65,7 +65,14 @@ func session_log_path() -> String:
 
 
 func get_session_log() -> String:
-	return "\n".join(_session_lines)
+	# Export order is newest first; the on-disk session file stays
+	# chronological because it is append-only.
+	var lines: Array[String] = []
+	if not _session_lines.is_empty():
+		lines.append(_session_lines[0])
+	for i in range(_session_lines.size() - 1, 0, -1):
+		lines.append(_session_lines[i])
+	return "\n".join(lines)
 
 
 func copy_to_clipboard() -> void:
@@ -157,15 +164,21 @@ func _mask_room_codes(text: String) -> String:
 	return regex.sub(text, "$1***$2", true)
 
 
+func mask_sensitive(text: String) -> String:
+	return _mask_room_codes(text)
+
+
 func get_filtered_logs(p_min_level: int, max_chars: int = 3500) -> String:
 	var header_lines: Array[String] = []
 	header_lines.append("«Мудрец и Бизнесмен» log report")
 	header_lines.append("Version: %s" % str(ProjectSettings.get_setting("application/config/version", "?")))
 	header_lines.append("Platform: %s / %s" % [OS.get_name(), OS.get_model_name()])
 	header_lines.append("Filter: %s+" % LEVEL_NAMES[clampi(p_min_level, 0, 3)])
+	header_lines.append("Order: newest first")
 	header_lines.append("---")
 	var body_lines: Array[String] = []
-	for entry in entries:
+	for entry_index in range(entries.size() - 1, -1, -1):
+		var entry: Dictionary = entries[entry_index]
 		if int(entry.get("level", 0)) >= p_min_level:
 			body_lines.append("[%s] [%s] [%s] %s" % [
 				str(entry.get("timestamp", "")),
@@ -175,16 +188,16 @@ func get_filtered_logs(p_min_level: int, max_chars: int = 3500) -> String:
 			])
 	if body_lines.is_empty():
 		body_lines.append("(no entries at this level)")
-	# URL length guard: keep the freshest entries that fit.
+	# Length guard: body is newest first, keep the freshest entries.
 	var header := "\n".join(header_lines) + "\n"
 	var budget := maxi(max_chars - header.length(), 200)
 	var kept: Array[String] = []
 	var used := 0
-	for i in range(body_lines.size() - 1, -1, -1):
-		var cost := body_lines[i].length() + 1
+	for line in body_lines:
+		var cost := line.length() + 1
 		if used + cost > budget and not kept.is_empty():
 			break
-		kept.push_front(body_lines[i])
+		kept.append(line)
 		used += cost
 	return _mask_room_codes(header + "\n".join(kept))
 
@@ -239,14 +252,18 @@ func list_match_logs() -> Array:
 			"size": FileAccess.get_file_as_bytes(path).size(),
 			"mtime": FileAccess.get_modified_time(path),
 		})
-	result.sort_custom(func(a, b): return int(a["mtime"]) < int(b["mtime"]))
+	# History UI and reports: newest match first.
+	result.sort_custom(func(a, b):
+		if int(a["mtime"]) == int(b["mtime"]):
+			return str(a["name"]) > str(b["name"])
+		return int(a["mtime"]) > int(b["mtime"]))
 	return result
 
 
 func _prune_match_logs() -> void:
 	var logs := list_match_logs()
 	while logs.size() > MAX_MATCH_LOGS:
-		var oldest: Dictionary = logs.pop_front()
+		var oldest: Dictionary = logs.pop_back()
 		if str(oldest["path"]) != _match_path:
 			DirAccess.remove_absolute(str(oldest["path"]))
 
@@ -270,23 +287,35 @@ func _line_level(line: String) -> int:
 
 
 func compile_match_report(paths: Array, p_min_level: int, max_chars: int = 3500) -> String:
-	# Хронологический отчёт по выбранным матчам с фильтром уровня.
+	# Отчёт по выбранным матчам: свежие матчи и записи первыми.
 	var selected: Array = []
 	for item in list_match_logs():
 		if str(item["path"]) in paths:
 			selected.append(item)
-	var header := "«Мудрец и Бизнесмен» match logs report\nVersion: %s\nPlatform: %s / %s\nFilter: %s+\nMatches: %d\n---" % [
+	var header := "«Мудрец и Бизнесмен» match logs report\nVersion: %s\nPlatform: %s / %s\nFilter: %s+\nOrder: newest first\nMatches: %d\n---" % [
 		str(ProjectSettings.get_setting("application/config/version", "?")), OS.get_name(), OS.get_model_name(),
 		LEVEL_NAMES[clampi(p_min_level, 0, 3)], selected.size()]
 	var sections: Array[String] = []
 	for item in selected:
 		var lines: Array[String] = ["=== %s (%d bytes) ===" % [str(item["name"]), int(item["size"])]]
-		for line in FileAccess.get_file_as_string(str(item["path"])).split("\n"):
+		var raw_lines := FileAccess.get_file_as_string(str(item["path"])).split("\n")
+		var file_header: Array[String] = []
+		var body: Array[String] = []
+		var in_header := true
+		for line in raw_lines:
+			if in_header:
+				file_header.append(line)
+				if line == "---":
+					in_header = false
+				continue
 			var lvl := _line_level(line)
 			if lvl == -1 or lvl >= p_min_level:
-				lines.append(line)
+				body.append(line)
+		lines.append_array(file_header)
+		for i in range(body.size() - 1, -1, -1):
+			lines.append(body[i])
 		sections.append("\n".join(lines))
 	var full := _mask_room_codes(header + "\n" + "\n\n".join(sections))
 	if full.length() <= max_chars:
 		return full
-	return full.substr(0, maxi(max_chars - 40, 200)) + "\n…(truncated, full report in clipboard)"
+	return full.substr(0, maxi(max_chars - 40, 200)) + "\n…(truncated; newest entries kept, full report in ZIP/clipboard)"
