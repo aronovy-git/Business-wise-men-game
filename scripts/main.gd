@@ -28,8 +28,11 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "5.0.1"
-const GAME_VERSION_CODE := 56
+const GAME_VERSION := "5.0.9"
+const GAME_VERSION_CODE := 64
+const CENTRE_PANEL_LINES := 4  # fixed height of centre info/mini-log panels
+const CENTRE_PANELS_MAX_WIDTH := 600.0
+const CENTRE_PANELS_WIDTH_FRACTION := 0.72  # of the inner board area
 # п.47: адрес маленького файла последней версии (JSON или текст вида
 # "1.24 https://.../wifi-board-game-debug.apk"). Пусто = проверка
 # выключена и игра работает полностью офлайн; родитель при каждой
@@ -39,10 +42,10 @@ const PORT := 7777
 const DISCOVERY_PORT := 7778
 const DISCOVERY_MAGIC := "WIFIBOARD1"
 const MAX_PLAYERS := 8
-const START_MONEY := 2010
+const START_MONEY := 2000
 const START_BUDGET := 2400
 const COINS_PER_MORALITY := 15
-const PASS_START_BONUS := 260
+const PASS_START_BONUS := 8500
 const VIEW_W := 1280.0
 const VIEW_H := 720.0
 # п.38: периметр толще, центр компактнее — боковые клетки шире,
@@ -51,12 +54,13 @@ const SIDE_W := 176.0  # п.9: клетки ещё крупнее за счёт 
 const TOP_H := 104.0    # высота верхнего/нижнего ряда клеток
 const BANK_EMPLOYER := -1
 const MUNICIPALITY := -2
+const NPC_EMPLOYER := -3  # invisible background NPC service pool
 const CONTRACT_PENALTY := 80
 const TITHE_POINTS_GAIN := 1
 const TITHE_POINTS_LOSS := 1
 const MITZVAH_POINTS := 3
 const MITZVAH_ONLY_POINTS := 3  # клетки только заповедей дают чуть больше
-const MITZVAH_CONSOLATION := 2
+const MITZVAH_CONSOLATION := 0  # wisdom pace: wrong study answer gives no wisdom
 const DIVIDEND_RATE := 0.125  # дивиденды в конце круга: доля стоимости акций
 # Победа — только по очкам заповедей (v1.7). Деньги и акции решают лишь
 # при равенстве очков. Пожертвование превращает капитал в очки:
@@ -235,6 +239,8 @@ var profession_event_chance: float = PROFESSION_EVENT_CHANCE  # можно пе�
 var balance_config: Dictionary = {}  # v3.0 п.7: веса из balance_config.json / user:// override
 var balance_config_source: String = "res://balance_config.json"
 var balance_config_warning: String = ""  # broken user JSON -> defaults + screen warning
+var config_package_mtimes: Dictionary = {}  # Downloads config hot-reload watch
+const CONFIG_PACKAGE_FILES := ["balance_config.json", "game_model.json", "economy_presets.json", "board_themes.json", "data/balance_weights.json", "data/lap_events.json", "config/developers.json", "presets/optimistic.json", "presets/random.json", "presets/apocalypse.json"]
 var relay_room_code: String = ""  # v3.0: код комнаты relay-интернета
 var relay_status_text: String = ""
 var relay_broker_reached: bool = false
@@ -281,6 +287,20 @@ var my_name: String = "Player"
 var saved_name: String = ""  # п.7: имя запоминается на устройстве
 var my_role: String = "sage"
 var my_confession: String = "judaism"
+var my_profile_index: int = 0
+var profile_manual: bool = false
+var npc_background_count: int = 24  # invisible NPCs: demand + services, calculations only
+var npc_count_user_set: bool = false
+var npc_calc_running: bool = false
+var npc_calc_generation: int = 0
+var npc_calc_cursor: int = 0
+var npc_calc_count: int = -1
+var npc_calc_weight_sum: float = 0.0
+var npc_calc_spending_sum: int = 0
+var npc_calc_service_counts: Dictionary = {}
+var npc_calc_result: Dictionary = {}
+var npc_calc_slices: int = 0
+var npc_calc_last_slice_ms: int = 0
 
 # --- настройки внешнего вида (user://settings.cfg) ---
 var language: String = "ru"  # ru | he | en, локальная настройка устройства
@@ -343,6 +363,11 @@ var hud_counter_buttons: Array = []  # right counters: collection/upgrades
 var hud_capital_label: Label = null
 var centre_card_plate: PanelContainer = null
 var centre_tile_info_label: Label = null
+var centre_content_box: VBoxContainer = null  # centred panels block, max width capped
+var centre_info_scroll: ScrollContainer = null  # turn/tile info, fixed 4 lines
+var centre_log_panel: PanelContainer = null  # mini-log card, fixed 4 lines
+var centre_log_view: RichTextLabel = null
+var _centre_log_press_pos := Vector2.INF
 var sidebar_journal_label: Label = null
 var sidebar_quick_label: Label = null
 var sidebar_professions_label: Label = null
@@ -358,10 +383,23 @@ var _settings_log_snapshot: Dictionary = {}
 var match_seed: int = 0
 var _i18n_missing_logged: Dictionary = {}
 var developer_tools_container: VBoxContainer = null
+var logs_local_group: VBoxContainer = null
+var logs_debug_group: VBoxContainer = null
+var logs_whatsapp_group: VBoxContainer = null
 var log_level_option: OptionButton = null
 var network_diag_label: Label = null
 var match_logs_box: VBoxContainer = null
 var match_log_checks: Array = []
+var developers: Array = []  # [{name, phone}] from config/developers.json
+var developer_selected: int = 0  # index into developers; -1 = manual choice
+var log_recipient_option: OptionButton = null
+var developer_name_edit: LineEdit = null
+var developer_phone_edit: LineEdit = null
+var current_log_label: Label = null
+var sim_stop_requested: bool = false  # stop flag for async simulations
+var logs_overlay: Control = null
+var logs_top_button: Button = null
+var logs_test_slot: VBoxContainer = null
 var test_row_ref: HBoxContainer = null
 var board_layout_option: OptionButton = null
 var character_save_mode: bool = false  # п.34: false = случайно каждый запуск (по умолчанию)
@@ -569,6 +607,14 @@ var popup_pie_row: HBoxContainer
 var popup_pie: OwnershipPie
 var popup_legend_box: VBoxContainer
 var donate_overlay: Control
+var consultation_overlay: Control
+var consultation_body: RichTextLabel
+var consultation_button: Button
+var consultation_cache_text: String = ""
+var consultation_cache_lap: int = -999
+var consultation_export_status: Label
+var consultation_copy_button: Button
+var consultation_share_button: Button
 var donate_cash_amount: int = 0
 var donate_share_amount: int = 0
 var donate_cash_label: Label
@@ -711,6 +757,94 @@ func _flatten_game_model(model: Dictionary) -> Dictionary:
 		"tithe_points_gain": TITHE_POINTS_GAIN, "tithe_points_loss": TITHE_POINTS_LOSS})
 
 
+func _config_package_dir() -> String:
+	# Downloads/<package>/config — visible/editable on the phone.
+	var downloads := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
+	if downloads == "" and OS.get_name() == "Android":
+		downloads = "/storage/emulated/0/Download"
+	if downloads == "":
+		downloads = ProjectSettings.globalize_path("user://")
+	return downloads.path_join("com.example.wifiboardgame").path_join("config")
+
+
+func _unpack_config_package(target_dir: String = "") -> Dictionary:
+	# Copy bundled configs to Downloads package config. Existing files
+	# are NEVER overwritten: user edits survive updates/re-unpack.
+	var dir_path := target_dir if target_dir != "" else _config_package_dir()
+	var copied := 0
+	var skipped := 0
+	var failed := 0
+	for rel in CONFIG_PACKAGE_FILES:
+		var dest := dir_path.path_join(rel)
+		if FileAccess.file_exists(dest):
+			skipped += 1
+			continue
+		DirAccess.make_dir_recursive_absolute(dest.get_base_dir())
+		var src: String = "res://" + str(rel)
+		if not FileAccess.file_exists(src) or DirAccess.copy_absolute(src, dest) != OK:
+			failed += 1
+		else:
+			copied += 1
+	var readme := dir_path.path_join("README.txt")
+	if not FileAccess.file_exists(readme):
+		DirAccess.make_dir_recursive_absolute(dir_path)
+		var f := FileAccess.open(readme, FileAccess.WRITE)
+		if f != null:
+			f.store_string("Life Balance Simulator config package.\nEdit JSON here; this folder has priority over bundled and user:// configs.\nFiles are never overwritten by the game. Return to the game (focus) or press the reload button for hot reload.\nBroken JSON is ignored with an on-screen warning; defaults stay.\n")
+			f.close()
+		else:
+			failed += 1
+	_refresh_config_package_mtimes(dir_path)
+	if _logger() != null:
+		_logger().info("CONFIG", "unpack dir=%s copied=%d skipped=%d failed=%d" % [dir_path, copied, skipped, failed])
+	return {"dir": dir_path, "copied": copied, "skipped": skipped, "failed": failed}
+
+
+func _refresh_config_package_mtimes(dir_path: String = "") -> void:
+	var base := dir_path if dir_path != "" else _config_package_dir()
+	config_package_mtimes.clear()
+	for rel in CONFIG_PACKAGE_FILES:
+		var path := base.path_join(rel)
+		if FileAccess.file_exists(path):
+			config_package_mtimes[path] = FileAccess.get_modified_time(path)
+
+
+func _config_package_changed() -> bool:
+	var base := _config_package_dir()
+	for rel in CONFIG_PACKAGE_FILES:
+		var path := base.path_join(rel)
+		var mtime := FileAccess.get_modified_time(path) if FileAccess.file_exists(path) else 0
+		if int(config_package_mtimes.get(path, 0)) != mtime:
+			return true
+	return false
+
+
+func _hot_reload_config_package(reason: String) -> void:
+	_refresh_config_package_mtimes()
+	_load_developers_config()
+	_reload_model_config()
+	if _logger() != null:
+		_logger().info("CONFIG", "hot reload (%s) source=%s" % [reason, balance_config_source])
+	_set_status(_tr("config_reloaded") % balance_config_source)
+	if preset_status_label != null:
+		preset_status_label.text = _bidi(_tr("preset_loaded") % balance_config_source)
+
+
+func _on_unpack_config_pressed() -> void:
+	# Permissions first (Android storage), then unpack without
+	# overwriting, then hot-reload so edits apply immediately.
+	if OS.get_name() == "Android":
+		OS.request_permissions()
+	var result := _unpack_config_package()
+	_hot_reload_config_package("button")
+	var msg := _tr("config_unpack_status") % [str(result.get("dir", "")), int(result.get("copied", 0)), int(result.get("skipped", 0)), int(result.get("failed", 0))]
+	if int(result.get("failed", 0)) > 0:
+		msg += " " + _tr("config_permission_hint")
+	_set_status(msg)
+	if preset_status_label != null:
+		preset_status_label.text = _bidi(msg)
+
+
 func _load_balance_config() -> void:
 	balance_config_warning = ""
 	balance_config = _flatten_game_model(_read_json_dict("res://game_model.json"))
@@ -739,6 +873,23 @@ func _load_balance_config() -> void:
 			for key in flat.keys():
 				balance_config[key] = flat[key]
 			balance_config_source = path
+	# Downloads config package has priority over user:// and bundled
+	# res:// (cmdline --balance-config still wins for tests/tools).
+	var package_dir := _config_package_dir()
+	for rel in ["game_model.json", "balance_config.json"]:
+		var ext_path := package_dir.path_join(rel)
+		if not FileAccess.file_exists(ext_path):
+			continue
+		var ext_checked := _read_json_dict_checked(ext_path)
+		if not bool(ext_checked.get("ok", false)):
+			balance_config_warning = ext_path + " (" + str(ext_checked.get("error", "")) + ")"
+			continue
+		var ext_cfg: Dictionary = ext_checked.get("data", {})
+		if not ext_cfg.is_empty():
+			var ext_flat := _flatten_game_model(ext_cfg) if ext_cfg.has("tile_types") else ext_cfg
+			for key in ext_flat.keys():
+				balance_config[key] = ext_flat[key]
+			balance_config_source = ext_path
 	for arg in OS.get_cmdline_user_args():
 		if str(arg).begins_with("--balance-config=") or str(arg).begins_with("--game-model="):
 			var path := str(arg).split("=", false, 1)[1]
@@ -748,8 +899,14 @@ func _load_balance_config() -> void:
 				for key in flat2.keys():
 					balance_config[key] = flat2[key]
 				balance_config_source = path
+	_apply_npc_config_default()
 	event_chance = _cfg_float("event_chance", EVENT_CHANCE)
 	profession_event_chance = _cfg_float("profession_event_chance", PROFESSION_EVENT_CHANCE)
+
+
+func _apply_npc_config_default() -> void:
+	if not npc_count_user_set and balance_config.has("npc_background_count"):
+		npc_background_count = clampi(int(balance_config.get("npc_background_count", npc_background_count)), 0, 200)
 
 
 func _cfg_float(key: String, fallback: float) -> float:
@@ -792,8 +949,12 @@ func _apply_balance_config_to_tiles() -> void:
 		elif str(tile.get("type", "")) == "loss":
 			# v0.3: base_penalty 3500, scaled by tile severity 0.6..1.15.
 			var base_loss := int(tile.get("loss", 0))
-			var severity := clampf(float(base_loss) / 3000.0, 0.6, 1.15) if base_loss > 100 else clampf(float(base_loss) / 40.0, 0.6, 1.15)
-			tile["loss"] = int(round(3500.0 * severity * scale))
+			var severity := clampf(float(base_loss) / 40.0, 0.6, 1.15)
+			if base_loss > 2530:
+				severity = clampf(float(base_loss) / 3500.0, 0.6, 1.15)
+			elif base_loss > 100:
+				severity = clampf(float(base_loss) / 2200.0, 0.6, 1.15)
+			tile["loss"] = int(round(2200.0 * severity * scale))
 
 
 func _reload_model_config() -> void:
@@ -899,8 +1060,8 @@ func _ready() -> void:
 	randomize()
 	_energy_wake()
 	# п.23: персонаж по умолчанию случайный, игрок меняет в лобби.
-	my_role = "businessman" if randi_range(0, 1) == 1 else "sage"
-	my_confession = str(CONFESSIONS[randi_range(0, CONFESSIONS.size() - 1)])
+	my_profile_index = CharacterProfiles.random_index()
+	_apply_my_profile(false)
 	if FileAccess.file_exists("user://startup_breadcrumb.txt"):
 		var bf := FileAccess.open("user://startup_breadcrumb.txt", FileAccess.READ)
 		if bf != null:
@@ -915,6 +1076,11 @@ func _ready() -> void:
 	_startup_diagnostics().mark_stage("main_ready_start")
 	tiles = BoardData.get_tiles()
 	_load_settings()
+	if OS.get_name() == "Android" and test_mode == "":
+		_unpack_config_package()  # no overwrite; edits survive
+	else:
+		_refresh_config_package_mtimes()
+	_load_developers_config()
 	_load_balance_config()
 	_apply_balance_config_to_tiles()
 	layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "he" else Control.LAYOUT_DIRECTION_LTR
@@ -991,6 +1157,8 @@ func _notification(what: int) -> void:
 		_energy_set_fps(1, 0.35)
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_RESUMED:
 		_energy_wake()
+		if test_mode == "" and _config_package_changed():
+			_hot_reload_config_package("focus")
 
 
 func _process(delta: float) -> void:
@@ -1155,8 +1323,14 @@ func _load_settings() -> void:
 	character_save_mode = bool(cfg.get_value("character", "save_mode", false))
 	saved_role = I18n.normalize_role(str(cfg.get_value("character", "role", my_role)))
 	saved_confession = I18n.normalize_path(str(cfg.get_value("character", "confession", my_confession)))
-	if character_save_mode:
-		my_role = saved_role
+	profile_manual = bool(cfg.get_value("character", "profile_manual", false))
+	npc_count_user_set = cfg.has_section_key("character", "npc_background_count")
+	npc_background_count = clampi(int(cfg.get_value("character", "npc_background_count", npc_background_count)), 0, 200)
+	my_profile_index = clampi(int(cfg.get_value("character", "profile_index", my_profile_index)), 0, CharacterProfiles.count() - 1)
+	if not profile_manual:
+		my_profile_index = CharacterProfiles.random_index()
+	_apply_my_profile(false)
+	if character_save_mode and not profile_manual:
 		my_confession = saved_confession
 		identity_token = str(cfg.get_value("identity", "token", ""))
 	if identity_token == "":
@@ -1196,6 +1370,9 @@ func _save_settings() -> void:
 	cfg.set_value("character", "save_mode", character_save_mode)
 	cfg.set_value("character", "role", saved_role)
 	cfg.set_value("character", "confession", saved_confession)
+	cfg.set_value("character", "profile_manual", profile_manual)
+	cfg.set_value("character", "profile_index", my_profile_index)
+	cfg.set_value("character", "npc_background_count", npc_background_count)
 	cfg.set_value("identity", "token", identity_token)
 	cfg.save("user://settings.cfg")
 
@@ -1676,9 +1853,213 @@ func _set_character_save_mode(save_mode: bool) -> void:
 	_character_mode_guard = false
 
 
-func _sync_my_character_from_lobby() -> void:
+func _my_profile() -> Dictionary:
+	return CharacterProfiles.by_index(my_profile_index)
+
+func _apply_my_profile(sync_path: bool = true) -> void:
+	var profile := _my_profile()
+	my_role = str(profile.get("archetype", "sage"))
+	if sync_path:
+		my_confession = I18n.normalize_path(str(profile.get("path", my_confession)))
 	if role_option != null:
-		my_role = "businessman" if role_option.get_selected_id() == 1 else "sage"
+		role_option.select(1 if my_role == "businessman" else (2 if my_role == "ordinary" else 0))
+	if sync_path and confession_option != null:
+		confession_option.select(maxi(CONFESSIONS.find(my_confession), 0))
+	saved_role = my_role
+	saved_confession = my_confession
+
+func _select_profile(index: int, manual: bool = true) -> void:
+	my_profile_index = clampi(index, 0, CharacterProfiles.count() - 1)
+	profile_manual = manual
+	_apply_my_profile(true)
+	_save_settings()
+	_refresh_ui()
+
+func _set_profile_manual(manual: bool) -> void:
+	profile_manual = manual
+	if not manual:
+		my_profile_index = CharacterProfiles.random_index(my_profile_index)
+	_apply_my_profile(true)
+	_save_settings()
+	_refresh_ui()
+
+func _reroll_profile() -> void:
+	profile_manual = false
+	my_profile_index = CharacterProfiles.random_index(my_profile_index)
+	_apply_my_profile(true)
+	_save_settings()
+	_refresh_ui()
+
+func _profile_summary_text(index: int) -> String:
+	var profile := CharacterProfiles.by_index(index)
+	var inclination_names: Array[String] = []
+	for ability in CharacterProfiles.inclinations(profile):
+		inclination_names.append(I18n.skill_name(str(ability), language, str(profile.get("path", "judaism"))))
+	return (_tr("profile_summary") % [_tr("profile_" + str(profile.get("id", ""))), _tr("archetype_" + str(profile.get("archetype", "sage"))), int(profile.get("wisdom", 0)), int(profile.get("cash", 0)), CharacterProfiles.lap_income(profile, ConceptRules.BASE_SALARY)]) + " · " + _tr("profile_inclinations") % ", ".join(inclination_names)
+
+
+func _profile_preview_text(index: int) -> String:
+	var profile := CharacterProfiles.by_index(index)
+	var inclination_names: Array[String] = []
+	for ability in CharacterProfiles.inclinations(profile):
+		inclination_names.append(I18n.skill_name(str(ability), language, str(profile.get("path", "judaism"))))
+	var assets: Array = profile.get("assets", [])
+	var asset_line := ""
+	if assets.is_empty():
+		asset_line = _tr("profile_preview_no_assets") % ConceptRules.BASE_SALARY
+	else:
+		var each: Array[String] = []
+		for asset_variant in assets:
+			var asset: Dictionary = asset_variant
+			each.append("+%d/%d ₪" % [int(asset.get("income", 0)), int(asset.get("value", 0))])
+		asset_line = _tr("profile_preview_assets") % [assets.size(), CharacterProfiles.asset_income(profile), CharacterProfiles.asset_value(profile), ", ".join(each)]
+	return _profile_summary_text(index) + "\n" + asset_line + "\n" + _tr("profile_preview_skills") % ", ".join(inclination_names)
+
+
+func _npc_count() -> int:
+	return clampi(npc_background_count, 0, 200)
+
+
+func _set_npc_background_count(value: int) -> void:
+	npc_background_count = clampi(value, 0, 200)
+	_reset_npc_calc()
+	npc_count_user_set = true
+	_save_settings()
+	_logger().info("SETTINGS", "npc_background_count=%d" % npc_background_count)
+
+
+func _npc_demand_bonus_for(asset_income: int) -> int:
+	var n := _npc_count()
+	if n <= 0:
+		return 0
+	# Diminishing demand: 24 NPCs ~= +8.1%, 200 ~= +20% of asset
+	# income plus a quarter-salary base, capped so NPCs enrich but
+	# do not replace play. Invisible: no tokens, cards or turns.
+	var factor := 0.25 * float(n) / float(n + 50)
+	var base := float(maxi(asset_income, 0)) + float(ConceptRules.BASE_SALARY) * 0.25
+	var weight := 1.0
+	if int(npc_calc_result.get("count", -1)) == n:
+		weight = clampf(float(npc_calc_result.get("avg_weight", 1.0)), 0.7, 1.3)
+	return mini(int(round(base * factor * weight)), 4000)
+
+
+func _reset_npc_calc() -> void:
+	npc_calc_generation += 1
+	npc_calc_running = false
+	npc_calc_cursor = 0
+	npc_calc_count = -1
+	npc_calc_weight_sum = 0.0
+	npc_calc_spending_sum = 0
+	npc_calc_service_counts = {}
+	npc_calc_result = {}
+	npc_calc_slices = 0
+	npc_calc_last_slice_ms = 0
+
+
+func _npc_decision_active() -> bool:
+	if sim_fast or phase != "playing" or pending.is_empty():
+		return false
+	if not (is_host or is_bot_game):
+		return false
+	var actor := _pending_actor()
+	if actor <= 0 or not players.has(actor) or bool(players[actor].get("is_bot", false)):
+		return false
+	return str(pending.get("kind", "")) in ["action", "action_roll", "buy_shares", "buy_counter", "question", "tithe", "trial", "lap_event", "contract_employer", "contract_duration", "contract_consent", "contract_end_offer"]
+
+
+func _npc_service_available(required: String) -> bool:
+	var n := _npc_count()
+	if n <= 0:
+		return false
+	if int(npc_calc_result.get("count", -1)) == n:
+		var counts: Dictionary = npc_calc_result.get("service_counts", {})
+		return int(counts.get(required, 0)) > 0
+	# Before the async pool is ready, deterministic rotation coverage:
+	# NPC i covers ability i mod 17, so availability is exact, not random.
+	var abilities: Array = []
+	abilities.append_array(SKILLS)
+	abilities.append_array(PROFESSIONS)
+	var index := abilities.find(required)
+	return index >= 0 and index < n
+
+
+func _maybe_start_npc_calc() -> void:
+	if npc_calc_running or _npc_count() <= 0 or not _npc_decision_active():
+		return
+	if int(npc_calc_result.get("count", -1)) == _npc_count():
+		return
+	if npc_calc_count != _npc_count():
+		_reset_npc_calc()
+		npc_calc_count = _npc_count()
+	npc_calc_running = true
+	npc_calc_generation += 1
+	call_deferred("_run_npc_calc_async", npc_calc_generation)
+
+
+func _run_npc_calc_async(generation: int) -> void:
+	# Background NPC pool is calculated only while a human is deciding,
+	# in short slices (<=4 ms and <=24 NPCs, then a frame yield), so
+	# input/UI never freeze. Partial work resumes at the next decision.
+	var abilities: Array = []
+	abilities.append_array(SKILLS)
+	abilities.append_array(PROFESSIONS)
+	while generation == npc_calc_generation and npc_calc_cursor < _npc_count():
+		if not _npc_decision_active():
+			break
+		var slice_started := Time.get_ticks_msec()
+		var in_slice := 0
+		while npc_calc_cursor < _npc_count() and in_slice < 24 and Time.get_ticks_msec() - slice_started < 4:
+			var i := npc_calc_cursor
+			var hash_value := int(abs(sin(float(i + 1) * 12.9898) * 43758.5453) * 1000.0) % 1000
+			var weight := 0.7 + float(hash_value) / 1000.0 * 0.6
+			npc_calc_weight_sum += weight
+			npc_calc_spending_sum += int(round(8500.0 * weight * 0.35))
+			var ability := str(abilities[i % abilities.size()])
+			npc_calc_service_counts[ability] = int(npc_calc_service_counts.get(ability, 0)) + 1
+			npc_calc_cursor += 1
+			in_slice += 1
+		npc_calc_slices += 1
+		npc_calc_last_slice_ms = int(Time.get_ticks_msec() - slice_started)
+		if npc_calc_cursor < _npc_count():
+			await get_tree().process_frame
+	if generation != npc_calc_generation:
+		return
+	npc_calc_running = false
+	if npc_calc_cursor >= _npc_count() and _npc_count() > 0:
+		npc_calc_result = {"count": _npc_count(), "avg_weight": npc_calc_weight_sum / float(_npc_count()), "spending": npc_calc_spending_sum, "service_counts": npc_calc_service_counts.duplicate(true), "slices": npc_calc_slices}
+		if not sim_fast:
+			_logger().info("ECONOMY", "npc async calc ready count=%d slices=%d avg_weight=%.3f spending=%d" % [_npc_count(), npc_calc_slices, float(npc_calc_result.get("avg_weight", 1.0)), npc_calc_spending_sum])
+
+
+func _pay_npc_demand(peer_id: int) -> int:
+	var bonus := _npc_demand_bonus_for(_asset_income_of(peer_id))
+	if bonus <= 0:
+		return 0
+	_add_money(peer_id, bonus, "money_npc_demand_in")
+	_log_key("npc_demand_income", [_npc_count(), {"player": peer_id}, bonus])
+	if not sim_fast:
+		_logger().info("ECONOMY", "player=%d npc_demand=%d npc_count=%d reason money_npc_demand_in" % [peer_id, bonus, _npc_count()])
+	stats["npc_demand_total"] = int(stats.get("npc_demand_total", 0)) + bonus
+	return bonus
+
+
+func _inclinations_of(peer_id: int) -> Array:
+	if not players.has(peer_id):
+		return []
+	return CharacterProfiles.inclinations(CharacterProfiles.by_id(str(players[peer_id].get("profile_id", ""))))
+
+
+func _has_inclination(peer_id: int, ability: String) -> bool:
+	return peer_id > 0 and ability in _inclinations_of(peer_id)
+
+
+func _wisdom_cap(peer_id: int) -> int:
+	if not players.has(peer_id):
+		return ConceptRules.MAX_WISDOM
+	return CharacterProfiles.wisdom_cap(CharacterProfiles.by_id(str(players[peer_id].get("profile_id", ""))), ConceptRules.MAX_WISDOM)
+
+func _sync_my_character_from_lobby() -> void:
+	_apply_my_profile(false)
 	if confession_option != null:
 		my_confession = str(CONFESSIONS[clampi(confession_option.get_selected_id(), 0, CONFESSIONS.size() - 1)])
 
@@ -1794,6 +2175,8 @@ func _refresh_developer_tools() -> void:
 		developer_layer.visible = dev
 	if developer_tools_container != null:
 		developer_tools_container.visible = dev
+	if logs_top_button != null:
+		logs_top_button.visible = dev
 	if test_row_ref != null:
 		test_row_ref.visible = dev
 		for button in [test_button, test_visual_toggle]:
@@ -1811,13 +2194,14 @@ func _journal_text_newest_first() -> String:
 	return _mask_codes_in_text(str(_logger().mask_sensitive("\n".join(lines))))
 
 
-func _prune_diagnostic_bundles(keep_path: String) -> void:
+func _prune_log_exports(keep_path: String) -> void:
+	# Keep only the newest few unzipped log files in user://exports.
 	var dir := DirAccess.open("user://exports")
 	if dir == null:
 		return
 	var files: Array[String] = []
 	for file_name in dir.get_files():
-		if file_name.begins_with("mudrets-log-") and file_name.ends_with(".zip"):
+		if file_name.begins_with("mudrets-") and (file_name.ends_with(".txt") or file_name.ends_with(".ndjson")):
 			files.append(file_name)
 	files.sort()
 	files.reverse()  # newest first
@@ -1827,65 +2211,9 @@ func _prune_diagnostic_bundles(keep_path: String) -> void:
 			DirAccess.remove_absolute(path)
 
 
-func _create_diagnostic_bundle(level: int, match_paths: Array = []) -> Dictionary:
-	# One compressed file for WhatsApp: newest-first logs, journal,
-	# network diagnostics and the autosave game file (when present).
-	# Room codes are masked in every text part; no settings/secrets.
-	if phase == "playing" and not test_run_active:
-		_autosave_game()  # refresh host/bot autosave before attaching
-	DirAccess.make_dir_recursive_absolute("user://exports")
-	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
-	var zip_path := "user://exports/mudrets-log-%s.zip" % stamp
-	var autosave_path := _save_slot_path(0)
-	var autosave_bytes := FileAccess.get_file_as_bytes(autosave_path) if FileAccess.file_exists(autosave_path) else PackedByteArray()
-	var selected_paths: Array = match_paths.duplicate()
-	if selected_paths.is_empty() and str(_logger().current_match_path()) != "":
-		selected_paths = [str(_logger().current_match_path())]
-	var readme_lines: Array[String] = [
-		"Mudrets i Biznesmen diagnostic bundle",
-		"Version: %s (%d)" % [GAME_VERSION, GAME_VERSION_CODE],
-		"Created: %s" % Time.get_datetime_string_from_system(),
-		"Platform: %s / %s" % [OS.get_name(), OS.get_model_name()],
-		"Log order: newest first",
-		"Log level: %d+" % level,
-		"Phase: %s" % phase,
-		"Autosave included: %s" % str(not autosave_bytes.is_empty()),
-	]
-	if not autosave_bytes.is_empty():
-		readme_lines.append("Autosave modified unix: %d" % FileAccess.get_modified_time(autosave_path))
-	else:
-		readme_lines.append("Autosave note: no autosave file yet (host autosaves after a turn).")
-	readme_lines.append("Files: README.txt, log/session-log-newest-first.txt, log/match-logs-newest-first.txt, log/game-journal-newest-first.txt, diagnostics/network.txt, autosave/save_autosave.json")
-	var files: Array = [
-		["README.txt", _mask_codes_in_text("\n".join(readme_lines)).to_utf8_buffer()],
-		["log/session-log-newest-first.txt", str(_logger().get_filtered_logs(level, 250000)).to_utf8_buffer()],
-		["log/match-logs-newest-first.txt", str(_logger().compile_match_report(selected_paths, level, 250000)).to_utf8_buffer()],
-		["log/game-journal-newest-first.txt", _journal_text_newest_first().to_utf8_buffer()],
-		["diagnostics/network.txt", _network_diag_text().to_utf8_buffer()],
-	]
-	if autosave_bytes.is_empty():
-		files.append(["autosave/AUTOSAVE_MISSING.txt", "No autosave file existed when this bundle was created.\n".to_utf8_buffer()])
-	else:
-		files.append(["autosave/save_autosave.json", autosave_bytes])
-	var packer := ZIPPacker.new()
-	if packer.open(zip_path) != OK:
-		return {"ok": false, "path": zip_path, "size": 0, "autosave_included": false}
-	for item in files:
-		if packer.start_file(str(item[0])) != OK:
-			packer.close()
-			return {"ok": false, "path": zip_path, "size": 0, "autosave_included": false}
-		packer.write_file(item[1])
-		packer.close_file()
-	packer.close()
-	_prune_diagnostic_bundles(zip_path)
-	var size := FileAccess.get_file_as_bytes(zip_path).size() if FileAccess.file_exists(zip_path) else 0
-	return {"ok": size > 0, "path": zip_path, "size": size, "autosave_included": not autosave_bytes.is_empty()}
-
-
-func _copy_bundle_to_downloads(zip_path: String) -> String:
-	# No-plugin fallback: put a copy in the public Downloads folder so
-	# WhatsApp's document picker can see it (user:// is app-private and
-	# invisible to other apps). Returns the destination path or "".
+func _copy_log_to_downloads(file_path: String) -> String:
+	# Fallback copy in the public Downloads folder so WhatsApp's
+	# document picker can see the file (user:// is app-private).
 	var candidates: Array[String] = []
 	var downloads := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
 	if downloads != "":
@@ -1894,59 +2222,286 @@ func _copy_bundle_to_downloads(zip_path: String) -> String:
 		candidates.append("/storage/emulated/0/Download")
 		candidates.append("/storage/emulated/0/Downloads")
 	for dir_path in candidates:
-		if dir_path == "" or not DirAccess.dir_exists_absolute(dir_path):
+		if dir_path == "":
 			continue
-		var dest := dir_path.path_join(zip_path.get_file())
-		if DirAccess.copy_absolute(zip_path, dest) == OK and FileAccess.file_exists(dest):
+		DirAccess.make_dir_recursive_absolute(dir_path)
+		if not DirAccess.dir_exists_absolute(dir_path):
+			continue
+		var dest := dir_path.path_join(file_path.get_file())
+		if FileAccess.file_exists(dest):
+			DirAccess.remove_absolute(dest)
+		if DirAccess.copy_absolute(file_path, dest) == OK and FileAccess.file_exists(dest):
 			if FileAccess.get_file_as_bytes(dest).size() > 0:
 				return dest
 	return ""
 
 
-func _share_diagnostic_bundle(bundle: Dictionary) -> bool:
-	var zip_path := str(bundle.get("path", ""))
-	var absolute_path := ProjectSettings.globalize_path(zip_path)
+func _normalize_phone(phone: String) -> String:
+	var digits := ""
+	for ch in phone:
+		if ch >= "0" and ch <= "9":
+			digits += ch
+	return digits
+
+
+func _load_developers_config() -> void:
+	# Default list ships in res://config/developers.json; on first run
+	# it is copied to user://debug_config.cfg so edits survive updates.
+	developers.clear()
+	developer_selected = 0
+	var cfg := ConfigFile.new()
+	if cfg.load("user://debug_config.cfg") == OK:
+		var parsed: Variant = JSON.parse_string(str(cfg.get_value("developers", "list_json", "[]")))
+		if parsed is Array:
+			for item in parsed:
+				if item is Dictionary:
+					developers.append({"name": str(item.get("name", "")), "phone": str(item.get("phone", ""))})
+		developer_selected = int(cfg.get_value("developers", "selected", 0))
+	var ext_dev_path := _config_package_dir().path_join("config/developers.json")
+	if FileAccess.file_exists(ext_dev_path):
+		var parsed_ext: Variant = JSON.parse_string(FileAccess.get_file_as_string(ext_dev_path))
+		if parsed_ext is Array and not (parsed_ext as Array).is_empty():
+			developers.clear()
+			for item in parsed_ext:
+				if item is Dictionary:
+					developers.append({"name": str(item.get("name", "")), "phone": str(item.get("phone", ""))})
+	if developers.is_empty() and FileAccess.file_exists("res://config/developers.json"):
+		var parsed_default: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://config/developers.json"))
+		if parsed_default is Array:
+			for item in parsed_default:
+				if item is Dictionary:
+					developers.append({"name": str(item.get("name", "")), "phone": str(item.get("phone", ""))})
+		developer_selected = 0 if not developers.is_empty() else -1
+		_save_developers_config()
+	if developer_selected >= developers.size():
+		developer_selected = developers.size() - 1
+
+
+func _save_developers_config() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("developers", "list_json", JSON.stringify(developers))
+	cfg.set_value("developers", "selected", developer_selected)
+	cfg.save("user://debug_config.cfg")
+
+
+func _selected_developer_phone() -> String:
+	# "" means: no developer chosen (or placeholder phone) -> WhatsApp
+	# opens its own contact list; a real number becomes the jid extra.
+	if developer_selected < 0 or developer_selected >= developers.size():
+		return ""
+	var digits := _normalize_phone(str(developers[developer_selected].get("phone", "")))
+	return digits if digits.length() >= 9 and digits.length() <= 15 else ""
+
+
+func _refresh_recipient_option() -> void:
+	if log_recipient_option == null:
+		return
+	log_recipient_option.clear()
+	log_recipient_option.add_item(_tr("log_recipient_none"), -1)
+	for i in range(developers.size()):
+		log_recipient_option.add_item(str(developers[i].get("name", "")), i)
+	log_recipient_option.select(developer_selected + 1)
+	_fill_developer_edits()
+
+
+func _fill_developer_edits() -> void:
+	if developer_name_edit == null or developer_phone_edit == null:
+		return
+	if developer_selected >= 0 and developer_selected < developers.size():
+		developer_name_edit.text = str(developers[developer_selected].get("name", ""))
+		developer_phone_edit.text = str(developers[developer_selected].get("phone", ""))
+	else:
+		developer_name_edit.text = ""
+		developer_phone_edit.text = ""
+
+
+func _on_recipient_selected(index: int) -> void:
+	developer_selected = index - 1
+	_save_developers_config()
+	_fill_developer_edits()
+
+
+func _on_developer_save_pressed() -> void:
+	if developer_name_edit == null or developer_phone_edit == null:
+		return
+	var entry := {"name": developer_name_edit.text.strip_edges(),
+		"phone": _normalize_phone(developer_phone_edit.text)}
+	if entry["name"] == "":
+		return
+	if developer_selected >= 0 and developer_selected < developers.size():
+		developers[developer_selected] = entry
+	else:
+		developers.append(entry)
+		developer_selected = developers.size() - 1
+	_save_developers_config()
+	_refresh_recipient_option()
+	_set_status(_tr("log_recipient_saved") % str(entry["name"]))
+
+
+func _on_developer_add_pressed() -> void:
+	if developer_name_edit == null or developer_phone_edit == null:
+		return
+	var entry := {"name": developer_name_edit.text.strip_edges(),
+		"phone": _normalize_phone(developer_phone_edit.text)}
+	if entry["name"] == "":
+		developer_name_edit.grab_focus()
+		return
+	developers.append(entry)
+	developer_selected = developers.size() - 1
+	_save_developers_config()
+	_refresh_recipient_option()
+	_set_status(_tr("log_recipient_saved") % str(entry["name"]))
+
+
+func _share_log_file(file_path: String) -> bool:
+	# One unzipped text file straight into WhatsApp through the
+	# Android plugin FileProvider: ACTION_SEND, type text/plain,
+	# package com.whatsapp, jid extra only for a chosen developer.
+	# No system share sheet, no chunks, no ZIP.
+	var absolute_path := ProjectSettings.globalize_path(file_path)
+	var phone := _selected_developer_phone()
 	if Engine.has_singleton("SpeechRecognizerPlugin"):
 		var plugin: Object = Engine.get_singleton("SpeechRecognizerPlugin")
 		if plugin != null and plugin.has_method("shareFile"):
-			var shared: bool = bool(plugin.call("shareFile", absolute_path, "application/zip", _tr("log_send_whatsapp"), "Mudrets i Biznesmen log + autosave (%s)" % GAME_VERSION))
+			var shared: bool = bool(plugin.call("shareFile", absolute_path, "text/plain", _tr("log_send_whatsapp"), "Mudrets i Biznesmen log (%s)" % GAME_VERSION, phone))
 			if shared:
-				_set_status(_tr("log_bundle_opening"))
+				_set_status(_tr("log_file_opening"))
+				_logger().info("UI", "log file WhatsApp path=%s jid=%s" % [file_path, "yes" if phone != "" else "manual"])
 				return true
-	# Fallback (template export without the Android plugin, desktop):
-	# copy the ZIP to the visible Downloads folder, put its file name
-	# and path on the clipboard, and open WhatsApp with instructions.
-	var downloads_path := _copy_bundle_to_downloads(zip_path)
-	if downloads_path != "":
-		DisplayServer.clipboard_set("%s\n%s" % [zip_path.get_file(), downloads_path])
-		_set_status(_tr("log_bundle_downloads") % downloads_path)
-		_logger().info("UI", "diagnostic bundle copied to Downloads path=%s" % downloads_path)
-		OS.shell_open("https://wa.me/?text=" + (_tr("log_bundle_downloads") % zip_path.get_file()).uri_encode())
-		return false
-	DisplayServer.clipboard_set(absolute_path)
-	_set_status(_tr("log_bundle_ready") % absolute_path)
-	_logger().warning("UI", "diagnostic bundle Downloads copy failed, private path only")
-	OS.shell_open("https://wa.me/?text=" + (_tr("log_bundle_ready") % zip_path.get_file()).uri_encode())
+	# Fallback (template export without the plugin, desktop): copy the
+	# same single file to Downloads and open WhatsApp for manual attach.
+	var downloads_path := _copy_log_to_downloads(file_path)
+	var visible_path := downloads_path if downloads_path != "" else absolute_path
+	DisplayServer.clipboard_set("%s\n%s" % [file_path.get_file(), visible_path])
+	_set_status(_tr("log_file_downloads") % visible_path)
+	_logger().warning("UI", "log file plugin unavailable, Downloads copy=%s" % downloads_path)
+	OS.shell_open("https://wa.me/?text=" + (_tr("log_file_downloads") % file_path.get_file()).uri_encode())
 	return false
 
 
-func _send_diagnostic_bundle(level: int, match_paths: Array = []) -> void:
-	var bundle := _create_diagnostic_bundle(level, match_paths)
-	if not bool(bundle.get("ok", false)):
-		_set_status(_tr("log_bundle_failed"))
-		_logger().error("UI", "diagnostic bundle failed path=%s" % str(bundle.get("path", "")))
-		return
-	DisplayServer.clipboard_set(str(_logger().get_filtered_logs(level, 250000)))
-	_logger().info("UI", "diagnostic bundle WhatsApp level=%d path=%s size=%d autosave=%s" % [level, str(bundle["path"]), int(bundle["size"]), str(bool(bundle["autosave_included"]))])
-	_share_diagnostic_bundle(bundle)
+func _telemetry_ndjson(level: int) -> String:
+	# Compact NDJSON: line 1 is the schema, then one event per line.
+	# Short keys keep the WhatsApp payload small; codes are masked.
+	var lines: Array[String] = []
+	var schema := {
+		"s": "mudrets.telemetry", "v": 1, "app": GAME_VERSION,
+		"code": GAME_VERSION_CODE, "phase": phase, "level": level,
+		"delta": "t/l/c/lap carry forward, emitted only on change", "fields": {"q": "seq", "t": "time", "l": "level", "c": "category",
+			"m": "message", "j": "journal", "lap": "lap", "k": "key", "a": "args"},
+	}
+	lines.append(JSON.stringify(schema))
+	var seq := 0
+	var prev_time := ""
+	var prev_level := -1
+	var prev_category := ""
+	for entry_variant in _logger().entries:
+		var entry: Dictionary = entry_variant
+		if int(entry.get("level", 0)) < level:
+			continue
+		seq += 1
+		# Delta encoding: t/l/c are emitted only when they change;
+		# the schema line above defines this carry-forward rule.
+		var event := {"q": seq, "m": str(entry.get("message", ""))}
+		if str(entry.get("timestamp", "")) != prev_time:
+			prev_time = str(entry.get("timestamp", ""))
+			event["t"] = prev_time
+		if int(entry.get("level", 0)) != prev_level:
+			prev_level = int(entry.get("level", 0))
+			event["l"] = prev_level
+		if str(entry.get("tag", "APP")) != prev_category:
+			prev_category = str(entry.get("tag", "APP"))
+			event["c"] = prev_category
+		lines.append(JSON.stringify(event))
+	var prev_lap := -1
+	for entry_variant in log_lines:
+		var entry: Dictionary = entry_variant
+		seq += 1
+		var journal_event := {
+			"q": seq, "j": 1, "k": str(entry.get("key", "")),
+			"a": entry.get("args", []),
+			"m": _render_log_entry(entry, language, false),
+		}
+		if int(entry.get("lap", 1)) != prev_lap:
+			prev_lap = int(entry.get("lap", 1))
+			journal_event["lap"] = prev_lap
+		lines.append(JSON.stringify(journal_event))
+	return _mask_codes_in_text(str(_logger().mask_sensitive("\n".join(lines))))
 
 
-func _on_send_log_whatsapp_pressed() -> void:
+func _clean_snapshot_value(value: Variant) -> Variant:
+	if value is Dictionary:
+		var clean := {}
+		for key_variant in value.keys():
+			var key := str(key_variant)
+			var lowered := key.to_lower()
+			if lowered.contains("token") or lowered.contains("password") \
+					or lowered.contains("secret") or lowered.contains("room_code") \
+					or lowered.contains("relay") or lowered.contains("invite_link") \
+					or lowered == "ip" or lowered.ends_with("_ip"):
+				continue
+			clean[key] = _clean_snapshot_value(value[key_variant])
+		return clean
+	if value is Array:
+		var clean_array: Array = []
+		for item in value:
+			clean_array.append(_clean_snapshot_value(item))
+		return clean_array
+	if value is String:
+		return _mask_codes_in_text(str(_logger().mask_sensitive(value)))
+	return value
+
+
+func build_clean_autosave_snapshot() -> Dictionary:
+	if phase == "playing" and not test_run_active:
+		_autosave_game()
+	var data := _read_save_slot(0)
+	if data.is_empty() and phase in ["playing", "finished"] and not player_order.is_empty():
+		data = _save_game_data()
+	if data.is_empty():
+		return {"autosave": null, "note": "no autosave yet"}
+	return _clean_snapshot_value(data)
+
+
+func _write_log_file(file_name: String, payload: String) -> String:
+	DirAccess.make_dir_recursive_absolute("user://exports")
+	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
+	var path := "user://exports/mudrets-%s-%s" % [stamp, file_name]
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return ""
+	file.store_string(payload)
+	file.close()
+	_prune_log_exports(path)
+	return path
+
+
+func _send_log_package(full_package: bool) -> void:
 	if not is_developer_mode():
 		return
 	var level: int = log_level_option.selected if log_level_option != null else int(_logger().min_level)
 	_logger().set_min_level(level)
-	_send_diagnostic_bundle(level)
+	var telemetry := _telemetry_ndjson(level)
+	var payload := telemetry
+	var file_name := "telemetry.ndjson"
+	if full_package:
+		file_name = "full-package.txt"
+		payload = "[AUTOSAVE_CLEAN]\n%s\n[TELEMETRY_NDJSON]\n%s" % [
+			JSON.stringify(build_clean_autosave_snapshot()), telemetry]
+	var path := _write_log_file(file_name, payload)
+	if path == "":
+		_set_status(_tr("log_package_failed"))
+		return
+	_logger().info("UI", "log file type=%s path=%s bytes=%d" % [
+		"FULL_PACKAGE" if full_package else "LOG_ONLY", path, payload.to_utf8_buffer().size()])
+	_share_log_file(path)
+
+
+func _on_send_telemetry_pressed() -> void:
+	_send_log_package(false)
+
+
+func _on_send_full_package_pressed() -> void:
+	_send_log_package(true)
 
 
 func _network_diag_text() -> String:
@@ -2044,6 +2599,9 @@ func _on_language_selected(index: int) -> void:
 	board_layer = null
 	modal_layer = null
 	developer_layer = null
+	logs_overlay = null
+	logs_top_button = null
+	logs_test_slot = null
 	stats_tab_buttons.clear()
 	tile_labels.clear()
 	tile_detail_labels.clear()
@@ -2261,6 +2819,32 @@ func _contrast_safe(colour: Color, bg: Color, minimum: float = 4.5) -> Color:
 
 func _player_colour(colour_index: int) -> Color:
 	return ColorUtils.player_colour(colour_index, theme_name, brightness, contrast)
+
+
+func _centre_four_line_height(font_size: int) -> float:
+	# Exactly CENTRE_PANEL_LINES text lines at this font size.
+	var font := get_theme_default_font()
+	var line_height := font.get_height(font_size) if font != null else float(font_size) * 1.25
+	return ceilf(line_height * float(CENTRE_PANEL_LINES))
+
+
+func _centre_panel_card_style(bg: Color, border: Color) -> StyleBoxFlat:
+	# Centre info/mini-log cards: radius 10, margins 14/10, thin frame.
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg
+	style.border_color = border
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(10)
+	style.corner_detail = 8
+	style.anti_aliasing = true
+	style.shadow_color = Color(0, 0, 0, 0.38)
+	style.shadow_size = 6
+	style.shadow_offset = Vector2(0, 2)
+	style.content_margin_left = 14.0
+	style.content_margin_right = 14.0
+	style.content_margin_top = 10.0
+	style.content_margin_bottom = 10.0
+	return style
 
 
 func _panel_style(bg: Color, border: Color, border_width: int = 1, radius: int = 8, margin_left: float = 14.0, margin_right: float = 14.0, margin_top: float = 7.0, margin_bottom: float = 7.0) -> StyleBoxFlat:
@@ -2639,7 +3223,7 @@ func _make_adaptive_tab_row(min_height: float = 48.0):
 
 
 func _all_overlays() -> Array:
-	return [popup_overlay, settings_overlay, question_overlay, lap_event_overlay, trade_overlay, donate_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, journal_overlay, turn_card_overlay, cards_overlay, save_overlay, exit_overlay, update_overlay]
+	return [popup_overlay, settings_overlay, logs_overlay, question_overlay, lap_event_overlay, trade_overlay, donate_overlay, consultation_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, journal_overlay, turn_card_overlay, cards_overlay, save_overlay, exit_overlay, update_overlay]
 
 func _apply_theme() -> void:
 	_sync_icon_palette()
@@ -2699,7 +3283,7 @@ func _apply_theme() -> void:
 		if top_hud != null:
 			top_hud.add_theme_stylebox_override("panel", _panel_style(_theme_colour("panel"), _theme_colour("border"), 1, 8))
 		if centre_board_hub != null:
-			centre_board_hub.add_theme_stylebox_override("panel", _panel_style(_theme_colour("centre"), _theme_colour("border"), 1, 8))
+			centre_board_hub.add_theme_stylebox_override("panel", _panel_style(_theme_colour("centre"), _theme_colour("border"), 1, 8, 0.0, 0.0, 0.0, 0.0))
 	if board_bg != null:
 		board_bg.add_theme_stylebox_override("panel", _panel_style(_theme_colour("bg"), _theme_colour("accent"), 2, 6))
 	for overlay in _all_overlays():
@@ -2711,7 +3295,13 @@ func _apply_theme() -> void:
 				panel.add_theme_stylebox_override("panel", _panel_style(panel_bg, _theme_colour("border"), 1 if theme_name == "neo" else 2, _theme_radius(16)))
 	_apply_skin_chrome()
 	if centre_card_plate != null:
-		centre_card_plate.add_theme_stylebox_override("panel", _skin_style(_theme_colour("tile"), _theme_colour("accent2"), 2, 14, Color(0, 0, 0, 0.45)))
+		centre_card_plate.add_theme_stylebox_override("panel", _centre_panel_card_style(_theme_colour("tile"), _theme_colour("accent2")))
+	if centre_log_panel != null:
+		var log_bg := _theme_colour("centre")
+		log_bg.a = 0.85
+		centre_log_panel.add_theme_stylebox_override("panel", _centre_panel_card_style(log_bg, _theme_colour("border")))
+	if centre_log_view != null:
+		centre_log_view.add_theme_color_override("default_color", _theme_colour("text"))
 	if centre_tile_info_label != null:
 		centre_tile_info_label.add_theme_color_override("font_color", _readable_on(_theme_colour("tile")))
 	if action_warning_label != null:
@@ -2753,8 +3343,11 @@ func _compute_safe_insets() -> Vector4:
 	# но часы/иконки всё равно рисуются поверх — минимальный верхний отступ.
 	if OS.has_feature("android"):
 		insets.y = maxf(insets.y, 30.0)
-		insets.x = maxf(insets.x, 8.0)
-		insets.z = maxf(insets.z, 8.0)
+		insets.x = maxf(insets.x, 16.0)
+		# Right edge: landscape navigation bar / camera cutout often
+		# reports a zero safe-area inset in immersive mode, yet the
+		# system buttons still draw over the right column.
+		insets.z = maxf(insets.z, 48.0)
 	if insets.length() < 1.0:
 		return Vector4.ZERO
 	return insets
@@ -3172,7 +3765,7 @@ func _hide_blocking_overlays(force: bool = false) -> void:
 		return
 	# Полноэкранные окна перехватывают нажатия на поле. При старте/остановке
 	# тестового прогона прячем их все, чтобы клетки снова нажимались.
-	for overlay in [popup_overlay, settings_overlay, question_overlay, trade_overlay, donate_overlay, ability_overlay, chart_overlay, journal_overlay, turn_card_overlay, buy_overlay, rules_overlay, stats_overlay, save_overlay, cards_overlay]:
+	for overlay in [popup_overlay, settings_overlay, logs_overlay, question_overlay, trade_overlay, donate_overlay, consultation_overlay, ability_overlay, chart_overlay, journal_overlay, turn_card_overlay, buy_overlay, rules_overlay, stats_overlay, save_overlay, cards_overlay]:
 		if overlay != null:
 			overlay.visible = false
 	# После остановки теста следующее нажатие на клетку — новое, а не
@@ -3251,8 +3844,12 @@ func _layout_board_tiles() -> void:
 		centre_board_hub.offset_right = hub_rect.position.x + hub_rect.size.x
 		centre_board_hub.offset_bottom = hub_rect.position.y + hub_rect.size.y
 		centre_board_hub.custom_minimum_size = Vector2.ZERO
-		if centre_board_hub.get_child_count() > 0:
-			(centre_board_hub.get_child(0) as Control).size = hub_rect.size
+		if centre_content_box != null:
+			# Panels block: 72% of the inner area, never wider than 600px
+			# and never wider than the hub minus the 20px margins.
+			var avail_w := maxf(hub_rect.size.x - 40.0, 0.0)
+			var block_w := minf(minf(hub_rect.size.x * CENTRE_PANELS_WIDTH_FRACTION, CENTRE_PANELS_MAX_WIDTH), avail_w)
+			centre_content_box.custom_minimum_size = Vector2(block_w, 0)
 	var corner_indices := _corner_tile_indices()
 	for i in tile_panels.size():
 		var rect := _tile_rect(i)
@@ -3542,6 +4139,7 @@ func _build_ui() -> void:
 	_build_lap_event_overlay()
 	_build_trade_overlay()
 	_build_donate_overlay()
+	_build_consultation_overlay()
 	_build_rules_overlay()
 	_build_stats_overlay()
 	_build_buy_overlay()
@@ -3806,7 +4404,7 @@ func _build_lobby() -> void:
 	profile.add_child(name_edit)
 	profile.add_child(_make_label(_tr("name_note"), 14))
 	profile.add_child(_make_label(_tr("your_role"), 18))
-	role_option = _make_option([[_tr("role_righteous_desc"), 0], [_tr("role_businessman_desc"), 1]])
+	role_option = _make_option([[_tr("role_righteous_desc"), 0], [_tr("role_businessman_desc"), 1], [_tr("archetype_ordinary"), 2]])
 	role_option.visible = false
 	profile.add_child(role_option)
 	var role_cards := HBoxContainer.new()
@@ -3824,7 +4422,7 @@ func _build_lobby() -> void:
 	role_businessman_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	role_businessman_button.pressed.connect(func(): _select_role(1); _on_character_changed_in_lobby())
 	role_cards.add_child(role_businessman_button)
-	_select_role(1 if my_role == "businessman" else 0)
+	_select_role(1 if my_role == "businessman" else (2 if my_role == "ordinary" else 0))
 	var confession_row := HBoxContainer.new()
 	confession_row.add_theme_constant_override("separation", 10)
 	profile.add_child(confession_row)
@@ -4063,16 +4661,33 @@ func _build_game() -> void:
 	centre_board_hub = PanelContainer.new()
 	centre_board_hub.name = "CenterBoardHub"
 	centre_board_hub.clip_contents = true
-	centre_board_hub.add_theme_stylebox_override("panel", _panel_style(_theme_colour("centre"), _theme_colour("border"), 2, 14, 12.0, 12.0, 10.0, 10.0))
+	centre_board_hub.add_theme_stylebox_override("panel", _panel_style(_theme_colour("centre"), _theme_colour("border"), 2, 14, 0.0, 0.0, 0.0, 0.0))
 	centre_board_hub.z_index = 35  # хаб/журнал/предложение выше клеток периметра (z<=25)
 	board_container.add_child(centre_board_hub)  # Control parent: PanelContainer would stretch hub full-board
+	# Centre panels block: 20px outer margins inside the tile perimeter,
+	# then a CenterContainer so the block (info card, quick row, mini-log)
+	# sits strictly in the middle at max 72% of the inner area / 600px
+	# instead of stretching wall to wall like a sheet.
+	var centre_margin := MarginContainer.new()
+	centre_margin.name = "CentrePanelsMargin"
+	centre_margin.add_theme_constant_override("margin_left", 20)
+	centre_margin.add_theme_constant_override("margin_right", 20)
+	centre_margin.add_theme_constant_override("margin_top", 20)
+	centre_margin.add_theme_constant_override("margin_bottom", 20)
+	centre_margin.clip_contents = true
+	centre_board_hub.add_child(centre_margin)
+	var centre_centre := CenterContainer.new()
+	centre_centre.name = "CentrePanelsCenter"
+	centre_centre.clip_contents = true
+	centre_margin.add_child(centre_centre)
 	var centre_box := VBoxContainer.new()
 	centre_box.name = "CenterBoardHubBox"
-	centre_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	centre_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	centre_box.add_theme_constant_override("separation", 10)
-	centre_box.alignment = BoxContainer.ALIGNMENT_BEGIN
-	centre_board_hub.add_child(centre_box)
+	centre_content_box = centre_box
+	centre_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	centre_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	centre_box.add_theme_constant_override("separation", 11)
+	centre_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	centre_centre.add_child(centre_box)
 	var sidebar_box := VBoxContainer.new()
 	sidebar_box.name = "ActionAndLogBox"
 	sidebar_box.add_theme_constant_override("separation", 5)
@@ -4273,6 +4888,15 @@ func _build_game() -> void:
 	_register_top_tab(controls_load_button)
 	controls_load_button.pressed.connect(_open_save_overlay)
 	controls_row.add_child(controls_load_button)
+	logs_top_button = _make_button("", 18, false, "journal", _tr("tip_logs_category"))
+	logs_top_button.name = "LogsCategoryButton"
+	logs_top_button.set_meta("compact_top", true)
+	_style_button(logs_top_button)
+	logs_top_button.custom_minimum_size = Vector2(44, 44)
+	logs_top_button.visible = is_developer_mode()
+	_register_top_tab(logs_top_button)
+	logs_top_button.pressed.connect(_open_logs_overlay)
+	controls_row.add_child(logs_top_button)
 	controls_leave_button = _make_button("", 18, false, "exit", _tr("tip_leave"))
 	controls_leave_button.set_meta("compact_top", true)
 	_style_button(controls_leave_button)
@@ -4379,10 +5003,41 @@ func _build_game() -> void:
 	log_line_button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	log_line_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	log_line_button.pressed.connect(_open_journal_overlay)
-	log_line_button.visible = true
+	log_line_button.visible = false  # replaced by the 4-line mini-log card below
 	log_line_button.size_flags_vertical = Control.SIZE_SHRINK_END
-	log_line_button.modulate = Color(1, 1, 1, 0.82)
-	centre_box.add_child(log_line_button)
+	# Mini-log panel: fixed height of exactly 4 text lines, internal
+	# vertical scroll with autoscroll to the latest events; the panel
+	# itself never stretches or shrinks with the text.
+	centre_log_panel = PanelContainer.new()
+	centre_log_panel.name = "CentreLogPanel"
+	centre_log_panel.clip_contents = true
+	centre_log_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	centre_log_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	centre_log_panel.custom_minimum_size = Vector2(0, _centre_four_line_height(15) + 20.0)
+	var centre_log_bg := _theme_colour("centre")
+	centre_log_bg.a = 0.85
+	centre_log_panel.add_theme_stylebox_override("panel", _centre_panel_card_style(centre_log_bg, _theme_colour("border")))
+	centre_log_panel.tooltip_text = _tr("tip_open_journal")
+	centre_box.add_child(centre_log_panel)
+	centre_log_view = RichTextLabel.new()
+	centre_log_view.name = "CentreLogView"
+	centre_log_view.bbcode_enabled = true
+	centre_log_view.fit_content = false
+	centre_log_view.scroll_active = true
+	centre_log_view.scroll_following = true
+	centre_log_view.selection_enabled = false
+	centre_log_view.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	centre_log_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	centre_log_view.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	centre_log_view.custom_minimum_size = Vector2(0, _centre_four_line_height(15))
+	centre_log_view.add_theme_font_size_override("normal_font_size", 15)
+	centre_log_view.add_theme_font_size_override("bold_font_size", 15)
+	centre_log_view.add_theme_color_override("default_color", _theme_colour("text"))
+	centre_log_view.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	centre_log_view.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	_style_wide_scrollbar(centre_log_view.get_v_scroll_bar())
+	centre_log_view.gui_input.connect(_on_centre_log_gui_input)
+	centre_log_panel.add_child(centre_log_view)
 
 	var test_row := HBoxContainer.new()
 	test_row_ref = test_row
@@ -4409,7 +5064,7 @@ func _build_game() -> void:
 	quick_row.add_theme_constant_override("separation", 10)
 	quick_row.visible = true
 	centre_box.add_child(quick_row)
-	var quick_trade := _make_button(_tr("short_trade"), 17, false, "trade", _tr("tip_trade"))
+	var quick_trade := _make_button(_tr("short_trade"), 13, false, "trade", _tr("tip_trade"))
 	quick_trade.set_meta("accent_colour", "tile_business")
 	_style_button(quick_trade)
 	quick_trade.custom_minimum_size = Vector2(0, 44)
@@ -4418,7 +5073,7 @@ func _build_game() -> void:
 	quick_trade.clip_text = true
 	quick_trade.pressed.connect(_open_trade_overlay)
 	quick_row.add_child(quick_trade)
-	var quick_donate := _make_button(_tr("short_donate"), 17, false, "charity", _tr("tip_donate"))
+	var quick_donate := _make_button(_tr("short_donate"), 13, false, "charity", _tr("tip_donate"))
 	quick_donate.set_meta("accent_colour", "tile_penalty")
 	_style_button(quick_donate)
 	quick_donate.custom_minimum_size = Vector2(0, 44)
@@ -4432,14 +5087,14 @@ func _build_game() -> void:
 	quick_row2.add_theme_constant_override("separation", 6)
 	quick_row2.visible = false
 	centre_box.add_child(quick_row2)
-	var quick_cards := _make_button(_tr("short_cards"), 17, false, "briefcase", _tr("tip_cards"))
+	var quick_cards := _make_button(_tr("short_cards"), 12, false, "briefcase", _tr("tip_cards"))
 	quick_cards.custom_minimum_size = Vector2(0, 44)
 	quick_cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	quick_cards.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	quick_cards.clip_text = true
 	quick_cards.pressed.connect(_open_cards_overlay)
 	quick_row.add_child(quick_cards)
-	var quick_profession := _make_button(_tr("choose_profession"), 15, false, "professions", _tr("professions_word"))
+	var quick_profession := _make_button(_tr("professions_word"), 13, false, "professions", _tr("choose_profession"))
 	quick_profession.set_meta("accent_colour", "accent")
 	_style_button(quick_profession)
 	quick_profession.custom_minimum_size = Vector2(0, 44)
@@ -4448,8 +5103,18 @@ func _build_game() -> void:
 	quick_profession.clip_text = true
 	quick_profession.pressed.connect(_open_ability_overlay)
 	quick_row.add_child(quick_profession)
-	quick_row.move_child(quick_cards, 1)  # Обмен, Карточки, Дар, Профессия — один ряд
-	quick_action_buttons = [quick_trade, quick_cards, quick_donate, quick_profession]
+	consultation_button = _make_button(_tr("short_consult"), 12, false, "angel", _tr("tip_consult"))
+	consultation_button.name = "ConsultationButton"
+	consultation_button.set_meta("accent_colour", "accent2")
+	_style_button(consultation_button)
+	consultation_button.custom_minimum_size = Vector2(0, 44)
+	consultation_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	consultation_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	consultation_button.clip_text = true
+	consultation_button.pressed.connect(_open_consultation_overlay)
+	quick_row.add_child(consultation_button)
+	quick_row.move_child(quick_cards, 1)  # Обмен, Карточки, Дар, Профессия, Совет — один ряд
+	quick_action_buttons = [quick_trade, quick_cards, quick_donate, quick_profession, consultation_button]
 	# One Test button + lap-count selector (default 1) + visualization
 	# toggle pushbutton. YURA only, DeveloperLayer below modal layer.
 	test_button = _make_button(_tr("short_test"), 18, false, "refresh", _tr("tip_test"))
@@ -4507,17 +5172,32 @@ func _build_game() -> void:
 	centre_card_plate = action_plate.get_parent() as PanelContainer
 	if centre_card_plate != null:
 		centre_card_plate.remove_from_group("themed_plates")
-		centre_card_plate.add_theme_stylebox_override("panel", _skin_style(_theme_colour("tile"), _theme_colour("accent2"), 2, 14, Color(0, 0, 0, 0.45)))
-	action_plate.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	(action_plate.get_parent() as Control).size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		centre_card_plate.add_theme_stylebox_override("panel", _centre_panel_card_style(_theme_colour("tile"), _theme_colour("accent2")))
+		centre_card_plate.clip_contents = true
+		centre_card_plate.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	action_plate.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var centre_card_row2 := HBoxContainer.new()
 	centre_card_row2.name = "CentreCardRow"
 	centre_card_row2.add_theme_constant_override("separation", 12)
 	action_plate.add_child(centre_card_row2)
+	# Turn/tile info: fixed height of exactly 4 text lines; longer text
+	# scrolls inside instead of stretching the card and jumping the UI.
+	centre_info_scroll = ScrollContainer.new()
+	centre_info_scroll.name = "CentreInfoScroll"
+	centre_info_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	centre_info_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	centre_info_scroll.clip_contents = true
+	centre_info_scroll.custom_minimum_size = Vector2(0, _centre_four_line_height(18))
+	centre_info_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	centre_info_scroll.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_register_touch_scroll(centre_info_scroll)
+	centre_card_row2.add_child(centre_info_scroll)
 	var centre_info_box := VBoxContainer.new()
+	centre_info_box.name = "CentreInfoBox"
 	centre_info_box.add_theme_constant_override("separation", 8)
+	centre_info_box.custom_minimum_size = Vector2(0, 0)
 	centre_info_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	centre_card_row2.add_child(centre_info_box)
+	centre_info_scroll.add_child(centre_info_box)
 	centre_tile_info_label = _make_label("", 18)
 	centre_tile_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	centre_tile_info_label.clip_text = false
@@ -4623,20 +5303,12 @@ func _build_game() -> void:
 	skin_card_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	skin_card_detail.clip_text = true
 	skin_card.add_child(skin_card_detail)
-	# Adaptive board: journal lives in the centre hub; quick rows duplicate
-	# action buttons and stay hidden so the board keeps max screen area.
-	log_line_button.custom_minimum_size = Vector2(0, 30)
 	sidebar_quick_label.visible = false
-	# Centre order: card -> secondary row -> thin journal strip at bottom.
+	# Centre order: info card -> secondary row -> 4-line mini-log card.
+	# The whole block is centred by CenterContainer; no spacers, so the
+	# panels never jump when text or phases change.
 	centre_box.move_child(quick_row, centre_box.get_child_count() - 1)
-	centre_box.move_child(log_line_button, centre_box.get_child_count() - 1)
-	var hub_spacer_top := Control.new()
-	hub_spacer_top.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	centre_box.add_child(hub_spacer_top)
-	centre_box.move_child(hub_spacer_top, 2)
-	var hub_spacer_bottom := Control.new()
-	hub_spacer_bottom.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	centre_box.add_child(hub_spacer_bottom)
+	centre_box.move_child(centre_log_panel, centre_box.get_child_count() - 1)
 	apply_board_layout(board_layout_position)
 	_apply_safe_area()
 
@@ -4900,7 +5572,45 @@ func _on_send_match_logs_pressed() -> void:
 		var logs: Array = _logger().list_match_logs()  # newest first
 		if not logs.is_empty():
 			paths = [str(logs[0]["path"])]
-	_send_diagnostic_bundle(level, paths)
+	var payload := str(_logger().compile_match_report(paths, level, 500000))
+	var path := _write_log_file("match-logs.txt", payload)
+	if path == "":
+		_set_status(_tr("log_package_failed"))
+		return
+	_share_log_file(path)
+
+
+func _on_clear_old_logs_pressed() -> void:
+	if not is_developer_mode():
+		return
+	# Keep the newest match log; delete the rest plus old exports.
+	var logs: Array = _logger().list_match_logs()  # newest first
+	var old_paths: Array = []
+	for i in range(1, logs.size()):
+		old_paths.append(str(logs[i]["path"]))
+	var removed := int(_logger().delete_match_logs(old_paths))
+	_prune_log_exports("")
+	_set_status(_tr("logs_cleared") % removed)
+	_refresh_match_logs_list()
+	_refresh_current_log_view()
+
+
+func _on_copy_current_log_pressed() -> void:
+	_refresh_current_log_view()
+	DisplayServer.clipboard_set(current_log_label.text if current_log_label != null else "")
+	_set_status(_tr("logs_copy_report"))
+
+
+func _refresh_current_log_view() -> void:
+	if current_log_label == null:
+		return
+	var text := str(_logger().get_filtered_logs(0, 4000))
+	var lines := text.split("\n")
+	if lines.size() > 14:
+		lines = lines.slice(0, 14)
+	current_log_label.text = _bidi("\n".join(lines))
+	current_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	current_log_label.clip_text = true
 
 
 func _open_settings_overlay() -> void:
@@ -5133,6 +5843,10 @@ func _build_settings_overlay() -> void:
 	var load_model_button := _make_button(_tr("preset_load_own"), 19, false, "load", _tr("preset_note"))
 	load_model_button.pressed.connect(_on_load_custom_model_pressed)
 	vbox.add_child(load_model_button)
+	var unpack_config_button := _make_button(_tr("config_unpack_button"), 19, false, "save", _tr("config_unpack_button"))
+	unpack_config_button.pressed.connect(_on_unpack_config_pressed)
+	vbox.add_child(unpack_config_button)
+	vbox.add_child(_make_label(_tr("config_package_note") % _config_package_dir(), 15))
 	preset_status_label = _make_label(_tr("preset_loaded") % balance_config_source, 15)
 	vbox.add_child(preset_status_label)
 	vbox.add_child(_icon_caption("wifi", _tr("invite_links_title"), _tr("invite_whatsapp"), 30.0, 20))
@@ -5156,33 +5870,48 @@ func _build_settings_overlay() -> void:
 	# v4.3 п.6-7: журнал/диагностика — только DeveloperToolsContainer (YURA).
 	developer_tools_container = VBoxContainer.new()
 	developer_tools_container.name = "DeveloperToolsContainer"
-	developer_tools_container.add_theme_constant_override("separation", 8)
+	developer_tools_container.add_theme_constant_override("separation", 14)
 	developer_tools_container.visible = is_developer_mode()
-	vbox.add_child(developer_tools_container)
 	developer_tools_container.add_child(_icon_caption("gear", _tr("developer_tools"), _tr("developer_tools"), 30.0, 20))
-	# Test controls stay on DeveloperLayer; settings only holds log tools.
-	developer_tools_container.add_child(_make_label(_tr("log_level_title"), 19))
-	log_level_option = _make_option([["DEBUG", 0], ["INFO", 1], ["WARNING", 2], ["ERROR", 3]], 20, "table")
-	log_level_option.select(int(_logger().min_level))
-	log_level_option.item_selected.connect(func(index: int): _logger().set_min_level(index))
-	developer_tools_container.add_child(log_level_option)
-	var send_log_button := _make_button(_tr("log_send_whatsapp"), 19, true, "share", _tr("log_send_whatsapp"))
-	send_log_button.pressed.connect(_on_send_log_whatsapp_pressed)
-	developer_tools_container.add_child(send_log_button)
-	developer_tools_container.add_child(_make_label(_tr("network_diag_title"), 19))
-	network_diag_label = _make_label(_network_diag_text(), 15)
-	developer_tools_container.add_child(network_diag_label)
-	var diag_button := _make_button(_tr("network_diag_copy"), 19, false, "wifi", _tr("network_diag_title"))
-	diag_button.pressed.connect(_on_network_diag_copy_pressed)
-	developer_tools_container.add_child(diag_button)
-	developer_tools_container.add_child(_make_label(_tr("match_logs_title"), 19))
+	# Group 1 (top): local files and export - the main workflow.
+	logs_local_group = VBoxContainer.new()
+	logs_local_group.name = "LogsLocalGroup"
+	logs_local_group.add_theme_constant_override("separation", 8)
+	developer_tools_container.add_child(logs_local_group)
+	logs_local_group.add_child(_icon_caption("save", _tr("logs_group_local"), _tr("logs_group_local"), 30.0, 20))
+	var local_path_label := _make_label(_tr("logs_local_path") % [ProjectSettings.globalize_path("user://exports"), OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)], 14)
+	local_path_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	local_path_label.clip_text = true
+	logs_local_group.add_child(local_path_label)
+	logs_local_group.add_child(_make_label(_tr("current_log_title"), 19))
+	current_log_label = _make_label("", 14)
+	current_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	current_log_label.clip_text = true
+	current_log_label.custom_minimum_size = Vector2(0, 120)
+	logs_local_group.add_child(current_log_label)
+	var copy_report_button := _make_button(_tr("logs_copy_report"), 17, false, "table", _tr("logs_copy_report"))
+	copy_report_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	copy_report_button.custom_minimum_size = Vector2(0, 48)
+	copy_report_button.pressed.connect(_on_copy_current_log_pressed)
+	logs_local_group.add_child(copy_report_button)
+	var open_saves_button := _make_button(_tr("logs_open_saves"), 17, false, "save", _tr("logs_open_saves"))
+	open_saves_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	open_saves_button.custom_minimum_size = Vector2(0, 48)
+	open_saves_button.pressed.connect(_open_save_overlay)
+	logs_local_group.add_child(open_saves_button)
+	var clear_old_button := _make_button(_tr("logs_clear_old"), 17, false, "close", _tr("logs_clear_old"))
+	clear_old_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	clear_old_button.custom_minimum_size = Vector2(0, 48)
+	clear_old_button.pressed.connect(_on_clear_old_logs_pressed)
+	logs_local_group.add_child(clear_old_button)
+	logs_local_group.add_child(_make_label(_tr("match_logs_title"), 19))
 	match_logs_box = VBoxContainer.new()
 	match_logs_box.add_theme_constant_override("separation", 4)
-	developer_tools_container.add_child(match_logs_box)
+	logs_local_group.add_child(match_logs_box)
 	var match_buttons := HFlowContainer.new()
 	match_buttons.add_theme_constant_override("h_separation", 6)
 	match_buttons.add_theme_constant_override("v_separation", 4)
-	developer_tools_container.add_child(match_buttons)
+	logs_local_group.add_child(match_buttons)
 	var select_all_button := _make_button(_tr("match_logs_select_all"), 17, false, "table", _tr("match_logs_title"))
 	select_all_button.pressed.connect(func(): _set_match_log_selection(true))
 	match_buttons.add_child(select_all_button)
@@ -5192,9 +5921,81 @@ func _build_settings_overlay() -> void:
 	var delete_logs_button := _make_button(_tr("match_logs_delete"), 17, false, "close", _tr("match_logs_title"))
 	delete_logs_button.pressed.connect(_on_delete_match_logs_pressed)
 	match_buttons.add_child(delete_logs_button)
+	# Group 2 (middle): debug/test parameters; test runs slot is
+	# inserted here by _build_logs_overlay.
+	logs_debug_group = VBoxContainer.new()
+	logs_debug_group.name = "LogsDebugGroup"
+	logs_debug_group.add_theme_constant_override("separation", 8)
+	developer_tools_container.add_child(logs_debug_group)
+	logs_debug_group.add_child(_icon_caption("gear", _tr("logs_group_debug"), _tr("logs_group_debug"), 30.0, 20))
+	logs_debug_group.add_child(_make_label(_tr("log_level_title"), 19))
+	log_level_option = _make_option([["DEBUG", 0], ["INFO", 1], ["WARNING", 2], ["ERROR", 3]], 20, "table")
+	log_level_option.select(int(_logger().min_level))
+	log_level_option.item_selected.connect(func(index: int): _logger().set_min_level(index))
+	logs_debug_group.add_child(log_level_option)
+	logs_debug_group.add_child(_make_label(_tr("network_diag_title"), 19))
+	network_diag_label = _make_label(_network_diag_text(), 15)
+	network_diag_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	network_diag_label.clip_text = true
+	logs_debug_group.add_child(network_diag_label)
+	var diag_button := _make_button(_tr("network_diag_copy"), 19, false, "wifi", _tr("network_diag_title"))
+	diag_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	diag_button.pressed.connect(_on_network_diag_copy_pressed)
+	logs_debug_group.add_child(diag_button)
+	# Group 3 (bottom): WhatsApp/external sending, auxiliary only.
+	logs_whatsapp_group = VBoxContainer.new()
+	logs_whatsapp_group.name = "LogsWhatsAppGroup"
+	logs_whatsapp_group.add_theme_constant_override("separation", 8)
+	developer_tools_container.add_child(logs_whatsapp_group)
+	logs_whatsapp_group.add_child(_icon_caption("share", _tr("logs_group_whatsapp"), _tr("logs_group_whatsapp"), 30.0, 20))
+	logs_whatsapp_group.add_child(_make_label(_tr("log_recipient_title"), 19))
+	log_recipient_option = _make_option([], 19, "person")
+	log_recipient_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	log_recipient_option.custom_minimum_size = Vector2(0, 48)
+	log_recipient_option.item_selected.connect(_on_recipient_selected)
+	logs_whatsapp_group.add_child(log_recipient_option)
+	var developer_edit_row := HBoxContainer.new()
+	developer_edit_row.add_theme_constant_override("separation", 8)
+	logs_whatsapp_group.add_child(developer_edit_row)
+	developer_name_edit = _make_line_edit(_tr("log_recipient_name"))
+	developer_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	developer_name_edit.custom_minimum_size = Vector2(0, 48)
+	developer_edit_row.add_child(developer_name_edit)
+	developer_phone_edit = _make_line_edit(_tr("log_recipient_phone"))
+	developer_phone_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	developer_phone_edit.custom_minimum_size = Vector2(0, 48)
+	developer_edit_row.add_child(developer_phone_edit)
+	var developer_button_row := HBoxContainer.new()
+	developer_button_row.add_theme_constant_override("separation", 8)
+	logs_whatsapp_group.add_child(developer_button_row)
+	var developer_save_button := _make_button(_tr("short_save"), 17, false, "save", _tr("log_recipient_title"))
+	developer_save_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	developer_save_button.custom_minimum_size = Vector2(0, 48)
+	developer_save_button.pressed.connect(_on_developer_save_pressed)
+	developer_button_row.add_child(developer_save_button)
+	var developer_add_button := _make_button(_tr("log_recipient_add"), 17, false, "plus", _tr("log_recipient_title"))
+	developer_add_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	developer_add_button.custom_minimum_size = Vector2(0, 48)
+	developer_add_button.pressed.connect(_on_developer_add_pressed)
+	developer_button_row.add_child(developer_add_button)
+	_refresh_recipient_option()
+	var send_telemetry_button := _make_button(_tr("log_send_telemetry"), 18, true, "share", _tr("log_send_telemetry"))
+	send_telemetry_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	send_telemetry_button.custom_minimum_size = Vector2(0, 56)
+	send_telemetry_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	send_telemetry_button.pressed.connect(_on_send_telemetry_pressed)
+	logs_whatsapp_group.add_child(send_telemetry_button)
+	var send_full_button := _make_button(_tr("log_send_full_package"), 18, true, "share", _tr("log_send_full_package"))
+	send_full_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	send_full_button.custom_minimum_size = Vector2(0, 56)
+	send_full_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	send_full_button.pressed.connect(_on_send_full_package_pressed)
+	logs_whatsapp_group.add_child(send_full_button)
 	var send_logs_button := _make_button(_tr("match_logs_send"), 17, true, "share", _tr("match_logs_title"))
+	send_logs_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	send_logs_button.custom_minimum_size = Vector2(0, 48)
 	send_logs_button.pressed.connect(_on_send_match_logs_pressed)
-	match_buttons.add_child(send_logs_button)
+	logs_whatsapp_group.add_child(send_logs_button)
 	# п.48: текущая версия в настройках.
 	vbox.add_child(_icon_caption("info", _tr("version_label") % [GAME_VERSION, GAME_VERSION_CODE], _tr("tip_version"), 28.0, 19))
 	var update_button := _make_button(_tr("short_check_update"), 19, false, "refresh", _tr("tip_check_update"))
@@ -5205,6 +6006,81 @@ func _build_settings_overlay() -> void:
 	var close_button := _make_button(_tr("short_close"), 20, true, "close", _tr("tip_close"))
 	close_button.pressed.connect(func(): settings_overlay.visible = false)
 	outer.add_child(close_button)
+	_build_logs_overlay()
+
+
+
+func _build_logs_overlay() -> void:
+	# Top-panel Logs category (next to Save/Load): log sending,
+	# match-log history, network diagnostics and test runs in one
+	# safe-area modal. Developer-only (YURA).
+	logs_overlay = _build_overlay(Vector2(680, 640), true)
+	var outer := _overlay_vbox(logs_overlay)
+	_overlay_header(logs_overlay, outer, _tr("logs_category"), 30, "journal")
+	var vbox := _overlay_scroll(outer, 600.0)
+	logs_test_slot = VBoxContainer.new()
+	logs_test_slot.name = "LogsTestRunsSlot"
+	logs_test_slot.add_theme_constant_override("separation", 8)
+	logs_test_slot.add_child(_icon_caption("refresh", _tr("test_runs_title"), _tr("tip_test"), 30.0, 20))
+	if developer_tools_container != null:
+		vbox.add_child(developer_tools_container)
+	if logs_debug_group != null:
+		logs_debug_group.add_child(logs_test_slot)
+	var close_button := _make_button(_tr("short_close"), 20, true, "close", _tr("tip_close"))
+	close_button.pressed.connect(func(): logs_overlay.visible = false)
+	outer.add_child(close_button)
+
+
+func _move_test_row_to_logs() -> void:
+	if test_row_ref == null or logs_test_slot == null:
+		return
+	if test_row_ref.get_parent() != logs_test_slot:
+		if test_row_ref.get_parent() != null:
+			test_row_ref.get_parent().remove_child(test_row_ref)
+		logs_test_slot.add_child(test_row_ref)
+	test_row_ref.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	test_row_ref.offset_left = 0
+	test_row_ref.offset_top = 0
+	test_row_ref.offset_right = 0
+	test_row_ref.offset_bottom = 0
+	test_row_ref.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	test_row_ref.visible = is_developer_mode()
+
+
+func _move_test_row_to_board() -> void:
+	# During a run the controls return to the board (DeveloperLayer,
+	# bottom-left) so status and Stop stay reachable while it plays.
+	if test_row_ref == null:
+		return
+	_ensure_canvas_layers()
+	if test_row_ref.get_parent() != developer_layer:
+		if test_row_ref.get_parent() != null:
+			test_row_ref.get_parent().remove_child(test_row_ref)
+		developer_layer.add_child(test_row_ref)
+	test_row_ref.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	test_row_ref.offset_left = 12
+	test_row_ref.offset_top = -58
+	test_row_ref.offset_right = 620
+	test_row_ref.offset_bottom = -12
+	test_row_ref.visible = is_developer_mode()
+
+
+func _open_logs_overlay() -> void:
+	if not is_developer_mode():
+		return
+	_refresh_developer_tools()
+	_refresh_match_logs_list()
+	_refresh_recipient_option()
+	_refresh_current_log_view()
+	if network_diag_label != null:
+		network_diag_label.text = _bidi(_network_diag_text())
+	if not test_run_active:
+		_move_test_row_to_logs()
+	_apply_theme()
+	_apply_safe_area()
+	logs_overlay.visible = true
+	logs_overlay.move_to_front()
+	_refresh_test_controls()
 
 
 func _build_question_overlay() -> void:
@@ -5480,6 +6356,223 @@ func _on_donate_confirm_pressed() -> void:
 		_host_donate(1, donate_cash_amount, tile, donate_share_amount)
 	else:
 		request_donate.rpc_id(1, donate_cash_amount, tile, donate_share_amount)
+
+
+
+func _build_consultation_overlay() -> void:
+	consultation_overlay = _build_overlay(Vector2(860, 680), true)
+	var outer := _overlay_vbox(consultation_overlay)
+	_overlay_header(consultation_overlay, outer, _tr("consult_title"), 28, "angel")
+	var vbox := _overlay_scroll(outer)
+	consultation_body = _make_rich_label(19)
+	vbox.add_child(consultation_body)
+	consultation_export_status = _make_label("", 15)
+	outer.add_child(consultation_export_status)
+	var export_row := HBoxContainer.new()
+	export_row.add_theme_constant_override("separation", 10)
+	outer.add_child(export_row)
+	consultation_copy_button = _make_button(_tr("consult_copy"), 18, false, "save", _tr("tip_consult_export"))
+	consultation_copy_button.name = "AdvisorCopyButton"
+	consultation_copy_button.custom_minimum_size = Vector2(0, 52)
+	consultation_copy_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	consultation_copy_button.clip_text = true
+	consultation_copy_button.pressed.connect(_on_consultation_copy_pressed)
+	export_row.add_child(consultation_copy_button)
+	consultation_share_button = _make_button(_tr("consult_share"), 18, false, "trade", _tr("tip_consult_export"))
+	consultation_share_button.name = "AdvisorShareButton"
+	consultation_share_button.custom_minimum_size = Vector2(0, 52)
+	consultation_share_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	consultation_share_button.clip_text = true
+	consultation_share_button.pressed.connect(_on_consultation_share_pressed)
+	export_row.add_child(consultation_share_button)
+	var close := _make_button(_tr("short_close"), 21, true, "close", _tr("tip_close"))
+	close.custom_minimum_size = Vector2(0, 56)
+	close.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	close.pressed.connect(func(): consultation_overlay.visible = false)
+	outer.add_child(close)
+
+
+
+func _consultation_export_text() -> String:
+	var peer_id := _my_id()
+	if not players.has(peer_id) or consultation_cache_text == "":
+		return ""
+	if consultation_cache_lap != int(players[peer_id].get("laps", 0)):
+		return ""
+	var title := "%s · %s · %s" % [_tr("consult_title"), _player_name(peer_id), GAME_VERSION]
+	return AdvisorExporter.format_export(title, consultation_cache_text, AdvisorExporter.MAX_CHARS)
+
+
+func _on_consultation_copy_pressed() -> void:
+	var text := _consultation_export_text()
+	if text == "":
+		consultation_export_status.text = _bidi(_tr("consult_export_none"))
+		return
+	AdvisorExporter.copy_to_clipboard(text)
+	consultation_export_status.text = _bidi(_tr("consult_export_copied") % text.length())
+	_set_status(_tr("consult_export_copied") % text.length())
+
+
+func _on_consultation_share_pressed() -> void:
+	var text := _consultation_export_text()
+	if text == "":
+		consultation_export_status.text = _bidi(_tr("consult_export_none"))
+		return
+	# Clipboard first on every platform (Android/iOS/desktop), then
+	# the best share route this platform offers. Exporting never
+	# consumes a new consultation: it reuses this lap's cached text.
+	AdvisorExporter.copy_to_clipboard(text)
+	var shared := false
+	if OS.get_name() == "Android" and Engine.has_singleton("SpeechRecognizerPlugin"):
+		var plugin: Object = Engine.get_singleton("SpeechRecognizerPlugin")
+		if plugin != null and plugin.has_method("shareText"):
+			shared = bool(plugin.call("shareText", _tr("consult_title"), text))
+	if not shared and OS.get_name() in ["iOS", "Android"]:
+		# No native share sheet binding on iOS in Godot 4.3: open
+		# WhatsApp with the text; clipboard already holds a copy.
+		shared = OS.shell_open("https://wa.me/?text=" + text.uri_encode()) == OK
+	if shared:
+		consultation_export_status.text = _bidi(_tr("consult_export_shared") % text.length())
+	else:
+		consultation_export_status.text = _bidi(_tr("consult_export_fallback") % text.length())
+	_logger().info("UI", "advisor export share platform=%s chars=%d shared=%s" % [OS.get_name(), text.length(), str(shared)])
+
+
+func _consultation_score(peer_id: int) -> float:
+	if not players.has(peer_id):
+		return 0.0
+	return float(_tiebreak_value(peer_id)) / 1000.0 + float(int(players[peer_id].get("points", 0))) * 2.2 + float(int(players[peer_id].get("joy", 0))) * 1.2
+
+
+func _consultation_available(peer_id: int) -> bool:
+	return phase == "playing" and players.has(peer_id) and not bool(players[peer_id].get("is_bot", false)) and int(players[peer_id].get("consultation_lap", -1)) != int(players[peer_id].get("laps", 0))
+
+
+func _host_use_consultation(peer_id: int) -> bool:
+	# Host only marks usage once per lap; the private text is generated
+	# and shown only on the requesting device, never journalled/synced.
+	if not _consultation_available(peer_id):
+		return false
+	players[peer_id]["consultation_lap"] = int(players[peer_id].get("laps", 0))
+	if not sim_fast:
+		_logger().info("DECISION", "player=%d action=private_consultation lap=%d" % [peer_id, int(players[peer_id].get("laps", 0)) + 1])
+	_broadcast_state()
+	return true
+
+
+func _consultation_text(peer_id: int) -> String:
+	var player: Dictionary = players[peer_id]
+	var laps_done := int(player.get("laps", 0))
+	var money := int(player.get("money", 0))
+	var wisdom := int(player.get("points", 0))
+	var joy := int(player.get("joy", 0))
+	var cap := _wisdom_cap(peer_id)
+	var my_score := _consultation_score(peer_id)
+	var leader_score := my_score
+	var place := 1
+	for other_variant in player_order:
+		var other := int(other_variant)
+		var other_score := _consultation_score(other)
+		leader_score = maxf(leader_score, other_score)
+		if other != peer_id and other_score > my_score:
+			place += 1
+	var gap := maxf(leader_score - my_score, 0.0)
+	var asset_income := _asset_income_of(peer_id)
+	var expected_start := ConceptRules.BASE_SALARY + asset_income + _npc_demand_bonus_for(asset_income)
+	var abilities := _skills_text(peer_id)
+	if abilities == "":
+		abilities = _tr("consult_none")
+	var inclination_names: Array[String] = []
+	for ability in _inclinations_of(peer_id):
+		inclination_names.append(I18n.skill_name(str(ability), language, _confession_of(peer_id)))
+	var lines: Array[String] = []
+	lines.append(_tr("consult_private_note"))
+	lines.append(_tr("consult_situation") % [laps_done + 1, maxi(total_laps, 1), place, maxi(player_order.size(), 1), my_score, gap, money, _tiebreak_value(peer_id), _share_value(peer_id), _assets_of(peer_id).size(), asset_income, wisdom, cap, joy, expected_start, abilities, ", ".join(inclination_names)])
+	var risks: Array[String] = []
+	if money < 0:
+		risks.append(_tr("consult_risk_debt"))
+	if joy <= 5:
+		risks.append(_tr("consult_risk_burnout") % joy)
+	if money >= 0 and money < 3000:
+		risks.append(_tr("consult_risk_cash"))
+	if wisdom < mini(cap, 6 * (laps_done + 1)):
+		risks.append(_tr("consult_risk_wisdom"))
+	if risks.is_empty():
+		risks.append(_tr("consult_risk_none"))
+	lines.append(_tr("consult_risks") + "\n• " + "\n• ".join(risks))
+	lines.append(_tr("consult_next"))
+	if joy <= 0:
+		lines.append(_tr("consult_step_relax"))
+	elif money < 3000:
+		lines.append(_tr("consult_step_money"))
+	elif wisdom < mini(cap, 6 * (laps_done + 1)) or str(player.get("role", "")) == "sage":
+		lines.append(_tr("consult_step_study"))
+	else:
+		lines.append(_tr("consult_step_business"))
+	var nearest_tile := -1
+	var nearest_owned := 0
+	var nearest_value := 0
+	var nearest_gap := 999999999
+	for tile_index in tiles.size():
+		if str(tiles[tile_index].get("type", "")) != "enterprise":
+			continue
+		var owned := _shares_of(peer_id, tile_index)
+		var value := int(tiles[tile_index].get("value", 0))
+		if owned > 0 and owned * 2 <= value and value / 2 - owned < nearest_gap:
+			nearest_gap = value / 2 - owned
+			nearest_tile = tile_index
+			nearest_owned = owned
+			nearest_value = value
+	if nearest_tile >= 0 and money >= 3000:
+		lines.append(_tr("consult_step_majority") % [nearest_tile, nearest_owned, nearest_value])
+	else:
+		lines.append(_tr("consult_step_ability"))
+	if laps_done >= maxi(total_laps - 2, 0):
+		lines.append(_tr("consult_step_final"))
+	var wisdom_goal := mini(6, maxi(cap - wisdom, 0))
+	lines.append(_tr("consult_goals") % [wisdom_goal, gap, cap])
+	lines.append(_tr("consult_tools") % _npc_count())
+	return "\n\n".join(lines)
+
+
+func _show_consultation_text(text: String) -> void:
+	_set_parameter_text(consultation_body, text)
+	consultation_overlay.visible = true
+	_raise_overlay(consultation_overlay)
+
+
+func _open_consultation_overlay() -> void:
+	var peer_id := _my_id()
+	if phase != "playing" or not players.has(peer_id):
+		_show_consultation_text(_tr("consult_unavailable"))
+		return
+	var lap := int(players[peer_id].get("laps", 0))
+	if consultation_cache_lap == lap and consultation_cache_text != "":
+		_show_consultation_text(consultation_cache_text)
+		return
+	if not _consultation_available(peer_id):
+		_show_consultation_text(_tr("consult_used"))
+		return
+	if is_host or is_bot_game:
+		if _host_use_consultation(peer_id):
+			consultation_cache_lap = lap
+			consultation_cache_text = _consultation_text(peer_id)
+			_show_consultation_text(consultation_cache_text)
+		else:
+			_show_consultation_text(_tr("consult_used"))
+	else:
+		request_consultation.rpc_id(1)
+
+
+@rpc("authority", "reliable")
+func consultation_result(approved: bool, lap: int) -> void:
+	var peer_id := _my_id()
+	if approved and players.has(peer_id):
+		consultation_cache_lap = lap
+		consultation_cache_text = _consultation_text(peer_id)
+		_show_consultation_text(consultation_cache_text)
+	else:
+		_show_consultation_text(_tr("consult_used"))
 
 
 # ------------------------------------------------------------------ правила / статистика / покупка акций (v1.11)
@@ -6168,6 +7261,7 @@ func _stats_grouped_charts() -> void:
 		[_tr("stats_cat_donations"), absi(int(totals.get("money_donations_out", 0))), gold],
 		[_tr("stats_cat_shares_buy"), absi(int(totals.get("money_share_purchases_out", 0))), blue],
 		[_tr("stats_cat_penalties"), absi(int(totals.get("money_losses_out", 0))), red],
+		[_tr("stats_cat_relax"), absi(int(totals.get("money_relax_out", 0))), blue],
 	])
 	var ownership_rows: Array = []
 	var activity_rows: Array = []
@@ -6838,7 +7932,7 @@ func _refresh_centre_card(current_id: int) -> void:
 		centre_tile_info_label.text = _bidi(_tile_name(tile_index) + price_text)
 	centre_card_label.add_theme_color_override("font_color", _readable_on(_theme_colour("tile")))
 	if centre_card_plate != null:
-		centre_card_plate.add_theme_stylebox_override("panel", _skin_style(_theme_colour("tile"), _theme_colour("accent2"), 2, 14, Color(0, 0, 0, 0.45)))
+		centre_card_plate.add_theme_stylebox_override("panel", _centre_panel_card_style(_theme_colour("tile"), _theme_colour("accent2")))
 	if action_warning_label != null:
 		action_warning_label.add_theme_color_override("font_color", _contrast_safe(Color.html(LogHighlight.COLOUR_LOSS), _theme_colour("tile")))
 	if action_title != null and str(pending.get("kind", "")) not in ["action", "action_roll"]:
@@ -7281,7 +8375,7 @@ func _refresh_cards_overlay() -> void:
 	for card_id_variant in CARD_ORDER:
 		var card_id := str(card_id_variant)
 		var def: Dictionary = CARD_DEFS[card_id]
-		if players.has(my_id) and str(players[my_id].get("role", "")) != str(def.get("role", "")):
+		if players.has(my_id) and str(players[my_id].get("role", "")) != "ordinary" and str(players[my_id].get("role", "")) != str(def.get("role", "")):
 			continue
 		var price := _card_price(my_id, card_id)
 		var bought := _card_bought_this_lap(my_id, card_id)
@@ -7454,7 +8548,7 @@ func _refresh_ability_overlay() -> void:
 			row.add_theme_constant_override("separation", 10)
 			plate_box.add_child(row)
 			row.add_child(_make_icon(_ability_icon_kind(str(old_ability)), 36.0, _tr("tip_ability")))
-			var replace_button := _make_button(_tr("ability_replace_button") % [I18n.skill_name(str(old_ability), language), _ability_level(my_id, str(old_ability)), I18n.skill_name(ability_replace_target, language), _ability_price(ability_replace_target, 1)], 18, false, "trade", _tr("tip_ability"))
+			var replace_button := _make_button(_tr("ability_replace_button") % [I18n.skill_name(str(old_ability), language), _ability_level(my_id, str(old_ability)), I18n.skill_name(ability_replace_target, language), _ability_price(ability_replace_target, 1, my_id)], 18, false, "trade", _tr("tip_ability"))
 			replace_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			replace_button.pressed.connect(_on_ability_pressed.bind("acquire", ability_replace_target, str(old_ability)))
 			row.add_child(replace_button)
@@ -7475,15 +8569,19 @@ func _refresh_ability_overlay() -> void:
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row.add_child(label)
-		var promote_button := _make_button(_tr("ability_max") if level >= 3 else _tr("ability_promote") % [level + 1, _ability_price(ability, level + 1)], 18, level < 3, "up", _tr("tip_ability"))
-		promote_button.disabled = level >= 3 or money <= _ability_price(ability, mini(level + 1, 3)) or not learning_now.is_empty()
+		var promote_blocked := level >= 3 or not learning_now.is_empty()
+		if promote_blocked:
+			label.text += " · " + _tr("ability_limit_reached" if level >= 3 else "ability_unavailable")
+			plate_box.modulate = Color(0.55, 0.55, 0.58, 0.75)
+		var promote_button := _make_button(_tr("ability_max") if level >= 3 else _tr("ability_promote") % [level + 1, _ability_price(ability, level + 1, my_id)], 18, level < 3 and not promote_blocked, "up", _tr("tip_ability"))
+		promote_button.disabled = promote_blocked or money <= _ability_price(ability, mini(level + 1, 3), my_id)
 		promote_button.pressed.connect(_on_ability_pressed.bind("promote", ability, ""))
 		row.add_child(promote_button)
 	for ability_variant in _all_choices(my_id, track):
 		var ability := str(ability_variant)
 		var threshold := _ability_threshold(ability, track)
 		var reached := have >= threshold
-		var price := _ability_price(ability, 1)
+		var price := _ability_price(ability, 1, my_id)
 		var plate_box := _plate(ability_box)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 10)
@@ -7492,16 +8590,21 @@ func _refresh_ability_overlay() -> void:
 		var lock_text := ""
 		if not reached:
 			lock_text = " · " + (_tr("ability_locked_shares") % [threshold, _share_value(my_id)] if track == "profession" else _tr("ability_locked_points") % [threshold, have])
-		var learn_text := (" · " + (_tr("profession_learning_laps") % _profession_learning_laps(ability))) if track == "profession" else ""
-		var label := _make_label("%s%s%s\n%d / %d / %d" % [I18n.skill_name(ability, language, my_confession), lock_text, learn_text, price, _ability_price(ability, 2), _ability_price(ability, 3)], 18)
+		var learn_text := (" · " + (_tr("profession_learning_laps") % _profession_learning_laps(ability, my_id))) if track == "profession" else ""
+		var label := _make_label("%s%s%s\n%d / %d / %d" % [I18n.skill_name(ability, language, my_confession), lock_text, learn_text, price, _ability_price(ability, 2, my_id), _ability_price(ability, 3, my_id)], 18)
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row.add_child(label)
 		if not reached:
 			row.add_child(_make_icon("lock", 30.0, lock_text))
-		var buy_button := _make_button(_tr("ability_buy") % price, 18, reached, "coin", _tr("tip_ability"))
-		buy_button.disabled = not reached or money <= price or not learning_now.is_empty()
-		if owned.size() >= ABILITY_CAP:
+		var limit_reached := track == "profession" and owned.size() >= ABILITY_CAP
+		var choice_blocked := limit_reached or not learning_now.is_empty()
+		if choice_blocked:
+			label.text += "\n" + _tr("ability_limit_reached" if limit_reached else "ability_unavailable")
+			plate_box.modulate = Color(0.55, 0.55, 0.58, 0.75)
+		var buy_button := _make_button(_tr("ability_buy") % price, 18, reached and not choice_blocked, "coin", _tr("tip_ability"))
+		buy_button.disabled = choice_blocked or not reached or money <= price
+		if owned.size() >= ABILITY_CAP and track != "profession":
 			buy_button.pressed.connect(func(a := ability): ability_replace_target = a; _refresh_ability_overlay())
 		else:
 			buy_button.pressed.connect(_on_ability_pressed.bind("acquire", ability, ""))
@@ -8086,9 +9189,12 @@ func _ability_level(peer_id: int, ability: String) -> int:
 	return clampi(int(_ability_levels(peer_id).get(ability, 1)), 1, 3)
 
 
-func _ability_price(ability: String, target_level: int) -> int:
+func _ability_price(ability: String, target_level: int, peer_id: int = 0) -> int:
 	var prices: Array = ABILITY_PRICES.get(ability, [9999, 9999, 9999])
-	return int(round(float(int(prices[clampi(target_level - 1, 0, 2)])) * _cfg_float("ability_price_scale", 1.0)))
+	var price := float(int(prices[clampi(target_level - 1, 0, 2)])) * _cfg_float("ability_price_scale", 1.0)
+	if _has_inclination(peer_id, ability):
+		price *= 0.7  # inclination: 30% learning discount
+	return int(round(price))
 
 
 func _ability_fee(base_pay: int, recipient: int, ability: String) -> int:
@@ -8119,7 +9225,7 @@ func _capital_of(peer_id: int) -> int:
 
 
 func _role_name(role: String) -> String:
-	return _tr("righteous") if I18n.normalize_role(role) == "sage" else _tr("businessman")
+	return _tr("archetype_" + I18n.normalize_role(role))
 
 
 func _confession_of(peer_id: int) -> String:
@@ -8394,7 +9500,7 @@ func _tiebreak_value(peer_id: int) -> int:
 	# равенстве очков.
 	if not players.has(peer_id):
 		return 0
-	return int(players[peer_id].get("money", 0)) + _share_value(peer_id)
+	return int(players[peer_id].get("money", 0)) + _share_value(peer_id) + _asset_value_of(peer_id)
 
 
 func _shares_of(peer_id: int, tile_index: int) -> int:
@@ -9420,6 +10526,8 @@ func _employer_display_name(employer_id: int) -> String:
 		return _tr("municipality")
 	if employer_id == BANK_EMPLOYER:
 		return _tr("bank")
+	if employer_id == NPC_EMPLOYER:
+		return _tr("npc_background_name")
 	return _display_name(employer_id)
 
 
@@ -10514,6 +11622,7 @@ func _show_player_popup(peer_id: int) -> void:
 			lines.append(_tr("popup_relative") % [_relative_rank(peer_id), maxi(int(rel_stats.get("count", 1)), 1), int(round(float(rel_stats.get("mean", 0.0)))), _player_moral_rating(peer_id)])
 			var active_cards := _active_cards_text(peer_id)
 			lines.append(_tr("cards_active_line") % active_cards if active_cards != "" else _tr("cards_none"))
+			lines.append(_tr("profile_assets_line") % [_tr("profile_" + str(player.get("profile_id", "lubavitch_son"))), _role_name(str(player.get("role", "sage"))), _assets_of(peer_id).size(), _asset_income_of(peer_id), _asset_value_of(peer_id)])
 			lines.append(_tr("popup_money") % int(player.get("money", 0)))
 			lines.append(_tr("popup_shares_value") % [_share_value(peer_id), _capital_of(peer_id)])
 			lines.append(_tr("popup_lap") % [int(player.get("laps", 0)), total_laps])
@@ -10674,8 +11783,8 @@ func _read_my_name_and_role() -> void:
 	my_name = entered.substr(0, 16) if entered != "" else _tr("player_default")
 	if entered != "":
 		_remember_name(entered)
-	my_role = "sage" if role_option.get_selected_id() == 0 else "businessman"
-	my_confession = str(CONFESSIONS[clampi(confession_option.get_selected_id(), 0, CONFESSIONS.size() - 1)]) if confession_option != null else "judaism"
+	_apply_my_profile(false)
+	my_confession = str(CONFESSIONS[clampi(confession_option.get_selected_id(), 0, CONFESSIONS.size() - 1)]) if confession_option != null else my_confession
 
 
 func _sync_lobby_bots() -> void:
@@ -10697,9 +11806,8 @@ func _sync_lobby_bots() -> void:
 				businessman_count += 1
 			else:
 				righteous_count += 1
-		var bot_role := "businessman" if righteous_count >= businessman_count else "sage"
-		var bot_confession := str(CONFESSIONS[(CONFESSIONS.find(my_confession) + i + 1) % CONFESSIONS.size()])
-		_add_player(1001 + i, "Бот %d" % (i + 1), true, bot_role, bot_confession)
+		var bot_profile := CharacterProfiles.by_index(CharacterProfiles.random_index())
+		_add_player(1001 + i, "Бот %d" % (i + 1), true, str(bot_profile.get("archetype", "sage")), str(bot_profile.get("path", "judaism")), str(bot_profile.get("id", "")))
 	_broadcast_state()
 
 
@@ -10786,7 +11894,7 @@ func _on_host_pressed() -> void:
 	is_bot_game = false
 	players.clear()
 	player_order.clear()
-	_add_player(1, my_name, false, my_role, my_confession)
+	_add_player(1, my_name, false, my_role, my_confession, str(_my_profile().get("id", "")))
 	host_identity_tokens.clear()
 	disconnected_identities.clear()
 	host_identity_tokens[1] = identity_token
@@ -10873,7 +11981,7 @@ func _on_relay_status(text: String) -> void:
 		is_connected = true
 		is_connecting = false
 		connect_started_msec = 0
-		register_player.rpc_id(1, my_name, my_role, my_confession, identity_token, GAME_VERSION)
+		register_player.rpc_id(1, my_name, my_role, my_confession, identity_token, GAME_VERSION, str(_my_profile().get("id", "")))
 	if text.begins_with("mqtt_connected") or text.begins_with("waiting_for_host") or text.begins_with("host_seen") or text.begins_with("host_ready") or text.begins_with("connected"):
 		relay_broker_reached = true
 	if relay_room_code != "":
@@ -10924,7 +12032,7 @@ func _on_relay_host_pressed() -> void:
 	is_bot_game = false
 	players.clear()
 	player_order.clear()
-	_add_player(1, my_name, false, my_role, my_confession)
+	_add_player(1, my_name, false, my_role, my_confession, str(_my_profile().get("id", "")))
 	host_identity_tokens.clear()
 	disconnected_identities.clear()
 	host_identity_tokens[1] = identity_token
@@ -11015,14 +12123,11 @@ func _on_bot_pressed() -> void:
 	is_connected = false
 	players.clear()
 	player_order.clear()
-	_add_player(1, my_name, false, my_role, my_confession)
-	# Боты берут роли так, чтобы в партии были обе роли.
-	var next_role := "businessman" if my_role == "sage" else "sage"
+	_add_player(1, my_name, false, my_role, my_confession, str(_my_profile().get("id", "")))
+	# Каждый бот случайно получает профиль из пула 10 персонажей.
 	for i in bot_count:
-		# Боты выбирают конфессии разнообразно (цикл со сдвигом от игрока).
-		var bot_confession := str(CONFESSIONS[(CONFESSIONS.find(my_confession) + i + 1) % CONFESSIONS.size()])
-		_add_player(1001 + i, bot_names[i], true, next_role, bot_confession)
-		next_role = "sage" if next_role == "businessman" else "businessman"
+		var bot_profile := CharacterProfiles.by_index(CharacterProfiles.random_index())
+		_add_player(1001 + i, bot_names[i], true, str(bot_profile.get("archetype", "sage")), str(bot_profile.get("path", "judaism")), str(bot_profile.get("id", "")))
 	total_laps = laps_option.get_selected_id()
 	_begin_game()
 	_set_status(_tr("status_bot_game") % bot_count)
@@ -11145,7 +12250,7 @@ func _on_connected_to_server() -> void:
 	is_connecting = false
 	connect_started_msec = 0
 	_set_status(_tr("status_connected"))
-	register_player.rpc_id(1, my_name, my_role, my_confession, identity_token, GAME_VERSION)
+	register_player.rpc_id(1, my_name, my_role, my_confession, identity_token, GAME_VERSION, str(_my_profile().get("id", "")))
 	_refresh_ui()
 
 
@@ -11166,7 +12271,7 @@ func _on_server_disconnected() -> void:
 
 
 @rpc("any_peer", "reliable")
-func register_player(player_name: String, role: String, confession: String = "judaism", token: String = "", client_version: String = "") -> void:
+func register_player(player_name: String, role: String, confession: String = "judaism", token: String = "", client_version: String = "", profile_id: String = "") -> void:
 	if not multiplayer.is_server() or is_bot_game:
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -11196,9 +12301,9 @@ func register_player(player_name: String, role: String, confession: String = "ju
 	if not players.has(sender) and player_order.size() >= MAX_PLAYERS:
 		multiplayer.multiplayer_peer.disconnect_peer(sender)
 		return
-	var clean_role := "businessman" if role == "businessman" else "sage"
+	var clean_role := I18n.normalize_role(role)
 	var clean_confession := I18n.normalize_path(confession)
-	_add_player(sender, clean_name, false, clean_role, clean_confession)
+	_add_player(sender, clean_name, false, clean_role, clean_confession, profile_id)
 	if token != "":
 		host_identity_tokens[sender] = token
 	_log_key("joined_game", [{"name": clean_name}, {"role": clean_role}, {"confession": clean_confession}])
@@ -11283,22 +12388,67 @@ func _starting_morality_money(role: String) -> Array:
 	return ConceptRules.start_values(role)
 
 
-func _add_player(peer_id: int, player_name: String, is_bot: bool, role: String, confession: String = "judaism") -> void:
+func _random_profile_id_for_role(role: String) -> String:
+	var candidates: Array = []
+	for i in CharacterProfiles.count():
+		var profile := CharacterProfiles.by_index(i)
+		if str(profile.get("archetype", "")) == role:
+			candidates.append(str(profile.get("id", "")))
+	return str(candidates[randi_range(0, candidates.size() - 1)]) if not candidates.is_empty() else str(CharacterProfiles.by_index(CharacterProfiles.random_index()).get("id", ""))
+
+func _profile_assets_for_player(profile: Dictionary, player_slot: int) -> Array:
+	var enterprise_tiles: Array = []
+	for i in tiles.size():
+		if str(tiles[i].get("type", "")) == "enterprise":
+			enterprise_tiles.append(i)
+	var assets: Array = []
+	var profile_assets: Array = profile.get("assets", [])
+	for asset_index in profile_assets.size():
+		var asset: Dictionary = (profile_assets[asset_index] as Dictionary).duplicate(true)
+		asset["tile"] = int(enterprise_tiles[(player_slot * 3 + asset_index) % enterprise_tiles.size()]) if not enterprise_tiles.is_empty() else -1
+		assets.append(asset)
+	return assets
+
+func _assets_of(peer_id: int) -> Array:
+	if not players.has(peer_id):
+		return []
+	var assets: Variant = players[peer_id].get("assets", [])
+	return assets if assets is Array else []
+
+func _asset_income_of(peer_id: int) -> int:
+	var total := 0
+	for asset_variant in _assets_of(peer_id):
+		total += int((asset_variant as Dictionary).get("income", 0))
+	return total
+
+func _asset_value_of(peer_id: int) -> int:
+	var total := 0
+	for asset_variant in _assets_of(peer_id):
+		total += int((asset_variant as Dictionary).get("value", 0))
+	return total
+
+func _add_player(peer_id: int, player_name: String, is_bot: bool, role: String, confession: String = "judaism", profile_id: String = "") -> void:
 	role = I18n.normalize_role(role)
 	confession = I18n.normalize_path(confession)
+	if profile_id == "":
+		profile_id = _random_profile_id_for_role(role)
+	var profile := CharacterProfiles.by_id(profile_id)
+	role = str(profile.get("archetype", role))
 	if players.has(peer_id):
 		players[peer_id]["name"] = player_name
 		players[peer_id]["role"] = role
 		players[peer_id]["confession"] = confession
+		players[peer_id]["profile_id"] = profile_id
 		return
-	var start_values := _starting_morality_money(role)
 	players[peer_id] = {
 		"name": player_name,
 		"role": role,
+		"profile_id": profile_id,
+		"assets": _profile_assets_for_player(profile, player_order.size()),
 		"confession": confession,
-		"money": int(start_values[1]),
-		"points": int(start_values[0]),
-		"joy": int(start_values[2]),
+		"money": int(profile.get("cash", 0)),
+		"points": int(profile.get("wisdom", 0)),
+		"joy": 6,
 		"position": 0,
 		"laps": 0,
 		"colour_index": player_order.size(),
@@ -11319,14 +12469,14 @@ func _add_player(peer_id: int, player_name: String, is_bot: bool, role: String, 
 		"profession_choices_queued": 0,
 		"profession_learning": {},
 		"lap_net_profit": 0,
-		"peak_points": int(start_values[0]),
+		"peak_points": int(profile.get("wisdom", 0)),
 		"peak_shares": 0,
 		"cards": {},
 		"donation_lap_value": 0,
+		"consultation_lap": -1,
 		"pending_tithe_bonus": 0,
 	}
 	player_order.append(peer_id)
-
 
 # ------------------------------------------------------------------ синхронизация состояния
 
@@ -11413,6 +12563,7 @@ func sync_state(state: Dictionary) -> void:
 func _broadcast_state() -> void:
 	if is_host or is_bot_game:
 		_update_choice_queues()
+		_maybe_start_npc_calc()
 	if sim_fast:
 		return
 	if is_host and _network_active() and not is_bot_game:
@@ -11522,9 +12673,11 @@ func _log_arg_text(arg: Variant, lang: String, bbcode: bool = false) -> String:
 				return I18n.t("municipality", lang)
 			if employer_id == BANK_EMPLOYER:
 				return I18n.t("bank", lang)
+			if employer_id == NPC_EMPLOYER:
+				return I18n.t("npc_background_name", lang)
 			return _log_arg_text({"player": employer_id}, lang, bbcode)
 		if dict.has("role"):
-			return I18n.t("sage", lang) if str(dict["role"]) == "sage" else I18n.t("businessman", lang)
+			return I18n.t("archetype_" + I18n.normalize_role(str(dict["role"])), lang)
 		if dict.has("operation"):
 			return I18n.t("op_" + str(dict["operation"]), lang)
 		if dict.has("event"):
@@ -11643,9 +12796,21 @@ func _refresh_log() -> void:
 		for i in range(log_lines.size() - 1, maxi(log_lines.size() - 4, -1), -1):
 			recent.append(_render_log_entry(log_lines[i], language, false).replace("\n", " "))
 		var line_text := _tr("tab_log") + ": " + (" · ".join(recent) if not recent.is_empty() else _tr("log_empty"))
-		# Полный текст переносится по словам внутри центральной кнопки.
 		if log_line_button.text != line_text:
 			log_line_button.text = _bidi(line_text)
+	# Mini-log card: chronological (oldest -> newest) so scroll_following
+	# keeps the latest events pinned at the bottom of the 4-line panel.
+	if centre_log_view != null:
+		var mini_lines: Array[String] = ["[b]" + _bbcode_escape(_tr("tab_log")) + "[/b]"]
+		for i in range(maxi(log_lines.size() - 12, 0), log_lines.size()):
+			mini_lines.append(_render_log_entry(log_lines[i], language, true))
+		if log_lines.is_empty():
+			mini_lines.append(_bbcode_escape(_tr("log_empty")))
+		var mini_text := "\n".join(mini_lines)
+		if centre_log_view.text != mini_text:
+			centre_log_view.layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "he" else Control.LAYOUT_DIRECTION_LTR
+			centre_log_view.text = mini_text
+			call_deferred("_scroll_centre_log_bottom")
 	var max_lap := _log_max_lap()
 	if log_follow_latest:
 		log_page = max_lap
@@ -11693,6 +12858,12 @@ func _refresh_log() -> void:
 		call_deferred("_scroll_log_to_top")
 
 
+func _scroll_centre_log_bottom() -> void:
+	if centre_log_view != null and is_instance_valid(centre_log_view):
+		var bar := centre_log_view.get_v_scroll_bar()
+		bar.value = bar.max_value
+
+
 func _restore_log_scroll(value: float) -> void:
 	if log_view != null and is_instance_valid(log_view) and not log_follow_latest:
 		log_view.get_v_scroll_bar().value = value
@@ -11724,6 +12895,25 @@ func _on_log_page_pressed(delta: int) -> void:
 		log_has_new = false
 	_log_signature = ""
 	_refresh_log()
+
+
+func _on_centre_log_gui_input(event: InputEvent) -> void:
+	# Tap (press+release without drag) opens the full journal; dragging
+	# scrolls the 4-line mini-log instead.
+	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		var mb := event as InputEventMouseButton
+		if mb.pressed:
+			_centre_log_press_pos = mb.position
+		elif _centre_log_press_pos.is_finite() and mb.position.distance_to(_centre_log_press_pos) < 12.0:
+			_centre_log_press_pos = Vector2.INF
+			_open_journal_overlay()
+	elif event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed:
+			_centre_log_press_pos = touch.position
+		elif _centre_log_press_pos.is_finite() and touch.position.distance_to(_centre_log_press_pos) < 12.0:
+			_centre_log_press_pos = Vector2.INF
+			_open_journal_overlay()
 
 
 func _on_log_gui_input(event: InputEvent) -> void:
@@ -11802,7 +12992,7 @@ func _begin_game() -> void:
 	_logger().start_match_log(relay_room_code if relay_room_code != "" else ("BOT" if is_bot_game else "LOCAL"))
 	var roster: Array[String] = []
 	for pid in player_order:
-		roster.append("%d:%s/%s/%s%s" % [int(pid), str(players[pid].get("name", "?")), str(players[pid].get("role", "?")), str(players[pid].get("confession", "?")), "/bot" if bool(players[pid].get("is_bot", false)) else ""])
+		roster.append("%d:%s/%s/%s/%s%s" % [int(pid), str(players[pid].get("name", "?")), str(players[pid].get("profile_id", "?")), str(players[pid].get("role", "?")), str(players[pid].get("confession", "?")), "/bot" if bool(players[pid].get("is_bot", false)) else ""])
 	_logger().info("MATCH", "started seed=%d laps=%d players=%s" % [match_seed, total_laps, ", ".join(roster)])
 	question_decks.clear()
 	for confession in CONFESSIONS:
@@ -11817,11 +13007,15 @@ func _begin_game() -> void:
 		if str(tiles[i].get("type", "")) == "enterprise":
 			enterprise_values[str(i)] = int(tiles[i].get("value", 0))
 	_reset_game_stats()
-	for peer_id in player_order:
-		var start_values := _starting_morality_money(str(players[peer_id].get("role", "sage")))
-		players[peer_id]["money"] = int(start_values[1])
-		players[peer_id]["points"] = int(start_values[0])
-		players[peer_id]["joy"] = int(start_values[2])
+	for slot in player_order.size():
+		var peer_id := int(player_order[slot])
+		var profile := CharacterProfiles.by_id(str(players[peer_id].get("profile_id", "")))
+		players[peer_id]["role"] = str(profile.get("archetype", players[peer_id].get("role", "sage")))
+		players[peer_id]["assets"] = _profile_assets_for_player(profile, slot)
+		players[peer_id]["money"] = int(profile.get("cash", 0))
+		players[peer_id]["points"] = clampi(int(profile.get("wisdom", 0)), 0, CharacterProfiles.wisdom_cap(profile, ConceptRules.MAX_WISDOM))
+		players[peer_id]["joy"] = 6
+		_logger().info("MATCH", "profile player=%d profile=%s archetype=%s wisdom=%d cash=%d asset_income=%d lap_income=%d" % [peer_id, str(profile.get("id", "")), str(profile.get("archetype", "")), int(profile.get("wisdom", 0)), int(profile.get("cash", 0)), CharacterProfiles.asset_income(profile), CharacterProfiles.lap_income(profile, ConceptRules.BASE_SALARY)])
 		players[peer_id]["position"] = 0
 		players[peer_id]["laps"] = 0
 		players[peer_id]["left"] = false
@@ -11872,7 +13066,10 @@ func _begin_game() -> void:
 	log_follow_latest = true
 	log_has_new = false
 	_log_signature = ""
-	_log_key("game_started", [player_order.size(), total_laps, _cfg_int("start_budget", START_BUDGET)])
+	_log_key("game_started", [player_order.size(), total_laps, ConceptRules.BASE_SALARY])
+	for peer_id in player_order:
+		var assigned_profile := CharacterProfiles.by_id(str(players[peer_id].get("profile_id", "")))
+		_log_key("profile_assigned", [{"player": int(peer_id)}, {"i18n_key": "profile_" + str(assigned_profile.get("id", ""))}, {"role": str(assigned_profile.get("archetype", "sage"))}, int(assigned_profile.get("wisdom", 0)), int(assigned_profile.get("cash", 0)), CharacterProfiles.lap_income(assigned_profile, ConceptRules.BASE_SALARY)])
 	_log_key("first_turn", [{"player": _current_player_id()}])
 	_start_turn_card(_current_player_id())
 	_queue_narration("narr_turn", [{"player": _current_player_id()}], true)
@@ -11902,7 +13099,7 @@ func _add_points(peer_id: int, delta: int, source: String = "") -> void:
 		delta = 0
 	var before := int(players[peer_id].get("points", 0))
 	var points := before + delta
-	players[peer_id]["points"] = clampi(points, 0, 60)  # v0.3 morality_max
+	players[peer_id]["points"] = clampi(points, 0, _wisdom_cap(peer_id))
 	if int(players[peer_id]["points"]) != before:
 		if not sim_fast:
 			_logger().debug("ECONOMY", "player=%d wisdom: %d -> %d (delta %+d, reason %s)" % [peer_id, before, int(players[peer_id]["points"]), int(players[peer_id]["points"]) - before, source])
@@ -12008,9 +13205,13 @@ func _profession_learning(peer_id: int) -> Dictionary:
 	return learning if learning is Dictionary else {}
 
 
-func _profession_learning_laps(ability: String) -> int:
+func _profession_learning_laps(ability: String, peer_id: int = 0) -> int:
 	# One learning at a time; expensive professions take two laps.
-	return 2 if _ability_price(ability, 1) >= PROFESSION_EXPENSIVE_PRICE else 1
+	# Inclination accelerates by one lap (0 = learned immediately).
+	var laps := 2 if _ability_price(ability, 1) >= PROFESSION_EXPENSIVE_PRICE else 1
+	if _has_inclination(peer_id, ability):
+		laps = maxi(0, laps - 1)
+	return laps
 
 
 func _profession_lap_active(peer_id: int) -> bool:
@@ -12027,7 +13228,7 @@ func _study_gain_for(peer_id: int, tile_type: String, tile_index: int) -> int:
 
 
 func _study_joy_for(peer_id: int) -> int:
-	return -5 if _profession_lap_active(peer_id) else ConceptRules.ACTION_STUDY_JOY
+	return -3 if _profession_lap_active(peer_id) else ConceptRules.ACTION_STUDY_JOY
 
 
 func _host_ability(peer_id: int, action: String, ability: String, replace_ability: String = "") -> bool:
@@ -12055,7 +13256,11 @@ func _host_ability(peer_id: int, action: String, ability: String, replace_abilit
 			if target_level > 3:
 				return false
 		elif action == "acquire":
-			if ability in owned or _choice_level(peer_id, track) < _ability_threshold(ability, track):
+			if ability in owned:
+				if not sim_fast:
+					_logger().info("DECISION", "player=%d action=acquire_ability blocked reason=duplicate_profession ability=%s" % [peer_id, ability])
+				return false
+			if _choice_level(peer_id, track) < _ability_threshold(ability, track):
 				return false
 			if owned.size() >= ABILITY_CAP and replace_ability not in owned:
 				return false
@@ -12064,15 +13269,19 @@ func _host_ability(peer_id: int, action: String, ability: String, replace_abilit
 			target_level = 1
 		else:
 			return false
-		var learn_price := _ability_price(ability, target_level)
+		var learn_price := _ability_price(ability, target_level, peer_id)
 		if money <= learn_price:
 			return false
+		if not sim_fast:
+			_logger().info("DECISION", "player=%d action=acquire_ability ability=%s amount=%d mode=%s" % [peer_id, ability, learn_price, action])
 		_add_money(peer_id, -learn_price, "money_abilities_out")
-		var learn_laps := _profession_learning_laps(ability)
+		var learn_laps := _profession_learning_laps(ability, peer_id)
 		players[peer_id]["profession_learning"] = {"ability": ability, "action": action, "target_level": target_level, "laps_left": learn_laps, "total_laps": learn_laps, "replace": replace_ability, "price": learn_price}
 		players[peer_id]["profession_lap"] = int(players[peer_id].get("laps", 0))
 		_log_key("profession_learning_started", [{"player": peer_id}, {"ability": ability}, learn_laps, learn_price])
 		_queue_narration("narr_profession_learning", [{"player": peer_id}, {"ability": ability}, learn_laps])
+		if learn_laps == 0:
+			_advance_profession_learning(peer_id)  # inclination: instant
 		_update_choice_queues()
 		_broadcast_state()
 		return true
@@ -12082,13 +13291,15 @@ func _host_ability(peer_id: int, action: String, ability: String, replace_abilit
 		var level := _ability_level(peer_id, ability)
 		if level >= 3:
 			return false
-		var price := _ability_price(ability, level + 1)
+		var price := _ability_price(ability, level + 1, peer_id)
 		if money <= price:
 			return false
 		if not sim_fast:
-			_logger().debug("DECISION", "player=%d action=promote_ability ability=%s amount=%d reason=income_or_wisdom" % [peer_id, ability, price])
+			_logger().info("DECISION", "player=%d action=acquire_ability ability=%s amount=%d mode=promote" % [peer_id, ability, price])
 		_add_money(peer_id, -price, "money_abilities_out")
 		levels[ability] = level + 1
+		if _has_inclination(peer_id, ability):
+			_add_points(peer_id, 1, "inclination_learning")
 		_sim_ability_add(ability, "promoted", 1)
 		_sim_ability_add(ability, "spend", price)
 		stats["ability_promotions"] = int(stats.get("ability_promotions", 0)) + 1
@@ -12096,9 +13307,13 @@ func _host_ability(peer_id: int, action: String, ability: String, replace_abilit
 		_log_key("ability_promoted", [{"player": peer_id}, {"ability": ability}, level + 1, price])
 		_queue_narration("narr_ability_promoted", [{"player": peer_id}, {"ability": ability}, level + 1])
 	elif action == "acquire":
-		if ability in owned or _choice_level(peer_id, track) < _ability_threshold(ability, track):
+		if ability in owned:
+			if not sim_fast:
+				_logger().info("DECISION", "player=%d action=acquire_ability blocked reason=duplicate_ability ability=%s" % [peer_id, ability])
 			return false
-		var price := _ability_price(ability, 1)
+		if _choice_level(peer_id, track) < _ability_threshold(ability, track):
+			return false
+		var price := _ability_price(ability, 1, peer_id)
 		if money <= price:
 			return false
 		if owned.size() >= ABILITY_CAP:
@@ -12109,10 +13324,12 @@ func _host_ability(peer_id: int, action: String, ability: String, replace_abilit
 		elif replace_ability != "":
 			return false
 		if not sim_fast:
-			_logger().debug("DECISION", "player=%d action=acquire_ability ability=%s amount=%d reason=income_or_wisdom" % [peer_id, ability, price])
+			_logger().info("DECISION", "player=%d action=acquire_ability ability=%s amount=%d mode=acquire" % [peer_id, ability, price])
 		_add_money(peer_id, -price, "money_abilities_out")
 		owned.append(ability)
 		levels[ability] = 1
+		if _has_inclination(peer_id, ability):
+			_add_points(peer_id, 1, "inclination_learning")
 		_sim_ability_add(ability, "chosen", 1)
 		_sim_ability_add(ability, "lap_sum", int(players[peer_id].get("laps", 0)) + 1)
 		_sim_ability_add(ability, "spend", price)
@@ -12200,13 +13417,13 @@ func _bot_choose_skill(actor: int) -> String:
 	var best := ""
 	var best_score := -999999.0
 	for ability in _available_choices(actor, track):
-		if int(players[actor].get("money", 0)) <= _ability_price(str(ability), 1):
-			continue
+		if int(players[actor].get("money", 0)) - _ability_price(str(ability), 1, actor) < BotAI.CASH_RESERVE:
+			continue  # duplicate-free choices only, 3000 reserve kept
 		var holders := 0
 		for peer_id in player_order:
 			if players.has(peer_id) and ability in _abilities_of(int(peer_id)):
 				holders += 1
-		var score := float(expected.get(str(ability), 50.0)) - float(_ability_price(str(ability), 1)) - float(holders) * 1800.0 + randf_range(-300.0, 300.0)
+		var score := float(expected.get(str(ability), 50.0)) - float(_ability_price(str(ability), 1, actor)) - float(holders) * 1800.0 + randf_range(-300.0, 300.0)
 		if score > best_score:
 			best_score = score
 			best = str(ability)
@@ -12293,7 +13510,7 @@ func _bot_maybe_ability(actor: int) -> bool:
 		var level := _ability_level(actor, ability)
 		if level >= 3:
 			continue
-		var price := _ability_price(ability, level + 1)
+		var price := _ability_price(ability, level + 1, actor)
 		if money - price < reserve:
 			continue
 		var score := float(expected.get(ability, 50.0)) * 0.5 * remaining - float(price) - 900.0 + randf_range(-200.0, 200.0)
@@ -12304,9 +13521,9 @@ func _bot_maybe_ability(actor: int) -> bool:
 			best_replace = ""
 	for ability_variant in _available_choices(actor, track):
 		var ability := str(ability_variant)
-		var price := _ability_price(ability, 1)
+		var price := _ability_price(ability, 1, actor)
 		# CEO дорогой и меняет всю деловую игру: бот готов вложить почти всё.
-		var need_reserve := 1000 if ability == "CEO" else reserve
+		var need_reserve := maxi(reserve, BotAI.CASH_RESERVE)
 		if money - price < need_reserve:
 			continue
 		var holders := 0
@@ -12364,7 +13581,7 @@ func _host_roll(peer_id: int) -> void:
 		_log_lap_override = clampi(int(players[peer_id]["laps"]) + 1, 1, maxi(total_laps, 1))
 		players[peer_id]["laps"] = int(players[peer_id]["laps"]) + 1
 		_advance_profession_learning(peer_id)
-		var start_bonus := 13500 # v0.3 salary
+		var start_bonus := ConceptRules.BASE_SALARY
 		_add_money(peer_id, start_bonus, "money_start_in")
 		_add_joy(peer_id, -2, "lap_decay")  # v0.3 lap_decay
 		if not _professions_of(peer_id).is_empty():
@@ -12375,7 +13592,13 @@ func _host_roll(peer_id: int) -> void:
 			players[peer_id]["pending_tithe_bonus"] = 0
 			_add_money(peer_id, tithe_bonus, "money_tithe_bonus_in")
 		_log_key("lap_completed", [{"player": peer_id}, int(players[peer_id]["laps"]), start_bonus])
+		if not sim_fast:
+			_logger().info("ECONOMY", "player=%d salary=%d reason money_start_in lap=%d" % [peer_id, start_bonus, int(players[peer_id]["laps"])])
+		_pay_asset_income(peer_id)
 		_pay_dividends(peer_id)
+		_pay_npc_demand(peer_id)
+		_maybe_bankruptcy_crisis(peer_id)
+		_settle_negative_balance_at_start(peer_id)
 		if int(players[peer_id].get("employer", 0)) != 0:
 			players[peer_id]["contract_laps_left"] = int(players[peer_id]["contract_laps_left"]) - 1
 			if int(players[peer_id]["contract_laps_left"]) <= 0:
@@ -12394,6 +13617,113 @@ func _host_roll(peer_id: int) -> void:
 		_resolve_landing(peer_id, new_position)
 	_broadcast_state()
 
+
+func _settle_negative_balance_at_start(peer_id: int) -> void:
+	# Year-end debt settlement at START, after salary and dividends:
+	# forced share sale at a 15% urgency discount until money >= 0
+	# or all shares are sold; -2 morality for closing in the red,
+	# another -3 if still negative after selling everything.
+	if not players.has(peer_id) or int(players[peer_id].get("money", 0)) >= 0:
+		return
+	if not sim_fast:
+		_logger().info("DECISION", "player=%d action=forced_sell_shares money=%d" % [peer_id, int(players[peer_id].get("money", 0))])
+	var holdings: Array = []
+	for i in tiles.size():
+		if str(tiles[i].get("type", "")) == "enterprise" and _shares_of(peer_id, i) > 0:
+			holdings.append(i)
+	holdings.sort_custom(func(a: int, b: int) -> bool: return _share_money_value(a, _shares_of(peer_id, a)) > _share_money_value(b, _shares_of(peer_id, b)))
+	for tile_index_variant in holdings:
+		var tile_index := int(tile_index_variant)
+		if int(players[peer_id].get("money", 0)) >= 0:
+			break
+		var owned := _shares_of(peer_id, tile_index)
+		var base := maxi(_enterprise_base_value(tile_index), 1)
+		var unit_value := float(_enterprise_value(tile_index)) / float(base) * 0.85
+		if owned <= 0 or unit_value <= 0.0:
+			continue
+		var debt := -int(players[peer_id].get("money", 0))
+		var sell_nominal := mini(owned, int(ceil(float(debt) / unit_value)))
+		var proceeds := int(floor(float(_share_money_value(tile_index, sell_nominal)) * 0.85))
+		if proceeds <= 0 and sell_nominal < owned:
+			sell_nominal = owned
+			proceeds = int(floor(float(_share_money_value(tile_index, sell_nominal)) * 0.85))
+		_set_shares(peer_id, tile_index, owned - sell_nominal)
+		if proceeds > 0:
+			_add_money(peer_id, proceeds, "money_forced_share_sale_in")
+		if not sim_fast:
+			_logger().info("ECONOMY", "player=%d forced share sale tile=%d nominal=%d proceeds=%d reason money_forced_share_sale_in" % [peer_id, tile_index, sell_nominal, proceeds])
+		_log_key("forced_share_sale", [{"player": peer_id}, sell_nominal, {"tile": tile_index}, proceeds])
+	_add_points(peer_id, -2, "debt_penalty")
+	if int(players[peer_id].get("money", 0)) < 0:
+		_add_points(peer_id, -3, "default_penalty")
+	if not sim_fast:
+		_logger().info("DECISION", "player=%d action=forced_sell_shares done money=%d" % [peer_id, int(players[peer_id].get("money", 0))])
+	_update_choice_queues()
+
+
+func _pay_asset_income(peer_id: int) -> int:
+	var income := _asset_income_of(peer_id)
+	if income <= 0:
+		return 0
+	_add_money(peer_id, income, "money_asset_income_in")
+	_log_key("asset_income", [{"player": peer_id}, income])
+	if not sim_fast:
+		_logger().info("ECONOMY", "player=%d asset_income=%d assets=%d reason money_asset_income_in" % [peer_id, income, _assets_of(peer_id).size()])
+	return income
+
+func _maybe_bankruptcy_crisis(peer_id: int, forced_roll: int = 0, force: bool = false) -> bool:
+	# Crisis event once per completed lap: 15% base chance. Wisdom
+	# saving throw uses the 0..60 shield bands; failure loses one
+	# random starting enterprise asset and 2 joy. No asset: 1500 fine.
+	if not players.has(peer_id):
+		return false
+	if not force and randf() >= ConceptRules.BANKRUPTCY_BASE_CHANCE:
+		return false
+	var assets := _assets_of(peer_id).duplicate(true)
+	if assets.is_empty():
+		_add_money(peer_id, -ConceptRules.BANKRUPTCY_NO_ASSET_FINE, "money_bankruptcy_fine_out")
+		_log_key("bankruptcy_fine", [{"player": peer_id}, ConceptRules.BANKRUPTCY_NO_ASSET_FINE])
+		if not sim_fast:
+			_logger().info("ECONOMY", "player=%d bankruptcy crisis no_assets fine=%d" % [peer_id, ConceptRules.BANKRUPTCY_NO_ASSET_FINE])
+		return true
+	var roll := clampi(forced_roll, 1, 6) if forced_roll > 0 else randi_range(1, 6)
+	var wisdom := int(players[peer_id].get("points", 0))
+	if ConceptRules.bankruptcy_saved(wisdom, roll):
+		_log_key("bankruptcy_saved", [{"player": peer_id}, roll, wisdom])
+		if not sim_fast:
+			_logger().info("ECONOMY", "player=%d bankruptcy saved roll=%d wisdom=%d" % [peer_id, roll, wisdom])
+		return true
+	var lost_index := randi_range(0, assets.size() - 1)
+	var lost: Dictionary = assets[lost_index]
+	assets.remove_at(lost_index)
+	players[peer_id]["assets"] = assets
+	_add_joy(peer_id, -2, "bankruptcy")
+	_log_key("bankruptcy_lost", [{"player": peer_id}, roll, wisdom, {"tile": int(lost.get("tile", 0))}, int(lost.get("income", 0))])
+	if not sim_fast:
+		_logger().info("ECONOMY", "player=%d bankruptcy lost tile=%d income=%d value=%d roll=%d wisdom=%d joy_delta=-2" % [peer_id, int(lost.get("tile", -1)), int(lost.get("income", 0)), int(lost.get("value", 0)), roll, wisdom])
+	_update_choice_queues()
+	return true
+
+func _maybe_spiritual_negative(peer_id: int, tile_index: int, force: bool = false) -> bool:
+	if not players.has(peer_id):
+		return false
+	if not force and randf() >= ConceptRules.SPIRITUAL_NEGATIVE_CHANCE:
+		return false
+	var variants := ["doubts", "pride", "focus", "donation"]
+	var variant := str(variants[randi_range(0, variants.size() - 1)])
+	if variant == "donation":
+		_add_money(peer_id, -ConceptRules.SPIRITUAL_NEGATIVE_DONATION, "money_spiritual_donation_out")
+		_log_key("spiritual_negative_donation_log", [{"i18n_key": "spiritual_negative_donation"}, {"player": peer_id}, ConceptRules.SPIRITUAL_NEGATIVE_DONATION])
+		if not sim_fast:
+			_logger().info("ECONOMY", "player=%d spiritual_negative=%s tile=%d donation=%d" % [peer_id, variant, tile_index, ConceptRules.SPIRITUAL_NEGATIVE_DONATION])
+		return true
+	var wisdom_loss := randi_range(1, 2)
+	_add_points(peer_id, -wisdom_loss, "spiritual_negative")
+	_add_joy(peer_id, -1, "spiritual_negative")
+	_log_key("spiritual_negative", [{"i18n_key": "spiritual_negative_" + variant}, {"player": peer_id}, wisdom_loss])
+	if not sim_fast:
+		_logger().info("ECONOMY", "player=%d spiritual_negative=%s tile=%d wisdom_delta=%d joy_delta=-1 wisdom=%d" % [peer_id, variant, tile_index, -wisdom_loss, int(players[peer_id].get("points", 0))])
+	return true
 
 func _pay_dividends(peer_id: int) -> int:
 	var rate := 2600.0 / 18000.0  # v0.3 asset_yield/asset_cost
@@ -12415,6 +13745,8 @@ func _pay_dividends(peer_id: int) -> int:
 		_banker_commission(peer_id, dividend, "dividends")
 		stats["dividends"] = int(stats["dividends"]) + dividend
 		_log_key("dividends", [{"player": peer_id}, dividend, "%.1f" % (rate * 100.0), _share_value(peer_id)])
+		if not sim_fast:
+			_logger().info("ECONOMY", "player=%d dividends=%d rate=%.4f share_value=%d reason money_dividends_in" % [peer_id, dividend, rate, _share_value(peer_id)])
 	_update_choice_queues()
 	return dividend
 
@@ -12436,6 +13768,7 @@ func _resolve_landing(peer_id: int, tile_index: int) -> void:
 				pending["insider_counter_roll"] = randf_range(0.55, 0.95)
 			_log_key("enterprise_choice", [{"player": peer_id}, {"tile": tile_index}, _enterprise_value(tile_index), int(tile["stake"])])
 		"mitzvah", "start":
+			_maybe_spiritual_negative(peer_id, tile_index)
 			pending = {"kind": "action", "actor": peer_id, "tile": tile_index}
 			_log_key("mitzvah_only_tile", [{"player": peer_id}, {"tile": tile_index}])
 		"loss":
@@ -12462,6 +13795,8 @@ func _penalty_recipient(payer: int, required: String) -> Dictionary:
 		if players.has(other) and not bool(players[other].get("left", false)) and required in _professions_of(other):
 			holders.append(other)
 	if holders.is_empty():
+		if _npc_service_available(required):
+			return {"recipient": NPC_EMPLOYER, "reason": "npc", "holders": holders}
 		return {"recipient": BANK_EMPLOYER, "reason": "bank", "holders": holders}
 	if holders.size() == 1 and int(holders[0]) == payer:
 		return {"recipient": payer, "reason": "self", "holders": holders}
@@ -12590,8 +13925,12 @@ func _pay_service_holder(payer: int, tile_index: int, required: String, pay: int
 		recipient = owner
 		reason = "owner"
 	elif holders.is_empty():
-		recipient = BANK_EMPLOYER
-		reason = "bank"
+		if _npc_service_available(required):
+			recipient = NPC_EMPLOYER
+			reason = "npc"
+		else:
+			recipient = BANK_EMPLOYER
+			reason = "bank"
 	elif holders.size() == 1 and int(holders[0]) == payer:
 		recipient = payer
 		reason = "self"
@@ -12648,11 +13987,16 @@ func _pay_service_holder(payer: int, tile_index: int, required: String, pay: int
 	stats["event_owner_share_total"] = int(stats.get("event_owner_share_total", 0)) + (owner_amount if owner > 0 and owner != payer else 0)
 	stats["event_performer_share_total"] = int(stats.get("event_performer_share_total", 0)) + (performer_amount if recipient > 0 and recipient != payer else 0)
 	stats["event_bank_share_total"] = int(stats.get("event_bank_share_total", 0)) + bank_amount
+	if recipient == NPC_EMPLOYER and performer_amount > 0:
+		stats["npc_service_total"] = int(stats.get("npc_service_total", 0)) + performer_amount
+		stats["npc_service_count"] = int(stats.get("npc_service_count", 0)) + 1
+		if not sim_fast:
+			_logger().info("ECONOMY", "npc service required=%s amount=%d npc_count=%d" % [required, performer_amount, _npc_count()])
 	var split_suffix: Dictionary = {"template": "", "args": []}
 	if not (owner > 0 and owner == recipient):
 		split_suffix = {"template": "event_split_suffix", "args": [
 			{"player": owner} if owner > 0 else {"employer": MUNICIPALITY}, owner_amount,
-			{"player": recipient} if recipient > 0 else {"employer": MUNICIPALITY}, performer_amount]}
+			{"player": recipient} if recipient > 0 else {"employer": recipient if recipient == NPC_EMPLOYER else MUNICIPALITY}, performer_amount]}
 	return {"recipient": recipient, "reason": reason, "holders": holders, "pay": actual_pay,
 		"level": _ability_level(recipient, required) if recipient > 0 else 1,
 		"owner": owner, "owner_amount": owner_amount, "performer_amount": performer_amount,
@@ -12694,7 +14038,7 @@ func _resolve_mitzvah_event(peer_id: int, tile_index: int, resume_action: bool =
 		_add_points(peer_id, holder_points, "performer")
 		text_key = "event_self"
 		text_args = [event_arg, {"tile": tile_index}, {"ability": skill}, event_points, contract_suffix]
-	elif recipient == BANK_EMPLOYER:
+	elif recipient == BANK_EMPLOYER or recipient == NPC_EMPLOYER:
 		stats["event_payments"] = int(stats["event_payments"]) + pay
 		stats["event_to_players"] = int(stats["event_to_players"]) + int(payment.get("to_players", 0))
 		text_key = "event_bank"
@@ -12747,7 +14091,7 @@ func _resolve_profession_event(peer_id: int, tile_index: int, resume_business: b
 		_add_points(peer_id, holder_points, "performer")
 		text_key = "service_self"
 		text_args = [{"service_event": tile_index, "confession": _confession_of(peer_id)}, {"tile": tile_index}, {"ability": profession}, service_points, contract_suffix]
-	elif recipient == BANK_EMPLOYER:
+	elif recipient == BANK_EMPLOYER or recipient == NPC_EMPLOYER:
 		stats["profession_payments"] = int(stats.get("profession_payments", 0)) + pay
 		stats["profession_to_players"] = int(stats.get("profession_to_players", 0)) + int(payment.get("to_players", 0))
 		text_key = "service_bank"
@@ -12792,7 +14136,7 @@ func _player_moral_rating(peer_id: int) -> int:
 	# все равны — решает только роль.
 	if not players.has(peer_id):
 		return 0
-	var role_adj := 25 if str(players[peer_id].get("role", "sage")) == "sage" else -25
+	var role_adj := 25 if str(players[peer_id].get("role", "sage")) == "sage" else (-25 if str(players[peer_id].get("role", "")) == "businessman" else 0)
 	var points_part := clampf(_relative_z(peer_id) * 30.0, -75.0, 75.0)
 	return clampi(int(round(float(role_adj) + points_part)), -100, 100)
 
@@ -13107,7 +14451,7 @@ func _host_choose_action(peer_id: int, choice: String) -> void:
 			money_delta = -int(relax[0])
 			joy_delta = int(relax[1])
 			if money_delta != 0:
-				_add_money(peer_id, money_delta, "money_events_out")
+				_add_money(peer_id, money_delta, "money_relax_out")
 	_add_joy(peer_id, joy_delta, "action_" + choice)
 	last_action_result = {"actor": peer_id, "key": "post_landing_action", "args": [{"player": peer_id}, {"action_choice": choice}, {"tile": tile_index}, money_delta, morality_delta, joy_delta]}
 	if not sim_fast:
@@ -13137,7 +14481,10 @@ func _host_action_roll(peer_id: int, forced_roll: int = 0) -> void:
 	last_business_pct = 0
 	last_business_shown = false
 	if money_delta != 0:
-		_add_money(peer_id, money_delta, "money_business_in" if money_delta > 0 else "money_business_out")
+		var money_category := "money_business_in" if money_delta > 0 else "money_business_out"
+		if choice == "relax":
+			money_category = "money_relax_out" if money_delta < 0 else "money_business_in"
+		_add_money(peer_id, money_delta, money_category)
 	if morality_delta != 0:
 		_add_mitzvah_points(peer_id, morality_delta, "action_roll")
 	_add_joy(peer_id, joy_delta, "action_roll_" + choice)
@@ -13435,7 +14782,7 @@ func _apply_lap_event(peer_id: int, event: Dictionary, accept: bool) -> void:
 	var choice: Dictionary = event.get("choice", {})
 	if not choice.is_empty():
 		effects = choice.get("accept" if accept else "decline", {}).get("effects", {})
-	var result := LapEventManager.apply_effects(int(players[peer_id].get("money", 0)), int(players[peer_id].get("points", 0)), int(players[peer_id].get("joy", 0)), effects)
+	var result := LapEventManager.apply_effects(int(players[peer_id].get("money", 0)), int(players[peer_id].get("points", 0)), int(players[peer_id].get("joy", 0)), effects, _wisdom_cap(peer_id))
 	players[peer_id]["money"] = int(result["money"])
 	players[peer_id]["points"] = int(result["morality"])
 	players[peer_id]["joy"] = int(result["joy"])
@@ -13692,7 +15039,9 @@ func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -
 		return false
 	if int(players[peer_id].get("laps", 0)) >= maxi(total_laps - 1, 0):
 		return false  # v4.0: на последнем круге пожертвования запрещены
-	if cash > int(players[peer_id].get("money", 0)):
+	if int(players[peer_id].get("money", 0)) <= 0 or cash > int(players[peer_id].get("money", 0)):
+		if not sim_fast:
+			_logger().info("DECISION", "player=%d action=donate blocked reason=negative_balance cash=%d money=%d" % [peer_id, cash, int(players[peer_id].get("money", 0))])
 		return false
 	var share_value := 0
 	if share_amount > 0:
@@ -13705,6 +15054,8 @@ func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -
 		_logger().debug("DECISION", "player=%d action=donate amount=%d reason=%s" % [peer_id, cash + share_value, "high_cash_reserve" if int(players[peer_id].get("money", 0)) > 1200 else "wisdom_gain"])
 	var total_value := cash + share_value
 	if int(players[peer_id].get("donation_lap_value", 0)) >= 2000:
+		if not sim_fast:
+			_logger().info("DECISION", "player=%d action=donate blocked reason=duplicate_donate_lap lap_value=%d" % [peer_id, int(players[peer_id].get("donation_lap_value", 0))])
 		return false  # v0.3: one moral unit per lap (anti-arbitrage vs scoring)
 	var points_value := total_value
 	var points_gain := 2 if total_value >= 2000 else 0
@@ -13980,6 +15331,10 @@ func _finish_game() -> void:
 			"confession": _confession_of(int(peer_id)),
 			"money": int(players[peer_id].get("money", 0)),
 			"shares": _share_value(int(peer_id)),
+			"profile_id": str(players[peer_id].get("profile_id", "")),
+			"assets": _assets_of(int(peer_id)).duplicate(true),
+			"asset_income": _asset_income_of(int(peer_id)),
+			"asset_value": _asset_value_of(int(peer_id)),
 			"points": int(players[peer_id].get("points", 0)),
 			"skills": _skills_of(int(peer_id)),
 			"professions": _professions_of(int(peer_id)),
@@ -14303,6 +15658,15 @@ func request_donate(cash: int, tile_index: int, share_amount: int) -> void:
 
 
 @rpc("any_peer", "reliable")
+func request_consultation() -> void:
+	if is_host and not test_run_active:
+		var sender := multiplayer.get_remote_sender_id()
+		var approved := _host_use_consultation(sender)
+		var lap := int(players[sender].get("laps", 0)) if players.has(sender) else -1
+		consultation_result.rpc_id(sender, approved, lap)
+
+
+@rpc("any_peer", "reliable")
 func request_buy_card(card_id: String) -> void:
 	if multiplayer.is_server() and not is_bot_game and not test_run_active:
 		_host_buy_card(multiplayer.get_remote_sender_id(), card_id)
@@ -14332,6 +15696,7 @@ func _on_test_run_pressed(target_laps: int = 0) -> void:
 
 func _on_test_stop_pressed() -> void:
 	# Внутренние вызовы (конец игры/симуляции) не блокируем: стоп безопасен.
+	sim_stop_requested = true
 	if test_run_active and (is_bot_game or is_host):
 		_finish_test_run("test_stopped_manual", [])
 
@@ -14352,11 +15717,13 @@ func _start_test_run(run_async: bool, target_laps: int = 1) -> void:
 	if test_run_included.is_empty():
 		return
 	test_run_active = true
+	sim_stop_requested = false
 	test_run_target_laps = maxi(target_laps, 1)
 	test_run_steps = 0
 	test_run_generation += 1
 	bot_generation += 1
 	bot_turn_running = false
+	_move_test_row_to_board()
 	_hide_blocking_overlays(true)  # явный старт теста пользователем
 	_log_key("test_started", [test_run_target_laps])
 	_queue_narration("narr_test_start", [], true, true)
@@ -14374,10 +15741,12 @@ func _run_test_driver(generation: int) -> void:
 			if _test_run_step_and_check():
 				break
 		else:
-			# Fast run: batch steps, yield a frame so Stop stays responsive.
+			# Fast run: time-sliced batches (~250 ms), then yield a
+			# frame so the UI and Stop stay responsive.
 			var finished := false
-			for i in 40:
-				if not test_run_active or generation != test_run_generation or phase != "playing":
+			var slice_start := Time.get_ticks_msec()
+			while Time.get_ticks_msec() - slice_start < 250:
+				if sim_stop_requested or not test_run_active or generation != test_run_generation or phase != "playing":
 					finished = true
 					break
 				if _test_run_step_and_check():
@@ -14525,6 +15894,8 @@ func _perform_random_step() -> void:
 func _random_donate(actor: int) -> bool:
 	# Случайное допустимое пожертвование для тестового прогона.
 	var money := int(players[actor].get("money", 0))
+	if money <= 0:
+		return false
 	var share_tiles: Array = []
 	for i in tiles.size():
 		if str(tiles[i].get("type", "")) == "enterprise" and _shares_of(actor, i) >= 5000:
@@ -14582,6 +15953,8 @@ func _bot_maybe_donate(actor: int) -> bool:
 		return false
 	var player: Dictionary = players[actor]
 	var money := int(player.get("money", 0))
+	if money <= 2000:
+		return false
 	var laps_done := int(player.get("laps", 0))
 	var laps_left := total_laps - laps_done
 	var final_phase := laps_done >= total_laps or (laps_left <= 1 and has_rolled)
@@ -14601,7 +15974,7 @@ func _bot_maybe_donate(actor: int) -> bool:
 		if _choice_level(actor, "spiritual") < _ability_threshold(str(ability), "spiritual"):
 			next_skill_threshold = mini(next_skill_threshold, _ability_threshold(str(ability), "spiritual"))
 	# v0.3: one 2000 moral unit/lap; score gain 3-4*2.2+3*1.2 > 2 capital.
-	if int(player.get("donation_lap_value", 0)) < 2000 and money > 18000:
+	if int(player.get("donation_lap_value", 0)) < 2000 and money > 18000 and money - 2000 >= BotAI.CASH_RESERVE:
 		if _host_donate(actor, 2000, -1, 0):
 			return true
 	return false  # v0.3 capital is score: no excess/share dumping
@@ -14629,7 +16002,7 @@ func _bot_maybe_trade(actor: int) -> bool:
 				continue
 			var amount := mini(theirs, 200)
 			var cash := int(round(float(_share_money_value(i, amount)) * 1.1 / 10.0)) * 10
-			if int(players[actor].get("money", 0)) < cash + 200:
+			if int(players[actor].get("money", 0)) < cash + BotAI.CASH_RESERVE:
 				continue
 			if _trade_is_valid(actor, peer_id, -1, 0, i, amount, cash):
 				_host_propose_trade(actor, peer_id, -1, 0, i, amount, cash)
@@ -14710,7 +16083,10 @@ func _perform_bot_step(actor: int) -> void:
 			var pending_tile := int(pending.get("tile", -1))
 			var tile_type := str(tiles[pending_tile].get("type", "")) if pending_tile >= 0 else ""
 			var spiritual := tile_type in ["mitzvah", "start"] or pending_tile in ConceptRules.STUDY_TILES
-			_host_choose_action(actor, BotAI.post_landing_choice(int(player.get("joy", 0)), str(player.get("role", "sage")), tile_type, spiritual))
+			var bot_choice := BotAI.post_landing_choice(int(player.get("joy", 0)), str(player.get("role", "sage")), tile_type, spiritual)
+			if not sim_fast:
+				_logger().info("DECISION", "player=%d action=%s reason=%s joy=%d money=%d tile_type=%s" % [actor, bot_choice, BotAI.post_landing_reason(int(player.get("joy", 0)), tile_type, spiritual), int(player.get("joy", 0)), int(player.get("money", 0)), tile_type])
+			_host_choose_action(actor, bot_choice)
 		"action_roll":
 			if _pending_actor() != actor:
 				return
@@ -15781,7 +17157,7 @@ func _run_bot_self_test() -> void:
 	panel_ok = panel_ok and players_tabs.get_child_count() == 4 and players_box.get_child_count() == 1
 	panel_ok = panel_ok and (not right_sidebar.visible or players_tabs.get_global_rect().position.y < players_scroll.get_global_rect().position.y)
 	panel_ok = panel_ok and main_layout != null and main_layout.get_child_count() == 1 and not right_sidebar.visible
-	panel_ok = panel_ok and log_line_button.is_visible_in_tree()
+	panel_ok = panel_ok and centre_log_panel != null and centre_log_panel.is_visible_in_tree()
 	for tile_i in tiles.size():
 		panel_ok = panel_ok and tile_panels[tile_i].mouse_filter == Control.MOUSE_FILTER_STOP
 	ok = ok and panel_ok
@@ -16647,8 +18023,8 @@ func _run_bot_self_test() -> void:
 	# v1.19 п.23–28.
 	var v119_ok := true
 	# 23: случайный персонаж выбран в лобби и меняется игроком.
-	v119_ok = v119_ok and my_role in ["sage", "businessman"] and my_confession in CONFESSIONS
-	v119_ok = v119_ok and role_option.selected == (1 if my_role == "businessman" else 0)
+	v119_ok = v119_ok and my_role in ["sage", "ordinary", "businessman"] and my_confession in CONFESSIONS
+	v119_ok = v119_ok and role_option.selected == (1 if my_role == "businessman" else (2 if my_role == "ordinary" else 0))
 	v119_ok = v119_ok and confession_option.selected == CONFESSIONS.find(my_confession)
 	# 26: раскладка 20/10/10, без соседей одного типа, цвета по типу.
 	var v119_counts := {}
@@ -16896,10 +18272,15 @@ func _run_bot_self_test() -> void:
 	phase = "playing"
 	_log_key("dice_move", [{"player": 1}, 3, {"tile": 21}])
 	_refresh_log()
-	v121_ok = v121_ok and log_line_button != null and log_line_button.visible
-	v121_ok = v121_ok and log_line_button.custom_minimum_size.y <= 160.0
-	v121_ok = v121_ok and log_line_button.text.contains(_tr("tab_log"))
-	v121_ok = v121_ok and not log_line_button.text.contains("\n")
+	v121_ok = v121_ok and centre_log_panel != null and centre_log_panel.visible
+	v121_ok = v121_ok and centre_log_view != null and not centre_log_view.fit_content
+	v121_ok = v121_ok and centre_log_view.scroll_active and centre_log_view.scroll_following
+	v121_ok = v121_ok and absf(centre_log_view.custom_minimum_size.y - _centre_four_line_height(15)) < 1.0
+	v121_ok = v121_ok and absf(centre_log_panel.custom_minimum_size.y - (_centre_four_line_height(15) + 20.0)) < 1.0
+	v121_ok = v121_ok and centre_log_view.text.contains(_tr("tab_log"))
+	v121_ok = v121_ok and centre_info_scroll != null and centre_info_scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED
+	v121_ok = v121_ok and absf(centre_info_scroll.custom_minimum_size.y - _centre_four_line_height(18)) < 1.0
+	v121_ok = v121_ok and centre_content_box != null and centre_content_box.custom_minimum_size.x <= CENTRE_PANELS_MAX_WIDTH + 1.0
 	_open_journal_overlay()
 	v121_ok = v121_ok and journal_overlay.visible and log_view.is_inside_tree()
 	v121_ok = v121_ok and log_page_label.text.contains(str(_log_max_lap()))
@@ -17619,7 +19000,7 @@ func _run_bot_self_test() -> void:
 	# v2.0 MAJOR: версия, контрпредложение, интернет-код, озвучка,
 	# золотые иконки, групповая статистика, конфессии везде.
 	var v200_ok := true
-	v200_ok = v200_ok and GAME_VERSION == "5.0.0" and GAME_VERSION_CODE == 55
+	v200_ok = v200_ok and GAME_VERSION == "5.0.6" and GAME_VERSION_CODE == 61
 	v200_ok = v200_ok and _version_compatible("5.0") and _version_compatible("5.0.0") and not _version_compatible("4.7")
 	v200_ok = v200_ok and not _version_compatible("3.0") and not _version_compatible("2.1") and not _version_compatible("4.2") and not _version_compatible("")
 	v200_ok = v200_ok and _parse_host_code("example.ddns.net:7777") == ["example.ddns.net", 7777]
@@ -17703,7 +19084,7 @@ func _run_bot_self_test() -> void:
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
-	var v300_ok := GAME_VERSION == "5.0.0" and GAME_VERSION_CODE == 55
+	var v300_ok := GAME_VERSION == "5.0.6" and GAME_VERSION_CODE == 61
 	v300_ok = v300_ok and _is_relay_code("ABCD2345") and _is_relay_code("abcd-2345") and not _is_relay_code("ABC234") and not _is_relay_code("192.168.1.20") and not _is_relay_code("host.example:7777")
 	v300_ok = v300_ok and relay_host_button != null and _cfg_int("penalty_tile_max", 0) == 4025 and absf(_cfg_float("business_loss_cap_share_of_33pct", 0.0) - 0.2) < 0.001
 	for tile300 in tiles:
@@ -17733,8 +19114,8 @@ func _run_bot_self_test() -> void:
 	var start_r := _starting_morality_money("sage")
 	var start_b := _starting_morality_money("businessman")
 	# Concept update: unequal starts (morality, ILS money, joy).
-	v400_ok = v400_ok and int(start_r[0]) == 18 and int(start_r[1]) == 14000 and int(start_r[2]) == 6
-	v400_ok = v400_ok and int(start_b[0]) == 4 and int(start_b[1]) == 42000 and int(start_b[2]) == 6
+	v400_ok = v400_ok and int(start_r[0]) == 30 and int(start_r[1]) == 2000 and int(start_r[2]) == 6
+	v400_ok = v400_ok and int(start_b[0]) == 0 and int(start_b[1]) == 5000 and int(start_b[2]) == 6
 	# Joy: clamp -50..100, negative blocks leisure/study, business coeff.
 	v400_ok = v400_ok and ConceptRules.clamp_joy(-999) == -50 and ConceptRules.clamp_joy(999) == 100
 	v400_ok = v400_ok and ConceptRules.joy_block_reason(-1, 15) == "joy_block_leisure" and ConceptRules.joy_block_reason(-1, 1) == "joy_block_study" and ConceptRules.joy_block_reason(0, 15) == ""
@@ -17746,7 +19127,7 @@ func _run_bot_self_test() -> void:
 	var economy := _read_json_dict("res://economy_presets.json")
 	var israel: Dictionary = (economy.get("presets", {}) as Dictionary).get("israel_ils", {})
 	v400_ok = v400_ok and str(economy.get("default", "")) == "israel_ils" and str(israel.get("symbol", "")) == "₪"
-	v400_ok = v400_ok and int(israel.get("salary_min", 0)) == 13500 and int(israel.get("salary_max", 0)) == 13500
+	v400_ok = v400_ok and int(israel.get("salary_min", 0)) == 8500 and int(israel.get("salary_max", 0)) == 8500
 	v400_ok = v400_ok and ConceptRules.format_money(80000) == "80 000 ₪" and ConceptRules.format_money(-5000) == "-5 000 ₪"
 	for tile_i in tiles.size():
 		if str(tiles[tile_i].get("type", "")) == "enterprise":
@@ -17787,7 +19168,7 @@ func _run_bot_self_test() -> void:
 	# v4.1 п.3-10: панель, пресеты, пай профессий, журнал, вкладки,
 	# приглашение, ответ вопроса, статистика саб-табами.
 	var v410_ok := true
-	v410_ok = v410_ok and GAME_VERSION == "5.0.0" and GAME_VERSION_CODE == 55
+	v410_ok = v410_ok and GAME_VERSION == "5.0.6" and GAME_VERSION_CODE == 61
 	for preset_id in ["optimistic", "random", "apocalypse"]:
 		v410_ok = v410_ok and not _read_json_dict("res://presets/%s.json" % preset_id).is_empty()
 	_on_preset_selected(1)
@@ -17873,7 +19254,7 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# v4.3 п.3-7: Мудрец/пути/tr_path, layout, ключ комнаты, журнал, YURA.
-	var v430_ok := GAME_VERSION == "5.0.0" and GAME_VERSION_CODE == 55
+	var v430_ok := GAME_VERSION == "5.0.6" and GAME_VERSION_CODE == 61
 	v430_ok = v430_ok and I18n.tr_path("path_place", "judaism", "ru") == "синагога"
 	v430_ok = v430_ok and I18n.tr_path("path_place", "science", "ru").contains("университет")
 	v430_ok = v430_ok and (I18n.tr_path("path_action_button", "science", "en") % 5).contains("Research")
@@ -17959,7 +19340,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v430_ok
 	checks.append("minor_v430_sage_layout_roomkey_logger_dev_yura")
 	# v4.4 Focus in center: TopHUD + CenterBoardHub + RightSidebar.
-	var v440_ok := GAME_VERSION == "5.0.0" and GAME_VERSION_CODE == 55
+	var v440_ok := GAME_VERSION == "5.0.6" and GAME_VERSION_CODE == 61
 	v440_ok = v440_ok and top_hud != null and absf(top_hud.size_flags_stretch_ratio - 0.08) < 0.001
 	v440_ok = v440_ok and centre_board_hub != null and board_panel.is_ancestor_of(centre_board_hub)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(centre_card_header)
@@ -17995,7 +19376,7 @@ func _run_bot_self_test() -> void:
 			v441_ok = v441_ok and tr441.size.x > 20.0 and tr441.size.y > 20.0 and _board_square_rect().encloses(tr441)
 		v441_ok = v441_ok and _board_square_rect().encloses(_centre_panel_rect())
 		v441_ok = v441_ok and _centre_panel_rect().size.x > 100.0 and _centre_panel_rect().size.y > 100.0
-		v441_ok = v441_ok and log_line_button.size.y <= 260.0 and not log_line_button.text.ends_with("…")
+		v441_ok = v441_ok and centre_log_panel.size.y <= 160.0 and centre_log_panel.size.y > 60.0
 		for qb441 in quick_action_buttons:
 			var q441 := qb441 as Button
 			v441_ok = v441_ok and q441.text.strip_edges() != ""
@@ -18006,11 +19387,11 @@ func _run_bot_self_test() -> void:
 	v441_ok = v441_ok and str(_logger().session_log_path()).begins_with("user://logs/game_")
 	v441_ok = v441_ok and str(_logger().get_session_log()).contains("[DEBUG] [TEST] v441 session debug")
 	v441_ok = v441_ok and str(_logger().get_session_log()).contains("version=" + GAME_VERSION)
-	if not v441_ok: print("BOT_TEST_BLOCK_FAIL v441_ok board=",board_w,"x",board_h," side=",board_side," logy=",log_line_button.size.y," loglen=",log_line_button.text.length()," centre=",_centre_panel_rect()," square=",_board_square_rect()," cols=",board_cols,"x",board_rows," quick=",quick_action_buttons.map(func(q): return (q as Button).text)," sess=",_logger().session_log_path()," ver=",str(_logger().get_session_log()).contains("version=" + GAME_VERSION))
+	if not v441_ok: print("BOT_TEST_BLOCK_FAIL v441_ok board=",board_w,"x",board_h," side=",board_side," logy=",centre_log_panel.size.y," loglen=",centre_log_view.text.length()," centre=",_centre_panel_rect()," square=",_board_square_rect()," cols=",board_cols,"x",board_rows," quick=",quick_action_buttons.map(func(q): return (q as Button).text)," sess=",_logger().session_log_path()," ver=",str(_logger().get_session_log()).contains("version=" + GAME_VERSION))
 	ok = ok and v441_ok
 	checks.append("patch_v441_square_board_sidebar_fit_session_logger")
 	# v4.5 relay reliability: strict code, invite extraction, masking, timeouts.
-	var v450_ok := GAME_VERSION == "5.0.0" and GAME_VERSION_CODE == 55
+	var v450_ok := GAME_VERSION == "5.0.6" and GAME_VERSION_CODE == 61
 	v450_ok = v450_ok and RelayPeer.is_valid_room_code("ABCD2345") and not RelayPeer.is_valid_room_code("ABCD1234") and not RelayPeer.is_valid_room_code("ABCD234") and not RelayPeer.is_valid_room_code("ABCD23456")
 	v450_ok = v450_ok and _normalize_relay_code("Код комнаты: ABCD2345. Android: https://example.invalid/a.apk") == "ABCD2345"
 	v450_ok = v450_ok and RelayPeer.mask_room_code("ABCD2345") == "AB***45"
@@ -18024,7 +19405,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v450_ok
 	checks.append("minor_v450_relay_reliability")
 	# v4.5.1: одна транзакция события, passive/good_deeds, TTS, UI скриншотов.
-	var v451_ok := GAME_VERSION == "5.0.0" and GAME_VERSION_CODE == 55
+	var v451_ok := GAME_VERSION == "5.0.6" and GAME_VERSION_CODE == 61
 	var src451 := FileAccess.get_file_as_string("res://scripts/main.gd")
 	v451_ok = v451_ok and src451.count("_add_money(payer, -") == 2
 	v451_ok = v451_ok and src451.count("mitzvah" + "_events") == 0
@@ -18332,20 +19713,37 @@ func _run_bot_self_test() -> void:
 	geo_ok = geo_ok and ConceptRules.action_business_money("enterprise") == 1725 and ConceptRules.action_study_morality("mitzvah", 1) == 2
 	geo_ok = geo_ok and not ConceptRules.action_can_work(0) and ConceptRules.action_can_work(1)
 	geo_ok = geo_ok and ConceptRules.action_relax(0) == [0, 15] and ConceptRules.action_relax(1200) == [1200, 25]
-	geo_ok = geo_ok and BotAI.post_landing_choice(15, "businessman", "enterprise", false) == "relax"
+	geo_ok = geo_ok and BotAI.post_landing_choice(15, "businessman", "enterprise", false) == "relax" and BotAI.post_landing_reason(15, "enterprise", false) == "low_joy_relax" and BotAI.buy_reserve(5, false, 0, 18000, false) == 3000 and ConceptRules.ACTION_STUDY_JOY == -6
 	geo_ok = geo_ok and BotAI.post_landing_choice(16, "businessman", "enterprise", false) == "business"
 	geo_ok = geo_ok and BotAI.post_landing_choice(16, "sage", "mitzvah", true) == "study"
 	geo_ok = geo_ok and ConceptRules.action_availability("enterprise", 1) == {"business": true, "study": true, "relax": true}
 	geo_ok = geo_ok and ConceptRules.action_availability("loss", 1) == {"business": false, "study": true, "relax": false}
 	geo_ok = geo_ok and ConceptRules.action_availability("mitzvah", 0) == {"business": false, "study": false, "relax": true}
 	geo_ok = geo_ok and ConceptRules.action_roll_outcome("business", 4, 0) == [1725, 0, 6, true]
-	geo_ok = geo_ok and ConceptRules.action_roll_outcome("business", 3, 0) == [-575, 0, -12, false]
+	geo_ok = geo_ok and ConceptRules.action_roll_outcome("business", 3, 0) == [-575, 0, -6, false]
 	geo_ok = geo_ok and ConceptRules.action_roll_outcome("relax", 6, 1200) == [-625, 0, 25, true]
-	geo_ok = geo_ok and ConceptRules.action_roll_outcome("relax", 1, 1200) == [-1200, 0, -5, false]
+	geo_ok = geo_ok and ConceptRules.action_roll_outcome("relax", 1, 1200) == [-1200, 0, -2, false]
 	geo_ok = geo_ok and _detect_question_language("How is the tithe calculated?") == "en"
 	geo_ok = geo_ok and _translate_rules_question("How is the tithe calculated?", "ru").contains("десятина")
 	geo_ok = geo_ok and _translate_rules_question("איך מחשבים מעשר?", "en").contains("tithe")
 	geo_ok = geo_ok and _translate_rules_question("Как считается десятина?", "he").contains("מעשר")
+	geo_ok = geo_ok and BotAI.post_landing_choice(90, "businessman", "mitzvah", false) != "relax" and BotAI.post_landing_choice(95, "sage", "enterprise", false) == "business"
+	if players.has(1):
+		var debt_saved_money := int(players[1].get("money", 0))
+		var debt_saved_points := int(players[1].get("points", 0))
+		var debt_saved_shares := _shares_of(1, 15)
+		players[1]["money"] = -1000
+		players[1]["points"] = 20
+		_set_shares(1, 15, 10000)
+		_settle_negative_balance_at_start(1)
+		geo_ok = geo_ok and int(players[1]["money"]) >= 0 and int(players[1]["points"]) == 18 and _shares_of(1, 15) < 10000
+		players[1]["money"] = -5000
+		_set_shares(1, 15, 0)
+		_settle_negative_balance_at_start(1)
+		geo_ok = geo_ok and int(players[1]["money"]) == -5000 and int(players[1]["points"]) == 13
+		players[1]["money"] = debt_saved_money
+		players[1]["points"] = debt_saved_points
+		_set_shares(1, 15, debt_saved_shares)
 	if not geo_ok: print("BOT_TEST_BLOCK_FAIL adaptive_board_1d6_three_choices wide=", geo_wide, " 43=", geo_43, " board=", board_cols, "x", board_rows, " tile=", first_tile)
 	ok = ok and geo_ok
 	checks.append("adaptive_board_1d6_three_choices")
@@ -18377,7 +19775,7 @@ func _run_bot_self_test() -> void:
 		hud_ok = hud_ok and hud_resources_label.mouse_filter == Control.MOUSE_FILTER_IGNORE
 		hud_ok = hud_ok and players_tabs_row.size_flags_horizontal == Control.SIZE_SHRINK_BEGIN and players_tabs_row.custom_minimum_size.x >= 340.0
 		hud_ok = hud_ok and game_box.anchor_right == 1.0 and game_margin.anchor_right == 1.0 and board_container.anchor_right == 1.0
-		hud_ok = hud_ok and log_line_button.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART and not log_line_button.clip_text
+		hud_ok = hud_ok and centre_log_view.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART and not centre_log_view.fit_content
 		popup_overlay.visible = false
 		name_tab.pressed.emit()
 		await get_tree().process_frame
@@ -18400,7 +19798,7 @@ func _run_bot_self_test() -> void:
 	if players.has(conn_actor):
 		players[conn_actor]["professions"] = ["водитель"]
 		players[conn_actor]["profession_lap"] = int(players[conn_actor].get("laps", 0))
-		conn_ok = conn_ok and _profession_lap_active(conn_actor) and _study_gain_for(conn_actor, "enterprise", 15) == 2 and _study_joy_for(conn_actor) == -5
+		conn_ok = conn_ok and _profession_lap_active(conn_actor) and _study_gain_for(conn_actor, "enterprise", 15) == 2 and _study_joy_for(conn_actor) == -3
 		players[conn_actor]["professions"] = []
 		players[conn_actor]["profession_lap"] = -1
 	if not conn_ok: print("BOT_TEST_BLOCK_FAIL connections_professions_study")
@@ -18457,25 +19855,65 @@ func _run_bot_self_test() -> void:
 	var match_list: Array = _logger().list_match_logs()
 	for i in range(1, match_list.size()):
 		bundle_ok = bundle_ok and int(match_list[i - 1]["mtime"]) >= int(match_list[i]["mtime"])
-	var bundle := _create_diagnostic_bundle(1, [])
-	bundle_ok = bundle_ok and bool(bundle.get("ok", false)) and int(bundle.get("size", 0)) > 0
-	var zip_reader := ZIPReader.new()
-	if zip_reader.open(str(bundle.get("path", ""))) == OK:
-		var zip_files := zip_reader.get_files()
-		bundle_ok = bundle_ok and "README.txt" in zip_files
-		bundle_ok = bundle_ok and "log/session-log-newest-first.txt" in zip_files
-		bundle_ok = bundle_ok and "log/match-logs-newest-first.txt" in zip_files
-		bundle_ok = bundle_ok and "log/game-journal-newest-first.txt" in zip_files
-		bundle_ok = bundle_ok and ("autosave/save_autosave.json" in zip_files or "autosave/AUTOSAVE_MISSING.txt" in zip_files)
-		bundle_ok = bundle_ok and zip_reader.read_file("README.txt").get_string_from_utf8().contains("newest first")
-		zip_reader.close()
-	else:
-		bundle_ok = false
-	# No-plugin fallback: ZIP copy lands in the visible Downloads folder.
-	var downloads_copy := _copy_bundle_to_downloads(str(bundle.get("path", "")))
+	# One unzipped text file, no ZIP and no chunks.
+	var log_file_path := _write_log_file("telemetry.ndjson", _telemetry_ndjson(1))
+	bundle_ok = bundle_ok and log_file_path.ends_with(".ndjson") and FileAccess.file_exists(log_file_path)
+	var downloads_copy := _copy_log_to_downloads(log_file_path)
 	bundle_ok = bundle_ok and downloads_copy != "" and FileAccess.file_exists(downloads_copy)
 	if downloads_copy != "":
 		DirAccess.remove_absolute(downloads_copy)
+	# Developers config: default Yuri Aronov, placeholder phone means
+	# manual contact choice (no jid) until a real number is saved.
+	bundle_ok = bundle_ok and not developers.is_empty()
+	bundle_ok = bundle_ok and str(developers[0].get("name", "")) == "Юрий Аронов"
+	bundle_ok = bundle_ok and log_recipient_option != null and log_recipient_option.item_count == developers.size() + 1
+	var saved_selected := developer_selected
+	developer_selected = -1
+	bundle_ok = bundle_ok and _selected_developer_phone() == ""
+	developer_selected = saved_selected
+	bundle_ok = bundle_ok and _normalize_phone("+972-50 123 4567") == "972501234567"
+	# Lobby logs/debug entry and right-edge safe area.
+	bundle_ok = bundle_ok and lobby_hub != null and lobby_hub.get("logs_button") != null
+	var saved_sim_insets := simulated_safe_insets
+	simulated_safe_insets = Vector4.ZERO
+	var computed_insets := _compute_safe_insets()
+	simulated_safe_insets = saved_sim_insets
+	bundle_ok = bundle_ok and (not OS.has_feature("android") or computed_insets.z >= 48.0)
+	sim_stop_requested = true
+	bundle_ok = bundle_ok and sim_stop_requested
+	sim_stop_requested = false
+	var telemetry_text := _telemetry_ndjson(1)
+	var telemetry_lines := telemetry_text.split("\n")
+	bundle_ok = bundle_ok and telemetry_lines.size() > 1
+	var schema_parsed: Variant = JSON.parse_string(telemetry_lines[0]) if not telemetry_lines.is_empty() else null
+	bundle_ok = bundle_ok and schema_parsed is Dictionary and str(schema_parsed.get("s", "")) == "mudrets.telemetry"
+	bundle_ok = bundle_ok and not telemetry_text.contains("[AUTOSAVE_CLEAN]")
+	var clean_snapshot := build_clean_autosave_snapshot()
+	var full_payload := "[AUTOSAVE_CLEAN]\n%s\n[TELEMETRY_NDJSON]\n%s" % [JSON.stringify(clean_snapshot), telemetry_text]
+	bundle_ok = bundle_ok and full_payload.find("[AUTOSAVE_CLEAN]") < full_payload.find("[TELEMETRY_NDJSON]")
+	bundle_ok = bundle_ok and not JSON.stringify(clean_snapshot).contains("identity_token")
+	var payload_file := "user://exports/bot-test-telemetry.ndjson"
+	var payload_writer := FileAccess.open(payload_file, FileAccess.WRITE)
+	if payload_writer != null:
+		payload_writer.store_string(telemetry_text)
+		payload_writer.close()
+	var payload_downloads := _copy_log_to_downloads(payload_file)
+	bundle_ok = bundle_ok and payload_downloads != "" and FileAccess.file_exists(payload_downloads)
+	if payload_downloads != "":
+		DirAccess.remove_absolute(payload_downloads)
+	bundle_ok = bundle_ok and logs_overlay != null and logs_top_button != null
+	bundle_ok = bundle_ok and logs_top_button.get_parent() == controls_save_button.get_parent()
+	bundle_ok = bundle_ok and developer_tools_container.get_parent() != settings_overlay
+	var saved_dev_name := name_edit.text if name_edit != null else ""
+	if name_edit != null:
+		name_edit.text = "YURA"
+	_open_logs_overlay()
+	bundle_ok = bundle_ok and logs_overlay.visible and test_row_ref.get_parent() == logs_test_slot
+	logs_overlay.visible = false
+	if name_edit != null:
+		name_edit.text = saved_dev_name
+	_move_test_row_to_board()
+	bundle_ok = bundle_ok and test_row_ref.get_parent() == developer_layer
 	var saved_theme_name := theme_name
 	for theme_id in _theme_order():
 		theme_name = str(theme_id)
@@ -18486,9 +19924,87 @@ func _run_bot_self_test() -> void:
 				bundle_ok = bundle_ok and _contrast_ratio(Color.html(_highlight_colour(kind, surface)), surface) >= 4.5
 	theme_name = saved_theme_name
 	_apply_theme()
-	if not bundle_ok: print("BOT_TEST_BLOCK_FAIL log_bundle_test_controls_contrast bundle=", bundle, " spin=", test_count_spin.value if test_count_spin != null else -1)
+	if not bundle_ok: print("BOT_TEST_BLOCK_FAIL log_bundle_test_controls_contrast log_file=", log_file_path, " spin=", test_count_spin.value if test_count_spin != null else -1, " telemetry_lines=", telemetry_lines.size(), " schema=", schema_parsed, " developers=", developers.size(), " payload_downloads=", payload_downloads, " downloads_copy=", downloads_copy, " logs_parent=", logs_top_button.get_parent() == controls_save_button.get_parent(), " dev_parent=", developer_tools_container.get_parent().name if developer_tools_container.get_parent() != null else "null", " test_parent=", test_row_ref.get_parent().name if test_row_ref.get_parent() != null else "null")
 	ok = ok and bundle_ok
 	checks.append("log_bundle_test_controls_contrast_audit")
+	var profiles_ok := CharacterProfiles.count() == 10 and ConceptRules.BASE_SALARY == 8500 and ConceptRules.MAX_WISDOM == 60
+	profiles_ok = profiles_ok and CharacterProfiles.lap_income(CharacterProfiles.by_index(0), ConceptRules.BASE_SALARY) == 25500
+	profiles_ok = profiles_ok and CharacterProfiles.lap_income(CharacterProfiles.by_index(4), ConceptRules.BASE_SALARY) == 14000
+	profiles_ok = profiles_ok and CharacterProfiles.lap_income(CharacterProfiles.by_index(7), ConceptRules.BASE_SALARY) == 25500
+	profiles_ok = profiles_ok and _profile_summary_text(8).contains("30500")
+	var lubavitch := CharacterProfiles.by_index(0)
+	profiles_ok = profiles_ok and int(lubavitch.get("wisdom", 0)) == 120 and int(lubavitch.get("cash", 0)) >= 100000 and CharacterProfiles.wisdom_cap(lubavitch, ConceptRules.MAX_WISDOM) == 120
+	for profile_variant in CharacterProfiles.PROFILES:
+		profiles_ok = profiles_ok and CharacterProfiles.inclinations(profile_variant).size() == 2
+	players[1]["profile_id"] = "rockefeller_son"
+	profiles_ok = profiles_ok and _ability_price("банкир", 1, 1) == int(round(float(_ability_price("банкир", 1)) * 0.7)) and _profession_learning_laps("банкир", 1) == 1 and _profession_learning_laps("торговец", 1) == 1
+	players[1]["profile_id"] = "tel_aviv_startuper"
+	profiles_ok = profiles_ok and _profession_learning_laps("торговец", 1) == 0
+	players[1]["assets"] = [{"tile": 1, "income": 5500, "value": 18000}]
+	players[1]["points"] = 60
+	players[1]["joy"] = 10
+	profiles_ok = profiles_ok and _maybe_bankruptcy_crisis(1, 6, true) and _assets_of(1).size() == 1
+	players[1]["points"] = 0
+	profiles_ok = profiles_ok and _maybe_bankruptcy_crisis(1, 6, true) and _assets_of(1).is_empty() and int(players[1]["joy"]) == 8
+	var money_before_fine := int(players[1]["money"])
+	profiles_ok = profiles_ok and _maybe_bankruptcy_crisis(1, 6, true) and int(players[1]["money"]) == money_before_fine - 1500
+	players[1]["points"] = 10
+	players[1]["joy"] = 10
+	var money_before_spiritual := int(players[1]["money"])
+	profiles_ok = profiles_ok and _maybe_spiritual_negative(1, 0, true)
+	profiles_ok = profiles_ok and (int(players[1]["points"]) < 10 or int(players[1]["money"]) == money_before_spiritual - 1000)
+	_add_points(1, 100, "test_cap")
+	profiles_ok = profiles_ok and int(players[1]["points"]) == 60
+	var cfg_tmp := "user://config_package_test"
+	var unpack1 := _unpack_config_package(ProjectSettings.globalize_path(cfg_tmp))
+	var marker_path := ProjectSettings.globalize_path(cfg_tmp).path_join("balance_config.json")
+	var marker := FileAccess.open(marker_path, FileAccess.WRITE)
+	if marker != null:
+		marker.store_string("{\"marker\": 1}")
+		marker.close()
+	var unpack2 := _unpack_config_package(ProjectSettings.globalize_path(cfg_tmp))
+	profiles_ok = profiles_ok and int(unpack1.get("copied", 0)) > 0 and int(unpack2.get("copied", 0)) == 0 and FileAccess.get_file_as_string(marker_path).contains("marker")
+	for preview_index in CharacterProfiles.count():
+		var preview_text := _profile_preview_text(preview_index)
+		profiles_ok = profiles_ok and preview_text.contains(_tr("profile_preview_skills").split("%s")[0]) and (preview_text.contains(_tr("profile_preview_assets").split("%d")[0]) or preview_text.contains(_tr("profile_preview_no_assets").split("%d")[0]))
+	npc_background_count = 24
+	_reset_npc_calc()
+	profiles_ok = profiles_ok and _npc_demand_bonus_for(17000) > 1000 and _npc_service_available("CEO") and _npc_service_available("учитель")
+	var npc_payment := _pay_service_holder(1, 15, "CEO", 100)
+	profiles_ok = profiles_ok and int(npc_payment.get("recipient", 0)) == NPC_EMPLOYER and str(npc_payment.get("reason", "")) == "npc"
+	var saved_phase_npc := phase
+	var saved_pending_npc := pending.duplicate(true)
+	var saved_bot_game_npc := is_bot_game
+	phase = "playing"
+	is_bot_game = true
+	players[1]["is_bot"] = false
+	pending = {"kind": "action", "actor": 1, "tile": 15}
+	_maybe_start_npc_calc()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	profiles_ok = profiles_ok and npc_calc_slices >= 1 and (npc_calc_cursor > 0 or not npc_calc_result.is_empty()) and npc_calc_last_slice_ms <= 50
+	pending = saved_pending_npc
+	phase = saved_phase_npc
+	is_bot_game = saved_bot_game_npc
+	players[1]["consultation_lap"] = -1
+	players[1]["laps"] = 0
+	var consult_text := _consultation_text(1)
+	profiles_ok = profiles_ok and consultation_overlay != null and consultation_button != null and consult_text.contains(_tr("consult_next")) and consult_text.contains(_tr("consult_goals").split("\n")[0]) and consult_text.contains(_tr("consult_tools").split("\n")[0])
+	var saved_phase_consult := phase
+	phase = "playing"
+	profiles_ok = profiles_ok and _host_use_consultation(1) and not _host_use_consultation(1)
+	players[1]["laps"] = 1
+	profiles_ok = profiles_ok and _consultation_available(1)
+	phase = saved_phase_consult
+	consultation_cache_text = consult_text + "x".repeat(5000)
+	consultation_cache_lap = int(players[1].get("laps", 0))
+	var export_text := _consultation_export_text()
+	profiles_ok = profiles_ok and export_text.length() <= AdvisorExporter.MAX_CHARS and consultation_copy_button != null and consultation_share_button != null
+	consultation_cache_text = ""
+	consultation_cache_lap = -999
+	if not profiles_ok: print("BOT_TEST_BLOCK_FAIL salary8500_profiles_bankruptcy_spiritual")
+	ok = ok and profiles_ok
+	checks.append("salary8500_profiles_bankruptcy_spiritual")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
@@ -18519,6 +20035,7 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 	# [--simulate-strategy extreme]  # Праведник только «Заповедь», Бизнесмен только «Бизнес»
 	suppress_bot_auto = true
 	sim_fast = true
+	sim_stop_requested = false
 	if _logger() != null:
 		_logger().disable_file_logging = true
 	dice_audit_move = [0, 0, 0, 0, 0, 0]
@@ -18528,15 +20045,17 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 	var ability_holders := {}
 	is_bot_game = true
 	is_host = true
-	var role_games := {"sage": 0, "businessman": 0}
-	var role_wins := {"sage": 0, "businessman": 0}
-	var role_tiebreak := {"sage": 0, "businessman": 0}
-	var role_money := {"sage": 0, "businessman": 0}
-	var role_points := {"sage": 0, "businessman": 0}
-	var role_shares := {"sage": 0, "businessman": 0}
-	var role_skills := {"sage": 0, "businessman": 0}
-	var role_professions := {"sage": 0, "businessman": 0}
-	var role_points_sources := {"sage": {}, "businessman": {}}
+	var role_games := {"sage": 0, "ordinary": 0, "businessman": 0}
+	var role_wins := {"sage": 0, "ordinary": 0, "businessman": 0}
+	var role_tiebreak := {"sage": 0, "ordinary": 0, "businessman": 0}
+	var role_money := {"sage": 0, "ordinary": 0, "businessman": 0}
+	var role_points := {"sage": 0, "ordinary": 0, "businessman": 0}
+	var role_shares := {"sage": 0, "ordinary": 0, "businessman": 0}
+	var role_skills := {"sage": 0, "ordinary": 0, "businessman": 0}
+	var role_professions := {"sage": 0, "ordinary": 0, "businessman": 0}
+	var role_points_sources := {"sage": {}, "ordinary": {}, "businessman": {}}
+	var role_assets := {"sage": 0, "ordinary": 0, "businessman": 0}
+	var role_asset_income := {"sage": 0, "ordinary": 0, "businessman": 0}
 	var total_events := 0
 	var total_event_payments := 0
 	var total_event_to_players := 0
@@ -18565,8 +20084,8 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 	var total_trial_withstand := 0
 	var total_trial_cheat_points := 0
 	var total_trial_withstand_points := 0
-	var role_trials := {"sage": 0, "businessman": 0}
-	var role_trial_withstand := {"sage": 0, "businessman": 0}
+	var role_trials := {"sage": 0, "ordinary": 0, "businessman": 0}
+	var role_trial_withstand := {"sage": 0, "ordinary": 0, "businessman": 0}
 	var zero_sum_violations := 0
 	var base_enterprise_total := 0
 	for tile in tiles:
@@ -18595,23 +20114,43 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 	var majority_games := 0
 	var finished_games := 0
 	var t0 := Time.get_ticks_msec()
+	var sim_slice_start := Time.get_ticks_msec()
 	for game_index in game_count:
+		if sim_stop_requested:
+			print("SIM_STOPPED games_done=%d" % game_index)
+			break
 		seed(base_seed + game_index * 100003)
 		players.clear()
 		player_order.clear()
 		for bot_i in sim_player_count:
-			_add_player(bot_i + 1, "Бот %d" % (bot_i + 1), true, "sage" if bot_i % 2 == 0 else "businessman", str(CONFESSIONS[bot_i % CONFESSIONS.size()]))
+			var sim_profile := CharacterProfiles.by_index([0, 4, 7, 6, 3, 9, 5, 8][bot_i % 8])
+			_add_player(bot_i + 1, "Бот %d" % (bot_i + 1), true, str(sim_profile.get("archetype", "sage")), str(sim_profile.get("path", "judaism")), str(sim_profile.get("id", "")))
 		total_laps = 10
 		_begin_game()
 		var steps := 0
+		var sim_snapshot_lap := 0
 		var game_min_money := START_MONEY
 		var game_negative := {}
-		while phase == "playing" and steps < 20000:
+		while phase == "playing" and steps < 20000 and not sim_stop_requested:
+			# Async time slice: never block the main loop longer than
+			# ~250 ms; the stop flag is honoured between slices.
+			if Time.get_ticks_msec() - sim_slice_start >= 250:
+				await get_tree().process_frame
+				sim_slice_start = Time.get_ticks_msec()
 			var actor := _pending_actor()
 			if actor <= 0 or not players.has(actor):
 				actor = _current_player_id()
 			_perform_bot_step(actor)
 			steps += 1
+			var sim_min_laps := 9999
+			for snap_pid in player_order:
+				if players.has(snap_pid):
+					sim_min_laps = mini(sim_min_laps, int(players[snap_pid].get("laps", 0)))
+			if sim_min_laps > sim_snapshot_lap and sim_min_laps <= total_laps:
+				sim_snapshot_lap = sim_min_laps
+				for snap_pid in player_order:
+					if players.has(snap_pid):
+						print("SIM_LAP game=%d lap=%d player=%d profile=%s archetype=%s capital=%d cash=%d assets=%d asset_income=%d wisdom=%d joy=%d" % [game_index + 1, sim_snapshot_lap, int(snap_pid), str(players[snap_pid].get("profile_id", "")), str(players[snap_pid].get("role", "")), _tiebreak_value(int(snap_pid)), int(players[snap_pid].get("money", 0)), _assets_of(int(snap_pid)).size(), _asset_income_of(int(snap_pid)), int(players[snap_pid].get("points", 0)), int(players[snap_pid].get("joy", 0))])
 			for pid in player_order:
 				if players.has(pid):
 					var m := int(players[pid].get("money", 0))
@@ -18639,6 +20178,8 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 			role_money[role] = int(role_money[role]) + int(entry.get("money", 0))
 			role_points[role] = int(role_points[role]) + int(entry.get("points", 0))
 			role_shares[role] = int(role_shares[role]) + int(entry.get("shares", 0))
+			role_assets[role] = int(role_assets[role]) + int(entry.get("asset_value", 0))
+			role_asset_income[role] = int(role_asset_income[role]) + int(entry.get("asset_income", 0))
 			role_skills[role] = int(role_skills[role]) + (entry.get("skills", []) as Array).size()
 			role_professions[role] = int(role_professions[role]) + (entry.get("professions", []) as Array).size()
 		for entry in standings:
@@ -18716,7 +20257,7 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 		total_trial_withstand += int(stats["trial_withstand"])
 		total_trial_cheat_points += int(stats.get("trial_cheat_points_total", 0))
 		total_trial_withstand_points += int(stats.get("trial_withstand_points_total", 0))
-		for role_name in ["sage", "businessman"]:
+		for role_name in ["sage", "ordinary", "businessman"]:
 			role_trials[role_name] = int(role_trials[role_name]) + int(stats.get("trials_" + role_name, 0))
 			role_trial_withstand[role_name] = int(role_trial_withstand[role_name]) + int(stats.get("trial_withstand_" + role_name, 0))
 		if _enterprise_total_value() != base_enterprise_total:
@@ -18732,12 +20273,13 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 			game_index + 1, winner_role, steps, str(standings), int(stats["dividends"]),
 			int(stats["contracts"]), int(stats["prison"]), int(stats["trades"]), majority_peers.size(),
 			int(stats.get("donations", 0)), int(stats.get("donation_points", 0)), game_negative.size(), game_min_money])
-		if (game_index + 1) % 20 == 0:
+		if Time.get_ticks_msec() - sim_slice_start >= 250:
 			await get_tree().process_frame
+			sim_slice_start = Time.get_ticks_msec()
 	if _logger() != null:
 		_logger().disable_file_logging = false
 	var summary := {}
-	for role in ["sage", "businessman"]:
+	for role in ["sage", "ordinary", "businessman"]:
 		var n := maxi(int(role_games[role]), 1)
 		summary[role] = {
 			"win_rate_pct": snappedf(100.0 * float(role_wins[role]) / float(maxi(finished_games, 1)), 0.1),
@@ -18745,6 +20287,8 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 			"avg_money": int(round(float(role_money[role]) / float(n))),
 			"avg_points": snappedf(float(role_points[role]) / float(n), 0.1),
 			"avg_shares": int(round(float(role_shares[role]) / float(n))),
+			"avg_asset_value": int(round(float(role_assets[role]) / float(n))),
+			"avg_asset_income": int(round(float(role_asset_income[role]) / float(n))),
 			"avg_skills": snappedf(float(role_skills[role]) / float(n), 0.01),
 			"avg_professions": snappedf(float(role_professions[role]) / float(n), 0.01),
 		}
@@ -19133,6 +20677,14 @@ func _run_screenshot() -> void:
 	var settings_img := get_viewport().get_texture().get_image()
 	settings_img.save_png("user://screenshot-settings.png")
 	settings_overlay.visible = false
+	if name_edit != null:
+		name_edit.text = "YURA"
+	_open_logs_overlay()
+	await get_tree().create_timer(0.3).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("user://screenshot-logs-category.png")
+	logs_overlay.visible = false
+	_move_test_row_to_board()
 	_open_donate_overlay()
 	donate_cash_amount = 200
 	for i in donate_ent_option.item_count:

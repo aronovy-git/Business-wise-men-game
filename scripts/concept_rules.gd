@@ -1,16 +1,31 @@
 class_name ConceptRules
 extends RefCounted
 
-## Concept update (2026-12-26): unequal starts, joy, shield, Israel economy.
+## Salary-8500 rebalance (2026-12-27): archetypes/profiles, wisdom pace.
+const BASE_SALARY := 8500
+const MAX_WISDOM := 60
+const WISDOM_TARGET_PER_LAP := 6.0
+const BANKRUPTCY_BASE_CHANCE := 0.15
+const BANKRUPTCY_NO_ASSET_FINE := 1500
+const SPIRITUAL_NEGATIVE_CHANCE := 0.25
+const SPIRITUAL_NEGATIVE_DONATION := 1000
 const JOY_MIN := -50
 const JOY_MAX := 100
 const LEISURE_TILES := [15, 34] # Cafe, Hotel
 const STUDY_TILES := [1, 5, 9, 25] # Synagogue/study/library/prayer house
 
 static func start_values(role: String) -> Array:
+	# Archetype bases; exact player starts come from CharacterProfiles.
 	if role == "sage":
-		return [18, 14000, 6]
-	return [4, 42000, 6]
+		return [30, 2000, 6]
+	if role == "ordinary":
+		return [15, 10000, 6]
+	return [0, 5000, 6]
+
+static func bankruptcy_saved(wisdom: int, roll: int) -> bool:
+	# Saving throw on the 0..60 wisdom scale: roll 1..6 succeeds when
+	# it does not exceed the wisdom shield band (same bands as shield).
+	return shield_blocks(clampi(wisdom, 0, MAX_WISDOM), roll)
 
 static func clamp_joy(value: int) -> int:
 	return clampi(value, JOY_MIN, JOY_MAX)
@@ -64,10 +79,10 @@ static func format_money(amount: int, symbol: String = "₪") -> String:
 ## 1d6 + three post-landing choices (2026-12-26).
 const ACTION_BUSINESS_MONEY := 1150
 const ACTION_BUSINESS_TILE_BONUS := 575
-const ACTION_BUSINESS_JOY := -12
+const ACTION_BUSINESS_JOY := -6
 const ACTION_STUDY_MORALITY := 1
 const ACTION_STUDY_TILE_BONUS := 1
-const ACTION_STUDY_JOY := -10
+const ACTION_STUDY_JOY := -6
 const ACTION_RELAX_COST := 1200
 const ACTION_RELAX_JOY := 25
 const ACTION_RELAX_FREE_JOY := 15
@@ -75,10 +90,10 @@ const ACTION_RELAX_FREE_JOY := 15
 const ACTION_ROLL_SUCCESS_MIN := 4
 const ACTION_BUSINESS_FAIL_MONEY := -575
 const ACTION_BUSINESS_SUCCESS_JOY := 6
-const ACTION_BUSINESS_FAIL_JOY := -12
+const ACTION_BUSINESS_FAIL_JOY := -6
 const ACTION_PLEASURE_SUCCESS_BONUS := 575
-const ACTION_PLEASURE_FAIL_JOY := -5
-const ACTION_PLEASURE_FREE_FAIL_JOY := 5
+const ACTION_PLEASURE_FAIL_JOY := -2
+const ACTION_PLEASURE_FREE_FAIL_JOY := -2
 
 static func action_can_work(joy: int) -> bool:
 	return joy > 0
@@ -111,7 +126,7 @@ static func action_availability(tile_type: String, joy: int) -> Dictionary:
 static func action_roll_success(roll: int) -> bool:
 	return roll >= ACTION_ROLL_SUCCESS_MIN and roll <= 6
 
-static func action_roll_outcome(choice: String, roll: int, money: int) -> Array:
+static func action_roll_outcome(choice: String, roll: int, money: int, tile_type: String = "enterprise") -> Array:
 	# Returns [money_delta, morality_delta, joy_delta, success].
 	var success := action_roll_success(roll)
 	if choice == "business":
@@ -119,11 +134,11 @@ static func action_roll_outcome(choice: String, roll: int, money: int) -> Array:
 			return [action_business_money("enterprise"), 0, ACTION_BUSINESS_SUCCESS_JOY, true]
 		return [ACTION_BUSINESS_FAIL_MONEY, 0, ACTION_BUSINESS_FAIL_JOY, false]
 	# Pleasure on an enterprise: paid rest plus a business dividend on
-	# success; on failure the rest cost remains and joy is deducted.
+	# success; on failure the rest cost remains and joy drops by 2.
 	var relax := action_relax(money)
 	var cost := int(relax[0])
 	if cost == 0:
 		return [0, 0, ACTION_RELAX_FREE_JOY if success else ACTION_PLEASURE_FREE_FAIL_JOY, success]
 	if success:
-		return [ACTION_PLEASURE_SUCCESS_BONUS - cost, 0, ACTION_RELAX_JOY, true]
+		return [(ACTION_PLEASURE_SUCCESS_BONUS if tile_type == "enterprise" else 0) - cost, 0, ACTION_RELAX_JOY, true]
 	return [-cost, 0, ACTION_PLEASURE_FAIL_JOY, false]

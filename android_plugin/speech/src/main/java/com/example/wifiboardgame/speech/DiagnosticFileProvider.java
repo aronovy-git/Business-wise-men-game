@@ -14,9 +14,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Minimal read-only provider for diagnostic ZIP files in the app's
+ * Minimal read-only provider for diagnostic text log files in the app's
  * private files/cache directories. No androidx dependency: the game
- * shares one archive with WhatsApp through a content:// Uri and a
+ * shares one unzipped log file with WhatsApp through a content:// Uri and a
  * temporary read grant. Paths outside the app directories are refused.
  */
 public class DiagnosticFileProvider extends ContentProvider {
@@ -87,7 +87,7 @@ public class DiagnosticFileProvider extends ContentProvider {
         return cursor;
     }
 
-    @Override public String getType(Uri uri) { return "application/zip"; }
+    @Override public String getType(Uri uri) { return "text/plain"; }
     @Override public Uri insert(Uri uri, ContentValues values) { return null; }
     @Override public int delete(Uri uri, String s, String[] a) { return 0; }
     @Override public int update(Uri uri, ContentValues v, String s, String[] a) { return 0; }

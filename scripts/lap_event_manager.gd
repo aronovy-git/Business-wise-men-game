@@ -58,14 +58,14 @@ static func bot_accepts(event: Dictionary, role: String, money: int, morality: i
 	return int(accept.get("morality", 0)) >= int(decline.get("morality", 0))
 
 
-static func apply_effects(money: int, morality: int, joy: int, effects: Dictionary) -> Dictionary:
+static func apply_effects(money: int, morality: int, joy: int, effects: Dictionary, morality_cap: int = 60) -> Dictionary:
 	var d_money := int(effects.get("money", 0))
 	var new_money := money + d_money
 	var shortfall_joy := 0
 	if new_money < 0:
 		shortfall_joy = -1
 		new_money = 0
-	var new_morality := clampi(morality + int(effects.get("morality", 0)), 0, 60)
+	var new_morality := clampi(morality + int(effects.get("morality", 0)), 0, morality_cap)
 	var new_joy := clampi(joy + int(effects.get("joy", 0)) + shortfall_joy, -50, 100)
 	return {
 		"money": new_money, "morality": new_morality, "joy": new_joy,

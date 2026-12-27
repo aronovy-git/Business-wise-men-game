@@ -32,10 +32,14 @@ import java.util.Set;
  *   isAvailable() -> bool
  *   startListening(languageTag: String)  e.g. "ru-RU", "he-IL", "en-US"
  *   stopListening()
- *   shareFile(absolutePath, mimeType, title, text) -> bool
- *     Shares one private app file (diagnostic ZIP) to WhatsApp as a
- *     file attachment via DiagnosticFileProvider; falls back to the
- *     system chooser when WhatsApp is absent.
+ *   shareFile(absolutePath, mimeType, title, text, phone) -> bool
+ *     Shares one unzipped text file straight to WhatsApp
+ *     (com.whatsapp, ACTION_SEND, text/plain) via
+ *     DiagnosticFileProvider. A non-empty phone adds the jid extra
+ *     (<phone>@s.whatsapp.net) so WhatsApp opens that chat directly;
+ *     empty phone lets WhatsApp show its contact list. No chooser.
+ *   shareText(title, text) -> bool
+ *     Generic Android ACTION_SEND text/plain chooser (AdvisorExporter).
  * Signals:
  *   speech_result(text: String)
  *   speech_error(code: int, message: String)
@@ -107,9 +111,15 @@ public class SpeechRecognizerPlugin extends GodotPlugin {
 
     @UsedByGodot
     public boolean shareFile(final String absolutePath, final String mimeType,
-                             final String title, final String text) {
+                             final String title, final String text,
+                             final String phone) {
         final Activity activity = getActivity();
         if (activity == null || absolutePath == null) return false;
+        try {
+            activity.getPackageManager().getPackageInfo("com.whatsapp", 0);
+        } catch (Exception e) {
+            return false;  // WhatsApp absent: GDScript fallback runs
+        }
         try {
             File file = new File(absolutePath).getCanonicalFile();
             String relative = DiagnosticFileProvider.relativeToAllowedRoot(activity, file);
@@ -125,33 +135,42 @@ public class SpeechRecognizerPlugin extends GodotPlugin {
             activity.runOnUiThread(() -> {
                 try {
                     Intent intent = new Intent(Intent.ACTION_SEND);
-                    intent.setType(mimeType == null || mimeType.isEmpty()
-                            ? "application/zip" : mimeType);
+                    intent.setPackage("com.whatsapp");
+                    intent.setType("text/plain");
                     intent.putExtra(Intent.EXTRA_STREAM, streamUri);
                     if (text != null && !text.isEmpty()) {
                         intent.putExtra(Intent.EXTRA_TEXT, text);
                     }
+                    if (phone != null && !phone.isEmpty()) {
+                        intent.putExtra("jid", phone + "@s.whatsapp.net");
+                    }
                     intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     intent.setClipData(ClipData.newRawUri(title, streamUri));
-                    String[] whatsappPackages = {"com.whatsapp", "com.whatsapp.w4b"};
-                    for (String pkg : whatsappPackages) {
-                        try {
-                            activity.getPackageManager().getPackageInfo(pkg, 0);
-                            activity.grantUriPermission(pkg, streamUri,
-                                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                            Intent targeted = new Intent(intent);
-                            targeted.setPackage(pkg);
-                            activity.startActivity(targeted);
-                            return;
-                        } catch (Exception ignored) { }
-                    }
-                    activity.startActivity(Intent.createChooser(intent, title));
+                    activity.grantUriPermission("com.whatsapp", streamUri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    activity.startActivity(intent);
                 } catch (Throwable ignored) { }
             });
             return true;
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    @UsedByGodot
+    public boolean shareText(final String title, final String text) {
+        final Activity activity = getActivity();
+        if (activity == null || text == null || text.isEmpty()) return false;
+        activity.runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_SEND);
+                intent.setType("text/plain");
+                intent.putExtra(Intent.EXTRA_SUBJECT, title);
+                intent.putExtra(Intent.EXTRA_TEXT, text);
+                activity.startActivity(Intent.createChooser(intent, title));
+            } catch (Throwable ignored) { }
+        });
+        return true;
     }
 
     @UsedByGodot

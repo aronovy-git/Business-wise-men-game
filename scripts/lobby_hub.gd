@@ -40,6 +40,7 @@ var participants_box: VBoxContainer
 var margin_container: MarginContainer
 var title_label: Label
 var cancel_button: Button
+var logs_button: Button
 var lan_box: VBoxContainer
 var network_accordion: VBoxContainer
 var _refresh_accum := 0.0
@@ -127,7 +128,8 @@ func setup(p_main: Node) -> void:
 	status_label.size_flags_vertical = Control.SIZE_SHRINK_END
 	status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status_label.clip_text = false
+	status_label.clip_text = true
+	status_label.custom_minimum_size = Vector2(0, 36)
 	root.add_child(status_label)
 	show_screen("home")
 
@@ -234,8 +236,8 @@ func _build_header() -> Control:
 	row.add_child(back_button)
 	title_label = _label(_tr("app_title"), 21, pal_text)
 	title_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	title_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	title_label.clip_text = false
+	title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title_label.clip_text = true
 	title_label.custom_minimum_size = Vector2(0, 48)
 	title_label.size_flags_stretch_ratio = 0.0
 	title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -261,6 +263,13 @@ func _build_header() -> Control:
 		var method := str(a[2])
 		b.pressed.connect(func() -> void: main.call(method))
 		row.add_child(b)
+	logs_button = _button("", "journal", false, false, "логи дебаг logs debug יומנים")
+	logs_button.tooltip_text = _tr("logs_debug_title")
+	logs_button.custom_minimum_size = Vector2(52, 48)
+	logs_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	logs_button.visible = bool(main.call("is_developer_mode"))
+	logs_button.pressed.connect(func() -> void: main.call("_open_logs_overlay"))
+	row.add_child(logs_button)
 	var exit_b := _button(_tr("lobby_exit"), "exit_door", false, true, "выйти выход exit יציאה")
 	exit_b.text = ""
 	exit_b.tooltip_text = _tr("lobby_exit")
@@ -278,12 +287,103 @@ func _player_name() -> String:
 func _refresh_profile_chip() -> void:
 	if profile_chip == null:
 		return
-	var role := _tr("righteous") if str(main.get("my_role")) != "businessman" else _tr("businessman")
+	var role := _tr("archetype_" + str(main.get("my_role")))
 	var confession_keys := ["confession_judaism_desc", "confession_islam_desc", "confession_christianity_desc", "confession_atheism_desc"]
 	var confessions := ["judaism", "islam", "christianity", "science"]
 	var confession_index := maxi(confessions.find(str(main.get("my_confession"))), 0)
 	profile_chip.text = "%s · %s · %s" % [_player_name(), role, _tr(str(confession_keys[confession_index])).split(" — ")[0]]
 
+
+func _make_profile_selector() -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	var manual := CheckBox.new()
+	manual.text = _tr("profile_manual")
+	manual.button_pressed = bool(main.get("profile_manual"))
+	manual.custom_minimum_size = Vector2(0, 44)
+	manual.add_theme_font_size_override("font_size", 17)
+	manual.add_theme_color_override("font_color", pal_text)
+	manual.toggled.connect(func(enabled: bool) -> void:
+		main.call("_set_profile_manual", enabled)
+		show_screen(screen))
+	box.add_child(manual)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var option := OptionButton.new()
+	option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	option.custom_minimum_size = Vector2(0, 50)
+	option.add_theme_font_size_override("font_size", 16)
+	for i in CharacterProfiles.count():
+		option.add_item(str(main.call("_profile_summary_text", i)))
+	option.selected = int(main.get("my_profile_index"))
+	option.disabled = not bool(main.get("profile_manual"))
+	option.item_selected.connect(func(index: int) -> void:
+		main.call("_select_profile", index, true)
+		show_screen(screen))
+	row.add_child(option)
+	var reroll := _button(_tr("profile_reroll"), "dice")
+	reroll.custom_minimum_size = Vector2(150, 50)
+	reroll.disabled = bool(main.get("profile_manual"))
+	reroll.pressed.connect(func() -> void:
+		main.call("_reroll_profile")
+		show_screen(screen))
+	row.add_child(reroll)
+	box.add_child(row)
+	# Preview every character before choosing: skills/inclinations and
+	# assets are visible in a scrollable card list; tapping a card is
+	# a manual choice. Collapsed by default to keep the lobby compact.
+	var preview_toggle := _button(_tr("profile_preview_all"), "profile")
+	preview_toggle.toggle_mode = true
+	preview_toggle.custom_minimum_size = Vector2(0, 48)
+	box.add_child(preview_toggle)
+	var preview_scroll := ScrollContainer.new()
+	preview_scroll.custom_minimum_size = Vector2(0, 220)
+	preview_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	preview_scroll.visible = false
+	var preview_list := VBoxContainer.new()
+	preview_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview_list.add_theme_constant_override("separation", 8)
+	preview_scroll.add_child(preview_list)
+	preview_list.add_child(_label(_tr("profile_preview_hint"), 15, pal_muted))
+	for i in CharacterProfiles.count():
+		var card := _button(str(main.call("_profile_preview_text", i)), "profile")
+		card.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		card.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		card.clip_text = false
+		card.custom_minimum_size = Vector2(0, 92)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_font_size_override("font_size", 15)
+		if i == int(main.get("my_profile_index")):
+			card.modulate = Color(1.15, 1.1, 0.85)
+		var profile_index := i
+		card.pressed.connect(func() -> void:
+			main.call("_select_profile", profile_index, true)
+			show_screen(screen))
+		preview_list.add_child(card)
+	box.add_child(preview_scroll)
+	preview_toggle.toggled.connect(func(enabled: bool) -> void:
+		preview_scroll.visible = enabled)
+	# Invisible background NPCs: count only, no tokens/cards/turns.
+	var npc_row := HBoxContainer.new()
+	npc_row.add_theme_constant_override("separation", 8)
+	var npc_label := _label(_tr("npc_background"), 16, pal_text)
+	npc_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	npc_label.tooltip_text = _tr("npc_background_hint")
+	npc_row.add_child(npc_label)
+	var npc_spin := SpinBox.new()
+	npc_spin.min_value = 0
+	npc_spin.max_value = 200
+	npc_spin.step = 1
+	npc_spin.value = int(main.call("_npc_count"))
+	npc_spin.custom_minimum_size = Vector2(110, 48)
+	npc_spin.tooltip_text = _tr("npc_background_hint")
+	npc_spin.value_changed.connect(func(value: float) -> void:
+		main.call("_set_npc_background_count", int(value)))
+	npc_row.add_child(npc_spin)
+	box.add_child(npc_row)
+	box.add_child(_label(_tr("npc_background_hint"), 14, pal_muted))
+	return box
 
 func _make_confession_selector() -> VBoxContainer:
 	var box := VBoxContainer.new()
@@ -335,6 +435,7 @@ func _build_home() -> void:
 	solo.add_child(_icon("solo", 72.0))
 	solo.add_child(_label(_tr("lobby_solo"), 24))
 	solo.add_child(_label(_tr("lobby_solo_desc"), 16, pal_muted))
+	solo.add_child(_make_profile_selector())
 	solo.add_child(_make_confession_selector())
 	var stepper := HBoxContainer.new()
 	stepper.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -435,21 +536,7 @@ func _hero_column() -> VBoxContainer:
 		main.call("_refresh_developer_tools")
 		_refresh_profile_chip())
 	col.add_child(hero_name_edit)
-	var roles := HBoxContainer.new()
-	roles.add_theme_constant_override("separation", 10)
-	role_sage_button = _button(_tr("righteous"), "sage_scroll", false, false, "праведник мудрец sage צדיק חכם")
-	role_sage_button.toggle_mode = true
-	role_sage_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	role_sage_button.custom_minimum_size = Vector2(0, 64)
-	role_sage_button.pressed.connect(func() -> void: _select_role(0))
-	roles.add_child(role_sage_button)
-	role_biz_button = _button(_tr("businessman"), "briefcase", false, false, "бизнесмен businessman איש עסקים")
-	role_biz_button.toggle_mode = true
-	role_biz_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	role_biz_button.custom_minimum_size = Vector2(0, 64)
-	role_biz_button.pressed.connect(func() -> void: _select_role(1))
-	roles.add_child(role_biz_button)
-	col.add_child(roles)
+	col.add_child(_make_profile_selector())
 	col.add_child(_make_confession_selector())
 	col.add_child(_label(_tr("lobby_ai_difficulty"), 17, pal_muted))
 	difficulty_option = OptionButton.new()
@@ -589,9 +676,9 @@ func _refresh_participants() -> void:
 		var text := ""
 		if slot < order.size():
 			var p: Dictionary = players.get(order[slot], {})
-			text = "%s · %s" % [str(p.get("name", _player_name())), _tr("righteous") if str(p.get("role", "sage")) != "businessman" else _tr("businessman")]
+			text = "%s · %s" % [str(p.get("name", _player_name())), _tr("archetype_" + str(p.get("role", "sage")))]
 		elif slot == 0:
-			text = "%s · %s" % [_player_name(), _tr("righteous") if str(main.get("my_role")) != "businessman" else _tr("businessman")]
+			text = "%s · %s" % [_player_name(), _tr("archetype_" + str(main.get("my_role")))]
 		else:
 			text = _tr("lobby_slot_ai") % slot
 		var row := _button(text, "profile")
@@ -639,6 +726,8 @@ func _process(delta: float) -> void:
 	if not visible or str(main.get("phase")) != "lobby":
 		return
 	_refresh_status()
+	if logs_button != null and is_instance_valid(logs_button):
+		logs_button.visible = bool(main.call("is_developer_mode"))
 	if screen == "join":
 		_refresh_lan()
 	elif screen == "host":
