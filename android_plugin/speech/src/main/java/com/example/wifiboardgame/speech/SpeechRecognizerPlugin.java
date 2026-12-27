@@ -38,6 +38,8 @@ import java.util.Set;
  *     DiagnosticFileProvider. A non-empty phone adds the jid extra
  *     (<phone>@s.whatsapp.net) so WhatsApp opens that chat directly;
  *     empty phone lets WhatsApp show its contact list. No chooser.
+ *   shareText(title, text) -> bool
+ *     Generic Android ACTION_SEND text/plain chooser (AdvisorExporter).
  * Signals:
  *   speech_result(text: String)
  *   speech_error(code: int, message: String)
@@ -153,6 +155,22 @@ public class SpeechRecognizerPlugin extends GodotPlugin {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    @UsedByGodot
+    public boolean shareText(final String title, final String text) {
+        final Activity activity = getActivity();
+        if (activity == null || text == null || text.isEmpty()) return false;
+        activity.runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_SEND);
+                intent.setType("text/plain");
+                intent.putExtra(Intent.EXTRA_SUBJECT, title);
+                intent.putExtra(Intent.EXTRA_TEXT, text);
+                activity.startActivity(Intent.createChooser(intent, title));
+            } catch (Throwable ignored) { }
+        });
+        return true;
     }
 
     @UsedByGodot

@@ -28,8 +28,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "5.0.8"
-const GAME_VERSION_CODE := 63
+const GAME_VERSION := "5.0.9"
+const GAME_VERSION_CODE := 64
 const CENTRE_PANEL_LINES := 4  # fixed height of centre info/mini-log panels
 const CENTRE_PANELS_MAX_WIDTH := 600.0
 const CENTRE_PANELS_WIDTH_FRACTION := 0.72  # of the inner board area
@@ -612,6 +612,9 @@ var consultation_body: RichTextLabel
 var consultation_button: Button
 var consultation_cache_text: String = ""
 var consultation_cache_lap: int = -999
+var consultation_export_status: Label
+var consultation_copy_button: Button
+var consultation_share_button: Button
 var donate_cash_amount: int = 0
 var donate_share_amount: int = 0
 var donate_cash_label: Label
@@ -6363,11 +6366,76 @@ func _build_consultation_overlay() -> void:
 	var vbox := _overlay_scroll(outer)
 	consultation_body = _make_rich_label(19)
 	vbox.add_child(consultation_body)
+	consultation_export_status = _make_label("", 15)
+	outer.add_child(consultation_export_status)
+	var export_row := HBoxContainer.new()
+	export_row.add_theme_constant_override("separation", 10)
+	outer.add_child(export_row)
+	consultation_copy_button = _make_button(_tr("consult_copy"), 18, false, "save", _tr("tip_consult_export"))
+	consultation_copy_button.name = "AdvisorCopyButton"
+	consultation_copy_button.custom_minimum_size = Vector2(0, 52)
+	consultation_copy_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	consultation_copy_button.clip_text = true
+	consultation_copy_button.pressed.connect(_on_consultation_copy_pressed)
+	export_row.add_child(consultation_copy_button)
+	consultation_share_button = _make_button(_tr("consult_share"), 18, false, "trade", _tr("tip_consult_export"))
+	consultation_share_button.name = "AdvisorShareButton"
+	consultation_share_button.custom_minimum_size = Vector2(0, 52)
+	consultation_share_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	consultation_share_button.clip_text = true
+	consultation_share_button.pressed.connect(_on_consultation_share_pressed)
+	export_row.add_child(consultation_share_button)
 	var close := _make_button(_tr("short_close"), 21, true, "close", _tr("tip_close"))
 	close.custom_minimum_size = Vector2(0, 56)
 	close.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	close.pressed.connect(func(): consultation_overlay.visible = false)
 	outer.add_child(close)
+
+
+
+func _consultation_export_text() -> String:
+	var peer_id := _my_id()
+	if not players.has(peer_id) or consultation_cache_text == "":
+		return ""
+	if consultation_cache_lap != int(players[peer_id].get("laps", 0)):
+		return ""
+	var title := "%s · %s · %s" % [_tr("consult_title"), _player_name(peer_id), GAME_VERSION]
+	return AdvisorExporter.format_export(title, consultation_cache_text, AdvisorExporter.MAX_CHARS)
+
+
+func _on_consultation_copy_pressed() -> void:
+	var text := _consultation_export_text()
+	if text == "":
+		consultation_export_status.text = _bidi(_tr("consult_export_none"))
+		return
+	AdvisorExporter.copy_to_clipboard(text)
+	consultation_export_status.text = _bidi(_tr("consult_export_copied") % text.length())
+	_set_status(_tr("consult_export_copied") % text.length())
+
+
+func _on_consultation_share_pressed() -> void:
+	var text := _consultation_export_text()
+	if text == "":
+		consultation_export_status.text = _bidi(_tr("consult_export_none"))
+		return
+	# Clipboard first on every platform (Android/iOS/desktop), then
+	# the best share route this platform offers. Exporting never
+	# consumes a new consultation: it reuses this lap's cached text.
+	AdvisorExporter.copy_to_clipboard(text)
+	var shared := false
+	if OS.get_name() == "Android" and Engine.has_singleton("SpeechRecognizerPlugin"):
+		var plugin: Object = Engine.get_singleton("SpeechRecognizerPlugin")
+		if plugin != null and plugin.has_method("shareText"):
+			shared = bool(plugin.call("shareText", _tr("consult_title"), text))
+	if not shared and OS.get_name() in ["iOS", "Android"]:
+		# No native share sheet binding on iOS in Godot 4.3: open
+		# WhatsApp with the text; clipboard already holds a copy.
+		shared = OS.shell_open("https://wa.me/?text=" + text.uri_encode()) == OK
+	if shared:
+		consultation_export_status.text = _bidi(_tr("consult_export_shared") % text.length())
+	else:
+		consultation_export_status.text = _bidi(_tr("consult_export_fallback") % text.length())
+	_logger().info("UI", "advisor export share platform=%s chars=%d shared=%s" % [OS.get_name(), text.length(), str(shared)])
 
 
 func _consultation_score(peer_id: int) -> float:
@@ -19928,6 +19996,12 @@ func _run_bot_self_test() -> void:
 	players[1]["laps"] = 1
 	profiles_ok = profiles_ok and _consultation_available(1)
 	phase = saved_phase_consult
+	consultation_cache_text = consult_text + "x".repeat(5000)
+	consultation_cache_lap = int(players[1].get("laps", 0))
+	var export_text := _consultation_export_text()
+	profiles_ok = profiles_ok and export_text.length() <= AdvisorExporter.MAX_CHARS and consultation_copy_button != null and consultation_share_button != null
+	consultation_cache_text = ""
+	consultation_cache_lap = -999
 	if not profiles_ok: print("BOT_TEST_BLOCK_FAIL salary8500_profiles_bankruptcy_spiritual")
 	ok = ok and profiles_ok
 	checks.append("salary8500_profiles_bankruptcy_spiritual")
