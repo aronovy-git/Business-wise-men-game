@@ -68,7 +68,7 @@ static func accepts_contract_end(is_worker: bool, worker_money: int, contract_la
 	return worker_money >= 6000 or contract_laps_left <= 1 or randf() < 0.25
 
 
-static func post_landing_reason(joy: int, tile_type: String, _spiritual_tile: bool, money: int = 999999999, relax_cost: int = 14400) -> String:
+static func post_landing_reason(joy: int, tile_type: String, spiritual_tile: bool, money: int = 999999999, relax_cost: int = 14400) -> String:
 	if tile_type == "loss":
 		return "penalty_tile_study_only"
 	if joy >= 90:
