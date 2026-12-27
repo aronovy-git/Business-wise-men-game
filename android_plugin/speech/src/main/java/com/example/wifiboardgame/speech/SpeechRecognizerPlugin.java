@@ -2,7 +2,9 @@ package com.example.wifiboardgame.speech;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
+import android.net.Uri;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.speech.RecognitionListener;
@@ -16,6 +18,7 @@ import org.godotengine.godot.plugin.GodotPlugin;
 import org.godotengine.godot.plugin.SignalInfo;
 import org.godotengine.godot.plugin.UsedByGodot;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
@@ -29,6 +32,10 @@ import java.util.Set;
  *   isAvailable() -> bool
  *   startListening(languageTag: String)  e.g. "ru-RU", "he-IL", "en-US"
  *   stopListening()
+ *   shareFile(absolutePath, mimeType, title, text) -> bool
+ *     Shares one private app file (diagnostic ZIP) to WhatsApp as a
+ *     file attachment via DiagnosticFileProvider; falls back to the
+ *     system chooser when WhatsApp is absent.
  * Signals:
  *   speech_result(text: String)
  *   speech_error(code: int, message: String)
@@ -96,6 +103,55 @@ public class SpeechRecognizerPlugin extends GodotPlugin {
             emitSignal("speech_error", SpeechRecognizer.ERROR_CLIENT, String.valueOf(t.getMessage()));
           }
         });
+    }
+
+    @UsedByGodot
+    public boolean shareFile(final String absolutePath, final String mimeType,
+                             final String title, final String text) {
+        final Activity activity = getActivity();
+        if (activity == null || absolutePath == null) return false;
+        try {
+            File file = new File(absolutePath).getCanonicalFile();
+            String relative = DiagnosticFileProvider.relativeToAllowedRoot(activity, file);
+            if (relative == null || !file.isFile()) return false;
+            Uri uri = new Uri.Builder()
+                    .scheme("content")
+                    .authority(activity.getPackageName() + ".diagnosticfileprovider")
+                    .build();
+            for (String segment : relative.split("/")) {
+                uri = Uri.withAppendedPath(uri, segment);
+            }
+            final Uri streamUri = uri;
+            activity.runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_SEND);
+                    intent.setType(mimeType == null || mimeType.isEmpty()
+                            ? "application/zip" : mimeType);
+                    intent.putExtra(Intent.EXTRA_STREAM, streamUri);
+                    if (text != null && !text.isEmpty()) {
+                        intent.putExtra(Intent.EXTRA_TEXT, text);
+                    }
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    intent.setClipData(ClipData.newRawUri(title, streamUri));
+                    String[] whatsappPackages = {"com.whatsapp", "com.whatsapp.w4b"};
+                    for (String pkg : whatsappPackages) {
+                        try {
+                            activity.getPackageManager().getPackageInfo(pkg, 0);
+                            activity.grantUriPermission(pkg, streamUri,
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            Intent targeted = new Intent(intent);
+                            targeted.setPackage(pkg);
+                            activity.startActivity(targeted);
+                            return;
+                        } catch (Exception ignored) { }
+                    }
+                    activity.startActivity(Intent.createChooser(intent, title));
+                } catch (Throwable ignored) { }
+            });
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     @UsedByGodot
