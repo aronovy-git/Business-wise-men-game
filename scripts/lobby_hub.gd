@@ -40,6 +40,7 @@ var participants_box: VBoxContainer
 var margin_container: MarginContainer
 var title_label: Label
 var cancel_button: Button
+var logs_button: Button
 var lan_box: VBoxContainer
 var network_accordion: VBoxContainer
 var _refresh_accum := 0.0
@@ -127,7 +128,8 @@ func setup(p_main: Node) -> void:
 	status_label.size_flags_vertical = Control.SIZE_SHRINK_END
 	status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status_label.clip_text = false
+	status_label.clip_text = true
+	status_label.custom_minimum_size = Vector2(0, 36)
 	root.add_child(status_label)
 	show_screen("home")
 
@@ -234,8 +236,8 @@ func _build_header() -> Control:
 	row.add_child(back_button)
 	title_label = _label(_tr("app_title"), 21, pal_text)
 	title_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	title_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	title_label.clip_text = false
+	title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title_label.clip_text = true
 	title_label.custom_minimum_size = Vector2(0, 48)
 	title_label.size_flags_stretch_ratio = 0.0
 	title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -261,6 +263,13 @@ func _build_header() -> Control:
 		var method := str(a[2])
 		b.pressed.connect(func() -> void: main.call(method))
 		row.add_child(b)
+	logs_button = _button("", "journal", false, false, "логи дебаг logs debug יומנים")
+	logs_button.tooltip_text = _tr("logs_debug_title")
+	logs_button.custom_minimum_size = Vector2(52, 48)
+	logs_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	logs_button.visible = bool(main.call("is_developer_mode"))
+	logs_button.pressed.connect(func() -> void: main.call("_open_logs_overlay"))
+	row.add_child(logs_button)
 	var exit_b := _button(_tr("lobby_exit"), "exit_door", false, true, "выйти выход exit יציאה")
 	exit_b.text = ""
 	exit_b.tooltip_text = _tr("lobby_exit")
@@ -639,6 +648,8 @@ func _process(delta: float) -> void:
 	if not visible or str(main.get("phase")) != "lobby":
 		return
 	_refresh_status()
+	if logs_button != null and is_instance_valid(logs_button):
+		logs_button.visible = bool(main.call("is_developer_mode"))
 	if screen == "join":
 		_refresh_lan()
 	elif screen == "host":

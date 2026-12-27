@@ -28,8 +28,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "5.0.2"
-const GAME_VERSION_CODE := 57
+const GAME_VERSION := "5.0.3"
+const GAME_VERSION_CODE := 58
 # п.47: адрес маленького файла последней версии (JSON или текст вида
 # "1.24 https://.../wifi-board-game-debug.apk"). Пусто = проверка
 # выключена и игра работает полностью офлайн; родитель при каждой
@@ -362,12 +362,13 @@ var log_level_option: OptionButton = null
 var network_diag_label: Label = null
 var match_logs_box: VBoxContainer = null
 var match_log_checks: Array = []
-var log_chunk_queue: Array[String] = []
-var log_chunk_sent: int = 0
-var log_chunk_awaiting_focus: bool = false
-var log_chunk_overlay: Control = null
-var log_chunk_progress_label: Label = null
-var log_chunk_next_button: Button = null
+var developers: Array = []  # [{name, phone}] from config/developers.json
+var developer_selected: int = 0  # index into developers; -1 = manual choice
+var log_recipient_option: OptionButton = null
+var developer_name_edit: LineEdit = null
+var developer_phone_edit: LineEdit = null
+var current_log_label: Label = null
+var sim_stop_requested: bool = false  # stop flag for async simulations
 var logs_overlay: Control = null
 var logs_top_button: Button = null
 var logs_test_slot: VBoxContainer = null
@@ -924,6 +925,7 @@ func _ready() -> void:
 	_startup_diagnostics().mark_stage("main_ready_start")
 	tiles = BoardData.get_tiles()
 	_load_settings()
+	_load_developers_config()
 	_load_balance_config()
 	_apply_balance_config_to_tiles()
 	layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "he" else Control.LAYOUT_DIRECTION_LTR
@@ -1000,7 +1002,6 @@ func _notification(what: int) -> void:
 		_energy_set_fps(1, 0.35)
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_RESUMED:
 		_energy_wake()
-		_maybe_show_log_chunk_dialog()
 
 
 func _process(delta: float) -> void:
@@ -1823,13 +1824,14 @@ func _journal_text_newest_first() -> String:
 	return _mask_codes_in_text(str(_logger().mask_sensitive("\n".join(lines))))
 
 
-func _prune_diagnostic_bundles(keep_path: String) -> void:
+func _prune_log_exports(keep_path: String) -> void:
+	# Keep only the newest few unzipped log files in user://exports.
 	var dir := DirAccess.open("user://exports")
 	if dir == null:
 		return
 	var files: Array[String] = []
 	for file_name in dir.get_files():
-		if file_name.begins_with("mudrets-log-") and file_name.ends_with(".zip"):
+		if file_name.begins_with("mudrets-") and (file_name.ends_with(".txt") or file_name.ends_with(".ndjson")):
 			files.append(file_name)
 	files.sort()
 	files.reverse()  # newest first
@@ -1839,68 +1841,9 @@ func _prune_diagnostic_bundles(keep_path: String) -> void:
 			DirAccess.remove_absolute(path)
 
 
-func _create_diagnostic_bundle(level: int, match_paths: Array = [], include_autosave: bool = true, payload_name: String = "", payload_text: String = "") -> Dictionary:
-	# One compressed file for WhatsApp: newest-first logs, journal,
-	# network diagnostics and the autosave game file (when present).
-	# Room codes are masked in every text part; no settings/secrets.
-	if phase == "playing" and not test_run_active:
-		_autosave_game()  # refresh host/bot autosave before attaching
-	DirAccess.make_dir_recursive_absolute("user://exports")
-	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
-	var zip_path := "user://exports/mudrets-log-%s.zip" % stamp
-	var autosave_path := _save_slot_path(0)
-	var autosave_bytes := FileAccess.get_file_as_bytes(autosave_path) if include_autosave and FileAccess.file_exists(autosave_path) else PackedByteArray()
-	var selected_paths: Array = match_paths.duplicate()
-	if selected_paths.is_empty() and str(_logger().current_match_path()) != "":
-		selected_paths = [str(_logger().current_match_path())]
-	var readme_lines: Array[String] = [
-		"Mudrets i Biznesmen diagnostic bundle",
-		"Version: %s (%d)" % [GAME_VERSION, GAME_VERSION_CODE],
-		"Created: %s" % Time.get_datetime_string_from_system(),
-		"Platform: %s / %s" % [OS.get_name(), OS.get_model_name()],
-		"Log order: newest first",
-		"Log level: %d+" % level,
-		"Phase: %s" % phase,
-		"Autosave included: %s" % str(not autosave_bytes.is_empty()),
-	]
-	if not autosave_bytes.is_empty():
-		readme_lines.append("Autosave modified unix: %d" % FileAccess.get_modified_time(autosave_path))
-	else:
-		readme_lines.append("Autosave note: no autosave file yet (host autosaves after a turn).")
-	readme_lines.append("Files: README.txt, log/session-log-newest-first.txt, log/match-logs-newest-first.txt, log/game-journal-newest-first.txt, diagnostics/network.txt, autosave/save_autosave.json")
-	var files: Array = [
-		["README.txt", _mask_codes_in_text("\n".join(readme_lines)).to_utf8_buffer()],
-		["log/session-log-newest-first.txt", str(_logger().get_filtered_logs(level, 250000)).to_utf8_buffer()],
-		["log/match-logs-newest-first.txt", str(_logger().compile_match_report(selected_paths, level, 250000)).to_utf8_buffer()],
-		["log/game-journal-newest-first.txt", _journal_text_newest_first().to_utf8_buffer()],
-		["diagnostics/network.txt", _network_diag_text().to_utf8_buffer()],
-	]
-	if payload_name != "" and payload_text != "":
-		files.append([payload_name, payload_text.to_utf8_buffer()])
-	if include_autosave:
-		if autosave_bytes.is_empty():
-			files.append(["autosave/AUTOSAVE_MISSING.txt", "No autosave file existed when this bundle was created.\n".to_utf8_buffer()])
-		else:
-			files.append(["autosave/save_autosave.json", autosave_bytes])
-	var packer := ZIPPacker.new()
-	if packer.open(zip_path) != OK:
-		return {"ok": false, "path": zip_path, "size": 0, "autosave_included": false}
-	for item in files:
-		if packer.start_file(str(item[0])) != OK:
-			packer.close()
-			return {"ok": false, "path": zip_path, "size": 0, "autosave_included": false}
-		packer.write_file(item[1])
-		packer.close_file()
-	packer.close()
-	_prune_diagnostic_bundles(zip_path)
-	var size := FileAccess.get_file_as_bytes(zip_path).size() if FileAccess.file_exists(zip_path) else 0
-	return {"ok": size > 0, "path": zip_path, "size": size, "autosave_included": not autosave_bytes.is_empty()}
-
-
-func _copy_bundle_to_downloads(zip_path: String) -> String:
-	# No-plugin fallback: put a copy in the public Downloads folder so
-	# WhatsApp's document picker can see it (user:// is app-private and
-	# invisible to other apps). Returns the destination path or "".
+func _copy_log_to_downloads(file_path: String) -> String:
+	# Fallback copy in the public Downloads folder so WhatsApp's
+	# document picker can see the file (user:// is app-private).
 	var candidates: Array[String] = []
 	var downloads := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
 	if downloads != "":
@@ -1914,58 +1857,146 @@ func _copy_bundle_to_downloads(zip_path: String) -> String:
 		DirAccess.make_dir_recursive_absolute(dir_path)
 		if not DirAccess.dir_exists_absolute(dir_path):
 			continue
-		var dest := dir_path.path_join(zip_path.get_file())
-		if DirAccess.copy_absolute(zip_path, dest) == OK and FileAccess.file_exists(dest):
+		var dest := dir_path.path_join(file_path.get_file())
+		if DirAccess.copy_absolute(file_path, dest) == OK and FileAccess.file_exists(dest):
 			if FileAccess.get_file_as_bytes(dest).size() > 0:
 				return dest
 	return ""
 
 
-func _share_diagnostic_bundle(bundle: Dictionary) -> bool:
-	var zip_path := str(bundle.get("path", ""))
-	var absolute_path := ProjectSettings.globalize_path(zip_path)
+func _normalize_phone(phone: String) -> String:
+	var digits := ""
+	for ch in phone:
+		if ch >= "0" and ch <= "9":
+			digits += ch
+	return digits
+
+
+func _load_developers_config() -> void:
+	# Default list ships in res://config/developers.json; on first run
+	# it is copied to user://debug_config.cfg so edits survive updates.
+	developers.clear()
+	developer_selected = 0
+	var cfg := ConfigFile.new()
+	if cfg.load("user://debug_config.cfg") == OK:
+		var parsed: Variant = JSON.parse_string(str(cfg.get_value("developers", "list_json", "[]")))
+		if parsed is Array:
+			for item in parsed:
+				if item is Dictionary:
+					developers.append({"name": str(item.get("name", "")), "phone": str(item.get("phone", ""))})
+		developer_selected = int(cfg.get_value("developers", "selected", 0))
+	if developers.is_empty() and FileAccess.file_exists("res://config/developers.json"):
+		var parsed_default: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://config/developers.json"))
+		if parsed_default is Array:
+			for item in parsed_default:
+				if item is Dictionary:
+					developers.append({"name": str(item.get("name", "")), "phone": str(item.get("phone", ""))})
+		developer_selected = 0 if not developers.is_empty() else -1
+		_save_developers_config()
+	if developer_selected >= developers.size():
+		developer_selected = developers.size() - 1
+
+
+func _save_developers_config() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("developers", "list_json", JSON.stringify(developers))
+	cfg.set_value("developers", "selected", developer_selected)
+	cfg.save("user://debug_config.cfg")
+
+
+func _selected_developer_phone() -> String:
+	# "" means: no developer chosen (or placeholder phone) -> WhatsApp
+	# opens its own contact list; a real number becomes the jid extra.
+	if developer_selected < 0 or developer_selected >= developers.size():
+		return ""
+	var digits := _normalize_phone(str(developers[developer_selected].get("phone", "")))
+	return digits if digits.length() >= 9 and digits.length() <= 15 else ""
+
+
+func _refresh_recipient_option() -> void:
+	if log_recipient_option == null:
+		return
+	log_recipient_option.clear()
+	log_recipient_option.add_item(_tr("log_recipient_none"), -1)
+	for i in range(developers.size()):
+		log_recipient_option.add_item(str(developers[i].get("name", "")), i)
+	log_recipient_option.select(developer_selected + 1)
+	_fill_developer_edits()
+
+
+func _fill_developer_edits() -> void:
+	if developer_name_edit == null or developer_phone_edit == null:
+		return
+	if developer_selected >= 0 and developer_selected < developers.size():
+		developer_name_edit.text = str(developers[developer_selected].get("name", ""))
+		developer_phone_edit.text = str(developers[developer_selected].get("phone", ""))
+	else:
+		developer_name_edit.text = ""
+		developer_phone_edit.text = ""
+
+
+func _on_recipient_selected(index: int) -> void:
+	developer_selected = index - 1
+	_save_developers_config()
+	_fill_developer_edits()
+
+
+func _on_developer_save_pressed() -> void:
+	if developer_name_edit == null or developer_phone_edit == null:
+		return
+	var entry := {"name": developer_name_edit.text.strip_edges(),
+		"phone": _normalize_phone(developer_phone_edit.text)}
+	if entry["name"] == "":
+		return
+	if developer_selected >= 0 and developer_selected < developers.size():
+		developers[developer_selected] = entry
+	else:
+		developers.append(entry)
+		developer_selected = developers.size() - 1
+	_save_developers_config()
+	_refresh_recipient_option()
+	_set_status(_tr("log_recipient_saved") % str(entry["name"]))
+
+
+func _on_developer_add_pressed() -> void:
+	if developer_name_edit == null or developer_phone_edit == null:
+		return
+	var entry := {"name": developer_name_edit.text.strip_edges(),
+		"phone": _normalize_phone(developer_phone_edit.text)}
+	if entry["name"] == "":
+		developer_name_edit.grab_focus()
+		return
+	developers.append(entry)
+	developer_selected = developers.size() - 1
+	_save_developers_config()
+	_refresh_recipient_option()
+	_set_status(_tr("log_recipient_saved") % str(entry["name"]))
+
+
+func _share_log_file(file_path: String) -> bool:
+	# One unzipped text file straight into WhatsApp through the
+	# Android plugin FileProvider: ACTION_SEND, type text/plain,
+	# package com.whatsapp, jid extra only for a chosen developer.
+	# No system share sheet, no chunks, no ZIP.
+	var absolute_path := ProjectSettings.globalize_path(file_path)
+	var phone := _selected_developer_phone()
 	if Engine.has_singleton("SpeechRecognizerPlugin"):
 		var plugin: Object = Engine.get_singleton("SpeechRecognizerPlugin")
 		if plugin != null and plugin.has_method("shareFile"):
-			var shared: bool = bool(plugin.call("shareFile", absolute_path, "application/zip", _tr("log_send_whatsapp"), "Mudrets i Biznesmen log + autosave (%s)" % GAME_VERSION))
+			var shared: bool = bool(plugin.call("shareFile", absolute_path, "text/plain", _tr("log_send_whatsapp"), "Mudrets i Biznesmen log (%s)" % GAME_VERSION, phone))
 			if shared:
-				_set_status(_tr("log_bundle_opening"))
+				_set_status(_tr("log_file_opening"))
+				_logger().info("UI", "log file WhatsApp path=%s jid=%s" % [file_path, "yes" if phone != "" else "manual"])
 				return true
-	# Fallback (template export without the Android plugin, desktop):
-	# copy the ZIP to the visible Downloads folder, put its file name
-	# and path on the clipboard, and open WhatsApp with instructions.
-	var downloads_path := _copy_bundle_to_downloads(zip_path)
-	if downloads_path != "":
-		DisplayServer.clipboard_set("%s\n%s" % [zip_path.get_file(), downloads_path])
-		_set_status(_tr("log_bundle_downloads") % downloads_path)
-		_logger().info("UI", "diagnostic bundle copied to Downloads path=%s" % downloads_path)
-		OS.shell_open("https://wa.me/?text=" + (_tr("log_bundle_downloads") % zip_path.get_file()).uri_encode())
-		return false
-	DisplayServer.clipboard_set(absolute_path)
-	_set_status(_tr("log_bundle_ready") % absolute_path)
-	_logger().warning("UI", "diagnostic bundle Downloads copy failed, private path only")
-	OS.shell_open("https://wa.me/?text=" + (_tr("log_bundle_ready") % zip_path.get_file()).uri_encode())
+	# Fallback (template export without the plugin, desktop): copy the
+	# same single file to Downloads and open WhatsApp for manual attach.
+	var downloads_path := _copy_log_to_downloads(file_path)
+	var visible_path := downloads_path if downloads_path != "" else absolute_path
+	DisplayServer.clipboard_set("%s\n%s" % [file_path.get_file(), visible_path])
+	_set_status(_tr("log_file_downloads") % visible_path)
+	_logger().warning("UI", "log file plugin unavailable, Downloads copy=%s" % downloads_path)
+	OS.shell_open("https://wa.me/?text=" + (_tr("log_file_downloads") % file_path.get_file()).uri_encode())
 	return false
-
-
-func _send_diagnostic_bundle(level: int, match_paths: Array = []) -> void:
-	var bundle := _create_diagnostic_bundle(level, match_paths)
-	if not bool(bundle.get("ok", false)):
-		_set_status(_tr("log_bundle_failed"))
-		_logger().error("UI", "diagnostic bundle failed path=%s" % str(bundle.get("path", "")))
-		return
-	DisplayServer.clipboard_set(str(_logger().get_filtered_logs(level, 250000)))
-	_logger().info("UI", "diagnostic bundle WhatsApp level=%d path=%s size=%d autosave=%s" % [level, str(bundle["path"]), int(bundle["size"]), str(bool(bundle["autosave_included"]))])
-	_share_diagnostic_bundle(bundle)
-
-
-func _on_send_log_whatsapp_pressed() -> void:
-	if not is_developer_mode():
-		return
-	var level: int = log_level_option.selected if log_level_option != null else int(_logger().min_level)
-	_logger().set_min_level(level)
-	_send_diagnostic_bundle(level)
-
 
 
 func _telemetry_ndjson(level: int) -> String:
@@ -2051,105 +2082,17 @@ func build_clean_autosave_snapshot() -> Dictionary:
 	return _clean_snapshot_value(data)
 
 
-func _uri_encoded_length(text: String) -> int:
-	return text.uri_encode().length()
-
-
-func _split_log_chunks(payload: String, package_type: String) -> Array[String]:
-	# Every final chunk, header and footer included, stays within
-	# 3200 URI-encoded characters for the wa.me link.
-	var package_id := int(Time.get_unix_time_from_system()) % 1000000
-	var pieces: Array[String] = []
-	var current := ""
-	for line in payload.split("\n"):
-		var candidate := line if current == "" else current + "\n" + line
-		if _uri_encoded_length(candidate) <= 2600:
-			current = candidate
-			continue
-		if current != "":
-			pieces.append(current)
-			current = ""
-		var rest := line
-		while _uri_encoded_length(rest) > 2600:
-			var take := 400
-			while take > 1 and _uri_encoded_length(rest.substr(0, take)) > 2600:
-				take = maxi(take / 2, 1)
-			while take < rest.length() and _uri_encoded_length(rest.substr(0, take + 1)) <= 2600:
-				take += 1
-			pieces.append(rest.substr(0, take))
-			rest = rest.substr(take)
-		current = rest
-	if current != "":
-		pieces.append(current)
-	if pieces.is_empty():
-		pieces.append("")
-	var chunks: Array[String] = []
-	for i in range(pieces.size()):
-		var chunk := "=== ЧАСТЬ %d/%d | ID: %06d | TYPE: %s ===\n%s\n=== КОНЕЦ ЧАСТИ %d/%d ===" % [
-			i + 1, pieces.size(), package_id, package_type, pieces[i], i + 1, pieces.size()]
-		chunks.append(chunk)
-	return chunks
-
-
-func _build_log_chunk_overlay() -> void:
-	if log_chunk_overlay != null:
-		return
-	log_chunk_overlay = _build_overlay(Vector2(560, 320), false)
-	var outer := _overlay_vbox(log_chunk_overlay)
-	_overlay_header(log_chunk_overlay, outer, _tr("log_chunk_title"), 26, "share")
-	log_chunk_progress_label = _make_label("", 22)
-	log_chunk_progress_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	outer.add_child(log_chunk_progress_label)
-	var buttons := HBoxContainer.new()
-	buttons.add_theme_constant_override("separation", 10)
-	outer.add_child(buttons)
-	log_chunk_next_button = _make_button(_tr("log_chunk_next"), 19, true, "share", _tr("log_chunk_next"))
-	log_chunk_next_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	log_chunk_next_button.custom_minimum_size = Vector2(0, 56)
-	log_chunk_next_button.pressed.connect(_on_log_chunk_next_pressed)
-	buttons.add_child(log_chunk_next_button)
-	var cancel_button := _make_button(_tr("log_chunk_cancel"), 19, false, "close", _tr("log_chunk_cancel"))
-	cancel_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cancel_button.custom_minimum_size = Vector2(0, 56)
-	cancel_button.pressed.connect(_on_log_chunk_cancel_pressed)
-	buttons.add_child(cancel_button)
-
-
-func _maybe_show_log_chunk_dialog() -> void:
-	if not log_chunk_awaiting_focus or log_chunk_queue.is_empty():
-		return
-	log_chunk_awaiting_focus = false
-	_build_log_chunk_overlay()
-	_apply_safe_area()
-	log_chunk_progress_label.text = _bidi(_tr("log_chunk_progress") % [log_chunk_sent, log_chunk_queue.size()])
-	log_chunk_next_button.visible = log_chunk_sent < log_chunk_queue.size()
-	log_chunk_overlay.visible = true
-	log_chunk_overlay.move_to_front()
-
-
-func _open_next_log_chunk() -> void:
-	if log_chunk_sent >= log_chunk_queue.size():
-		return
-	if log_chunk_overlay != null:
-		log_chunk_overlay.visible = false
-	var chunk := log_chunk_queue[log_chunk_sent]
-	log_chunk_sent += 1
-	log_chunk_awaiting_focus = true
-	_logger().info("UI", "log chunk WhatsApp %d/%d encoded=%d" % [
-		log_chunk_sent, log_chunk_queue.size(), _uri_encoded_length(chunk)])
-	OS.shell_open("https://wa.me/?text=" + chunk.uri_encode())
-
-
-func _on_log_chunk_next_pressed() -> void:
-	_open_next_log_chunk()
-
-
-func _on_log_chunk_cancel_pressed() -> void:
-	log_chunk_queue.clear()
-	log_chunk_sent = 0
-	log_chunk_awaiting_focus = false
-	if log_chunk_overlay != null:
-		log_chunk_overlay.visible = false
+func _write_log_file(file_name: String, payload: String) -> String:
+	DirAccess.make_dir_recursive_absolute("user://exports")
+	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
+	var path := "user://exports/mudrets-%s-%s" % [stamp, file_name]
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return ""
+	file.store_string(payload)
+	file.close()
+	_prune_log_exports(path)
+	return path
 
 
 func _send_log_package(full_package: bool) -> void:
@@ -2159,35 +2102,18 @@ func _send_log_package(full_package: bool) -> void:
 	_logger().set_min_level(level)
 	var telemetry := _telemetry_ndjson(level)
 	var payload := telemetry
-	var package_type := "LOG_ONLY"
-	var payload_name := "mudrets-telemetry.ndjson"
+	var file_name := "telemetry.ndjson"
 	if full_package:
-		package_type = "FULL_PACKAGE"
-		payload_name = "mudrets-full-package.txt"
+		file_name = "full-package.txt"
 		payload = "[AUTOSAVE_CLEAN]\n%s\n[TELEMETRY_NDJSON]\n%s" % [
 			JSON.stringify(build_clean_autosave_snapshot()), telemetry]
-	DirAccess.make_dir_recursive_absolute("user://exports")
-	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
-	var payload_path := "user://exports/%s-%s" % [stamp, payload_name]
-	var file := FileAccess.open(payload_path, FileAccess.WRITE)
-	if file == null:
+	var path := _write_log_file(file_name, payload)
+	if path == "":
 		_set_status(_tr("log_package_failed"))
 		return
-	file.store_string(payload)
-	file.close()
-	var downloads_payload := _copy_bundle_to_downloads(payload_path)
-	var bundle := _create_diagnostic_bundle(level, [], full_package, payload_name, payload)
-	var downloads_zip := ""
-	if bool(bundle.get("ok", false)):
-		downloads_zip = _copy_bundle_to_downloads(str(bundle.get("path", "")))
-	var visible_path := downloads_payload if downloads_payload != "" else payload_path
-	DisplayServer.clipboard_set("%s\n%s" % [payload_path.get_file(), visible_path])
-	log_chunk_queue = _split_log_chunks(payload, package_type)
-	log_chunk_sent = 0
-	_set_status(_tr("log_package_ready") % [log_chunk_queue.size(), visible_path])
-	_logger().info("UI", "log package type=%s chunks=%d downloads=%s zip=%s" % [
-		package_type, log_chunk_queue.size(), downloads_payload, downloads_zip])
-	_open_next_log_chunk()
+	_logger().info("UI", "log file type=%s path=%s bytes=%d" % [
+		"FULL_PACKAGE" if full_package else "LOG_ONLY", path, payload.to_utf8_buffer().size()])
+	_share_log_file(path)
 
 
 func _on_send_telemetry_pressed() -> void:
@@ -2296,7 +2222,6 @@ func _on_language_selected(index: int) -> void:
 	logs_overlay = null
 	logs_top_button = null
 	logs_test_slot = null
-	log_chunk_overlay = null
 	stats_tab_buttons.clear()
 	tile_labels.clear()
 	tile_detail_labels.clear()
@@ -2892,7 +2817,7 @@ func _make_adaptive_tab_row(min_height: float = 48.0):
 
 
 func _all_overlays() -> Array:
-	return [popup_overlay, settings_overlay, logs_overlay, log_chunk_overlay, question_overlay, lap_event_overlay, trade_overlay, donate_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, journal_overlay, turn_card_overlay, cards_overlay, save_overlay, exit_overlay, update_overlay]
+	return [popup_overlay, settings_overlay, logs_overlay, question_overlay, lap_event_overlay, trade_overlay, donate_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, journal_overlay, turn_card_overlay, cards_overlay, save_overlay, exit_overlay, update_overlay]
 
 func _apply_theme() -> void:
 	_sync_icon_palette()
@@ -3006,8 +2931,11 @@ func _compute_safe_insets() -> Vector4:
 	# но часы/иконки всё равно рисуются поверх — минимальный верхний отступ.
 	if OS.has_feature("android"):
 		insets.y = maxf(insets.y, 30.0)
-		insets.x = maxf(insets.x, 8.0)
-		insets.z = maxf(insets.z, 8.0)
+		insets.x = maxf(insets.x, 16.0)
+		# Right edge: landscape navigation bar / camera cutout often
+		# reports a zero safe-area inset in immersive mode, yet the
+		# system buttons still draw over the right column.
+		insets.z = maxf(insets.z, 48.0)
 	if insets.length() < 1.0:
 		return Vector4.ZERO
 	return insets
@@ -5162,7 +5090,39 @@ func _on_send_match_logs_pressed() -> void:
 		var logs: Array = _logger().list_match_logs()  # newest first
 		if not logs.is_empty():
 			paths = [str(logs[0]["path"])]
-	_send_diagnostic_bundle(level, paths)
+	var payload := str(_logger().compile_match_report(paths, level, 500000))
+	var path := _write_log_file("match-logs.txt", payload)
+	if path == "":
+		_set_status(_tr("log_package_failed"))
+		return
+	_share_log_file(path)
+
+
+func _on_clear_old_logs_pressed() -> void:
+	if not is_developer_mode():
+		return
+	# Keep the newest match log; delete the rest plus old exports.
+	var logs: Array = _logger().list_match_logs()  # newest first
+	var old_paths: Array = []
+	for i in range(1, logs.size()):
+		old_paths.append(str(logs[i]["path"]))
+	var removed := int(_logger().delete_match_logs(old_paths))
+	_prune_log_exports("")
+	_set_status(_tr("logs_cleared") % removed)
+	_refresh_match_logs_list()
+	_refresh_current_log_view()
+
+
+func _refresh_current_log_view() -> void:
+	if current_log_label == null:
+		return
+	var text := str(_logger().get_filtered_logs(0, 4000))
+	var lines := text.split("\n")
+	if lines.size() > 14:
+		lines = lines.slice(0, 14)
+	current_log_label.text = _bidi("\n".join(lines))
+	current_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	current_log_label.clip_text = true
 
 
 func _open_settings_overlay() -> void:
@@ -5427,6 +5387,48 @@ func _build_settings_overlay() -> void:
 	log_level_option.select(int(_logger().min_level))
 	log_level_option.item_selected.connect(func(index: int): _logger().set_min_level(index))
 	developer_tools_container.add_child(log_level_option)
+	developer_tools_container.add_child(_make_label(_tr("log_recipient_title"), 19))
+	log_recipient_option = _make_option([], 19, "person")
+	log_recipient_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	log_recipient_option.custom_minimum_size = Vector2(0, 48)
+	log_recipient_option.item_selected.connect(_on_recipient_selected)
+	developer_tools_container.add_child(log_recipient_option)
+	var developer_edit_row := HBoxContainer.new()
+	developer_edit_row.add_theme_constant_override("separation", 8)
+	developer_tools_container.add_child(developer_edit_row)
+	developer_name_edit = _make_line_edit(_tr("log_recipient_name"))
+	developer_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	developer_name_edit.custom_minimum_size = Vector2(0, 48)
+	developer_edit_row.add_child(developer_name_edit)
+	developer_phone_edit = _make_line_edit(_tr("log_recipient_phone"))
+	developer_phone_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	developer_phone_edit.custom_minimum_size = Vector2(0, 48)
+	developer_edit_row.add_child(developer_phone_edit)
+	var developer_button_row := HBoxContainer.new()
+	developer_button_row.add_theme_constant_override("separation", 8)
+	developer_tools_container.add_child(developer_button_row)
+	var developer_save_button := _make_button(_tr("short_save"), 17, false, "save", _tr("log_recipient_title"))
+	developer_save_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	developer_save_button.custom_minimum_size = Vector2(0, 48)
+	developer_save_button.pressed.connect(_on_developer_save_pressed)
+	developer_button_row.add_child(developer_save_button)
+	var developer_add_button := _make_button(_tr("log_recipient_add"), 17, false, "plus", _tr("log_recipient_title"))
+	developer_add_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	developer_add_button.custom_minimum_size = Vector2(0, 48)
+	developer_add_button.pressed.connect(_on_developer_add_pressed)
+	developer_button_row.add_child(developer_add_button)
+	_refresh_recipient_option()
+	developer_tools_container.add_child(_make_label(_tr("current_log_title"), 19))
+	current_log_label = _make_label("", 14)
+	current_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	current_log_label.clip_text = true
+	current_log_label.custom_minimum_size = Vector2(0, 120)
+	developer_tools_container.add_child(current_log_label)
+	var clear_old_button := _make_button(_tr("logs_clear_old"), 17, false, "close", _tr("logs_clear_old"))
+	clear_old_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	clear_old_button.custom_minimum_size = Vector2(0, 48)
+	clear_old_button.pressed.connect(_on_clear_old_logs_pressed)
+	developer_tools_container.add_child(clear_old_button)
 	var send_telemetry_button := _make_button(_tr("log_send_telemetry"), 18, true, "share", _tr("log_send_telemetry"))
 	send_telemetry_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	send_telemetry_button.custom_minimum_size = Vector2(0, 56)
@@ -5538,6 +5540,8 @@ func _open_logs_overlay() -> void:
 		return
 	_refresh_developer_tools()
 	_refresh_match_logs_list()
+	_refresh_recipient_option()
+	_refresh_current_log_view()
 	if network_diag_label != null:
 		network_diag_label.text = _bidi(_network_diag_text())
 	if not test_run_active:
@@ -14674,6 +14678,7 @@ func _on_test_run_pressed(target_laps: int = 0) -> void:
 
 func _on_test_stop_pressed() -> void:
 	# Внутренние вызовы (конец игры/симуляции) не блокируем: стоп безопасен.
+	sim_stop_requested = true
 	if test_run_active and (is_bot_game or is_host):
 		_finish_test_run("test_stopped_manual", [])
 
@@ -14694,6 +14699,7 @@ func _start_test_run(run_async: bool, target_laps: int = 1) -> void:
 	if test_run_included.is_empty():
 		return
 	test_run_active = true
+	sim_stop_requested = false
 	test_run_target_laps = maxi(target_laps, 1)
 	test_run_steps = 0
 	test_run_generation += 1
@@ -14717,10 +14723,12 @@ func _run_test_driver(generation: int) -> void:
 			if _test_run_step_and_check():
 				break
 		else:
-			# Fast run: batch steps, yield a frame so Stop stays responsive.
+			# Fast run: time-sliced batches (~250 ms), then yield a
+			# frame so the UI and Stop stay responsive.
 			var finished := false
-			for i in 40:
-				if not test_run_active or generation != test_run_generation or phase != "playing":
+			var slice_start := Time.get_ticks_msec()
+			while Time.get_ticks_msec() - slice_start < 250:
+				if sim_stop_requested or not test_run_active or generation != test_run_generation or phase != "playing":
 					finished = true
 					break
 				if _test_run_step_and_check():
@@ -18800,25 +18808,31 @@ func _run_bot_self_test() -> void:
 	var match_list: Array = _logger().list_match_logs()
 	for i in range(1, match_list.size()):
 		bundle_ok = bundle_ok and int(match_list[i - 1]["mtime"]) >= int(match_list[i]["mtime"])
-	var bundle := _create_diagnostic_bundle(1, [])
-	bundle_ok = bundle_ok and bool(bundle.get("ok", false)) and int(bundle.get("size", 0)) > 0
-	var zip_reader := ZIPReader.new()
-	if zip_reader.open(str(bundle.get("path", ""))) == OK:
-		var zip_files := zip_reader.get_files()
-		bundle_ok = bundle_ok and "README.txt" in zip_files
-		bundle_ok = bundle_ok and "log/session-log-newest-first.txt" in zip_files
-		bundle_ok = bundle_ok and "log/match-logs-newest-first.txt" in zip_files
-		bundle_ok = bundle_ok and "log/game-journal-newest-first.txt" in zip_files
-		bundle_ok = bundle_ok and ("autosave/save_autosave.json" in zip_files or "autosave/AUTOSAVE_MISSING.txt" in zip_files)
-		bundle_ok = bundle_ok and zip_reader.read_file("README.txt").get_string_from_utf8().contains("newest first")
-		zip_reader.close()
-	else:
-		bundle_ok = false
-	# No-plugin fallback: ZIP copy lands in the visible Downloads folder.
-	var downloads_copy := _copy_bundle_to_downloads(str(bundle.get("path", "")))
+	# One unzipped text file, no ZIP and no chunks.
+	var log_file_path := _write_log_file("telemetry.ndjson", _telemetry_ndjson(1))
+	bundle_ok = bundle_ok and log_file_path.ends_with(".ndjson") and FileAccess.file_exists(log_file_path)
+	var downloads_copy := _copy_log_to_downloads(log_file_path)
 	bundle_ok = bundle_ok and downloads_copy != "" and FileAccess.file_exists(downloads_copy)
 	if downloads_copy != "":
 		DirAccess.remove_absolute(downloads_copy)
+	# Developers config: default Yuri Aronov, placeholder phone means
+	# manual contact choice (no jid) until a real number is saved.
+	bundle_ok = bundle_ok and not developers.is_empty()
+	bundle_ok = bundle_ok and str(developers[0].get("name", "")) == "Юрий Аронов"
+	bundle_ok = bundle_ok and log_recipient_option != null and log_recipient_option.item_count == developers.size() + 1
+	var saved_selected := developer_selected
+	developer_selected = -1
+	bundle_ok = bundle_ok and _selected_developer_phone() == ""
+	developer_selected = saved_selected
+	bundle_ok = bundle_ok and _normalize_phone("+972-50 123 4567") == "972501234567"
+	# Lobby logs/debug entry and right-edge safe area.
+	bundle_ok = bundle_ok and lobby_hub != null and lobby_hub.get("logs_button") != null
+	var saved_sim_insets := simulated_safe_insets
+	simulated_safe_insets = Vector4.ZERO
+	var computed_insets := _compute_safe_insets()
+	simulated_safe_insets = saved_sim_insets
+	bundle_ok = bundle_ok and (not OS.has_feature("android") or computed_insets.z >= 48.0)
+	bundle_ok = bundle_ok and not sim_stop_requested
 	var telemetry_text := _telemetry_ndjson(1)
 	var telemetry_lines := telemetry_text.split("\n")
 	bundle_ok = bundle_ok and telemetry_lines.size() > 1
@@ -18829,18 +18843,12 @@ func _run_bot_self_test() -> void:
 	var full_payload := "[AUTOSAVE_CLEAN]\n%s\n[TELEMETRY_NDJSON]\n%s" % [JSON.stringify(clean_snapshot), telemetry_text]
 	bundle_ok = bundle_ok and full_payload.find("[AUTOSAVE_CLEAN]") < full_payload.find("[TELEMETRY_NDJSON]")
 	bundle_ok = bundle_ok and not JSON.stringify(clean_snapshot).contains("identity_token")
-	var long_payload := full_payload + "\n" + "x".repeat(9000)
-	var test_chunks := _split_log_chunks(long_payload, "FULL_PACKAGE")
-	bundle_ok = bundle_ok and test_chunks.size() > 1
-	for chunk in test_chunks:
-		bundle_ok = bundle_ok and _uri_encoded_length(chunk) <= 3200
-		bundle_ok = bundle_ok and chunk.contains("TYPE: FULL_PACKAGE") and chunk.contains("КОНЕЦ ЧАСТИ")
 	var payload_file := "user://exports/bot-test-telemetry.ndjson"
 	var payload_writer := FileAccess.open(payload_file, FileAccess.WRITE)
 	if payload_writer != null:
 		payload_writer.store_string(telemetry_text)
 		payload_writer.close()
-	var payload_downloads := _copy_bundle_to_downloads(payload_file)
+	var payload_downloads := _copy_log_to_downloads(payload_file)
 	bundle_ok = bundle_ok and payload_downloads != "" and FileAccess.file_exists(payload_downloads)
 	if payload_downloads != "":
 		DirAccess.remove_absolute(payload_downloads)
@@ -18867,7 +18875,7 @@ func _run_bot_self_test() -> void:
 				bundle_ok = bundle_ok and _contrast_ratio(Color.html(_highlight_colour(kind, surface)), surface) >= 4.5
 	theme_name = saved_theme_name
 	_apply_theme()
-	if not bundle_ok: print("BOT_TEST_BLOCK_FAIL log_bundle_test_controls_contrast bundle=", bundle, " spin=", test_count_spin.value if test_count_spin != null else -1, " telemetry_lines=", telemetry_lines.size(), " schema=", schema_parsed, " chunks=", test_chunks.size(), " payload_downloads=", payload_downloads, " downloads_copy=", downloads_copy, " logs_parent=", logs_top_button.get_parent() == controls_save_button.get_parent(), " dev_parent=", developer_tools_container.get_parent().name if developer_tools_container.get_parent() != null else "null", " test_parent=", test_row_ref.get_parent().name if test_row_ref.get_parent() != null else "null")
+	if not bundle_ok: print("BOT_TEST_BLOCK_FAIL log_bundle_test_controls_contrast log_file=", log_file_path, " spin=", test_count_spin.value if test_count_spin != null else -1, " telemetry_lines=", telemetry_lines.size(), " schema=", schema_parsed, " developers=", developers.size(), " payload_downloads=", payload_downloads, " downloads_copy=", downloads_copy, " logs_parent=", logs_top_button.get_parent() == controls_save_button.get_parent(), " dev_parent=", developer_tools_container.get_parent().name if developer_tools_container.get_parent() != null else "null", " test_parent=", test_row_ref.get_parent().name if test_row_ref.get_parent() != null else "null")
 	ok = ok and bundle_ok
 	checks.append("log_bundle_test_controls_contrast_audit")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
@@ -18900,6 +18908,7 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 	# [--simulate-strategy extreme]  # Праведник только «Заповедь», Бизнесмен только «Бизнес»
 	suppress_bot_auto = true
 	sim_fast = true
+	sim_stop_requested = false
 	if _logger() != null:
 		_logger().disable_file_logging = true
 	dice_audit_move = [0, 0, 0, 0, 0, 0]
@@ -18976,7 +18985,11 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 	var majority_games := 0
 	var finished_games := 0
 	var t0 := Time.get_ticks_msec()
+	var sim_slice_start := Time.get_ticks_msec()
 	for game_index in game_count:
+		if sim_stop_requested:
+			print("SIM_STOPPED games_done=%d" % game_index)
+			break
 		seed(base_seed + game_index * 100003)
 		players.clear()
 		player_order.clear()
@@ -18987,7 +19000,12 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 		var steps := 0
 		var game_min_money := START_MONEY
 		var game_negative := {}
-		while phase == "playing" and steps < 20000:
+		while phase == "playing" and steps < 20000 and not sim_stop_requested:
+			# Async time slice: never block the main loop longer than
+			# ~250 ms; the stop flag is honoured between slices.
+			if Time.get_ticks_msec() - sim_slice_start >= 250:
+				await get_tree().process_frame
+				sim_slice_start = Time.get_ticks_msec()
 			var actor := _pending_actor()
 			if actor <= 0 or not players.has(actor):
 				actor = _current_player_id()
@@ -19113,8 +19131,9 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 			game_index + 1, winner_role, steps, str(standings), int(stats["dividends"]),
 			int(stats["contracts"]), int(stats["prison"]), int(stats["trades"]), majority_peers.size(),
 			int(stats.get("donations", 0)), int(stats.get("donation_points", 0)), game_negative.size(), game_min_money])
-		if (game_index + 1) % 20 == 0:
+		if Time.get_ticks_msec() - sim_slice_start >= 250:
 			await get_tree().process_frame
+			sim_slice_start = Time.get_ticks_msec()
 	if _logger() != null:
 		_logger().disable_file_logging = false
 	var summary := {}
