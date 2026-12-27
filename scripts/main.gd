@@ -29,12 +29,13 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "5.0.13"
-const GAME_VERSION_CODE := 68
+const GAME_VERSION := "5.0.14"
+const GAME_VERSION_CODE := 69
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
-# external-config priority at startup. Advisor/log export fall back
-# to clipboard + local user:// files only.
+# external-config priority at startup. Log export still copies the
+# single unzipped file to public Downloads (no plugin) so WhatsApp
+# document picker can attach it manually; advisor uses clipboard.
 const ANDROID_PLUGIN_ENABLED := false
 const EXTERNAL_CONFIG_ENABLED := false
 const CENTRE_PANEL_LINES := 4  # fixed height of centre info/mini-log panels
@@ -620,6 +621,7 @@ var character_overlay: Control = null
 var character_cards_box: VBoxContainer = null
 var consultation_body: RichTextLabel
 var consultation_button: Button
+var end_turn_button: Button  # permanent, always visible in game; enabled only when turn can end
 var consultation_cache_text: String = ""
 var consultation_cache_lap: int = -999
 var consultation_export_status: Label
@@ -2402,10 +2404,13 @@ func _share_log_file(file_path: String) -> bool:
 				return true
 	# Fallback (template export without the plugin, desktop): copy the
 	# same single file to Downloads and open WhatsApp for manual attach.
-	var downloads_path := _copy_log_to_downloads(file_path) if EXTERNAL_CONFIG_ENABLED else ""
+	# Downloads copy is independent of external configs/plugin: plain
+	# file copy only, no permissions requested. Scoped storage may
+	# still refuse on some Android versions -> honest local fallback.
+	var downloads_path := _copy_log_to_downloads(file_path)
 	var visible_path := downloads_path if downloads_path != "" else absolute_path
 	DisplayServer.clipboard_set("%s\n%s" % [file_path.get_file(), visible_path])
-	_set_status(_tr("log_file_downloads") % visible_path)
+	_set_status(_tr("log_file_downloads") % visible_path if downloads_path != "" else _tr("log_file_local_only") % visible_path)
 	_logger().warning("UI", "log file plugin unavailable, Downloads copy=%s" % downloads_path)
 	OS.shell_open("https://wa.me/?text=" + (_tr("log_file_downloads") % file_path.get_file()).uri_encode())
 	return false
@@ -5276,6 +5281,20 @@ func _build_game() -> void:
 	action_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	centre_card_row2.add_child(action_box)
 	_build_fixed_action_row(action_plate)
+	# Permanent end-turn footer: created once, never hidden/recreated
+	# by action rebuilds. Disabled until own turn is rolled and no
+	# mandatory pending decision remains (see _sync_end_turn_button).
+	end_turn_button = _make_button(_tr("short_end"), 18, true, "check", _tr("tip_end"))
+	end_turn_button.name = "EndTurnButton"
+	end_turn_button.custom_minimum_size = Vector2(0, 48)
+	end_turn_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	end_turn_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	end_turn_button.clip_text = false
+	end_turn_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	end_turn_button.visible = true
+	end_turn_button.disabled = true
+	end_turn_button.pressed.connect(_on_end_turn_pressed)
+	action_plate.add_child(end_turn_button)
 	# П.36: баннер асинхронного обмена — не блокирует ход, виден поверх
 	# обычных действий; получатель отвечает, предлагающий может отозвать.
 	trade_banner = PanelContainer.new()
@@ -10852,7 +10871,17 @@ func _set_fixed_action_button(button: Button, enabled: bool, tooltip: String, bl
 	_set_tooltip(button, tooltip)
 
 
+func _sync_end_turn_button(my_id: int, current_id: int) -> void:
+	if end_turn_button == null or not is_instance_valid(end_turn_button):
+		return
+	end_turn_button.visible = true
+	end_turn_button.text = _bidi(_tr("short_end"))
+	_set_tooltip(end_turn_button, _tr("tip_end"))
+	end_turn_button.disabled = not (phase == "playing" and current_id == my_id and has_rolled and pending.is_empty() and not test_run_active)
+
+
 func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
+	_sync_end_turn_button(my_id, current_id)
 	var my_money := int(players[my_id].get("money", 0)) if players.has(my_id) else 0
 	var my_employer := int(players[my_id].get("employer", 0)) if players.has(my_id) else 0
 	var action_sig := "%s|%d|%d|%s|%s|%d|%d|%s|%.2f|%.2f|%s|%s|%s|%s" % [phase, my_id, current_id, str(has_rolled) + str(last_dice), str(pending), my_money, my_employer, theme_name, contrast, brightness, str(test_run_active), board_theme, str(_ability_action_available(my_id)), _skills_text(my_id) + str(trade_offers) + str(satirical_mode) + str(_cards_of(my_id)) + str(int(players[my_id].get("points", 0)) if players.has(my_id) else 0)]
@@ -11102,9 +11131,8 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 			action_title.text = _bidi(_render_log_template(str(last_action_result["key"]), last_action_result.get("args", []), language))
 		else:
 			action_title.text = _bidi(_tr("action_done"))
-		var end_button := _make_button(_tr("short_end"), 20, true, "check", _tr("tip_end"))
-		_set_tooltip(end_button, _tr("tip_end"))
-		end_button.pressed.connect(_on_end_turn_pressed)
+		# End turn lives in the permanent EndTurnButton footer of the
+		# centre card (always visible); no duplicate here.
 		var after_buttons: Array = []
 		if players.has(my_id) and int(players[my_id].get("employer", 0)) != 0:
 			var mutual_button2 := _make_button(_tr("contract_end_mutual"), 20, false, "contract", _tr("tip_long_press"))
@@ -11116,7 +11144,6 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 				var employer_offer2 := _make_button(_tr("contract_end_mutual_worker") % _display_name(worker_id), 20, false, "contract", _tr("tip_long_press"))
 				employer_offer2.pressed.connect(_on_contract_end_offer_pressed.bind(worker_id))
 				after_buttons.append(employer_offer2)
-		after_buttons.append(end_button)
 		_action_row(after_buttons)
 	suppress_themed_register = false
 
@@ -20019,6 +20046,23 @@ func _run_bot_self_test() -> void:
 	bundle_ok = bundle_ok and payload_downloads != "" and FileAccess.file_exists(payload_downloads)
 	if payload_downloads != "":
 		DirAccess.remove_absolute(payload_downloads)
+	# Downloads log copy must not depend on external configs/plugin.
+	bundle_ok = bundle_ok and not EXTERNAL_CONFIG_ENABLED and downloads_copy != ""
+	bundle_ok = bundle_ok and end_turn_button != null and end_turn_button.visible and end_turn_button.name == "EndTurnButton"
+	var saved_phase_end := phase
+	var saved_rolled_end := has_rolled
+	var saved_pending_end := pending.duplicate(true)
+	phase = "playing"
+	has_rolled = true
+	pending = {}
+	_sync_end_turn_button(1, 1)
+	bundle_ok = bundle_ok and not end_turn_button.disabled
+	pending = {"kind": "action", "actor": 1}
+	_sync_end_turn_button(1, 1)
+	bundle_ok = bundle_ok and end_turn_button.disabled and end_turn_button.visible
+	phase = saved_phase_end
+	has_rolled = saved_rolled_end
+	pending = saved_pending_end
 	bundle_ok = bundle_ok and logs_overlay != null and logs_top_button != null
 	bundle_ok = bundle_ok and logs_top_button.get_parent() == controls_save_button.get_parent()
 	bundle_ok = bundle_ok and developer_tools_container.get_parent() != settings_overlay

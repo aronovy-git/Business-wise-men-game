@@ -912,6 +912,7 @@ const STRINGS := {
 	"log_send_full_package": ["Отправить полный пакет (Лог + Autosave)", "שליחת חבילה מלאה (יומן + שמירה אוטומטית)", "Send full package (Log + Autosave)"],
 	"log_file_opening": ["Файл лога готов, открывается WhatsApp…", "קובץ היומן מוכן, WhatsApp נפתח…", "Log file is ready, opening WhatsApp…"],
 	"log_file_downloads": ["Файл лога скопирован в Загрузки: %s. Имя файла скопировано в буфер — в WhatsApp прикрепите его вручную: Документ → Загрузки.", "קובץ היומן הועתק להורדות: %s. שם הקובץ הועתק — צרפו אותו ידנית ב־WhatsApp: מסמך ← הורדות.", "Log file copied to Downloads: %s. The file name is on the clipboard — attach it manually in WhatsApp: Document → Downloads."],
+	"log_file_local_only": ["Не удалось скопировать лог в Загрузки. Файл остался локально: %s. Имя и путь скопированы в буфер; скопируйте текст отчёта кнопкой выше.", "לא הצלחנו להעתיק את היומן להורדות. הקובץ נשאר מקומית: %s. השם והנתיב הועתקו; העתיקו את טקסט הדוח בכפתור למעלה.", "Could not copy the log to Downloads. The file stayed local: %s. Name and path are on the clipboard; copy the report text with the button above."],
 	"log_recipient_title": ["Получатель логов", "מקבל היומנים", "Log recipient"],
 	"log_recipient_none": ["Не выбрано (выбрать контакт вручную)", "לא נבחר (בחירת איש קשר ידנית)", "Not selected (choose a contact manually)"],
 	"log_recipient_name": ["Имя", "שם", "Name"],
