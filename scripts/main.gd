@@ -28,8 +28,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "5.0.0"
-const GAME_VERSION_CODE := 55
+const GAME_VERSION := "5.0.1"
+const GAME_VERSION_CODE := 56
 # п.47: адрес маленького файла последней версии (JSON или текст вида
 # "1.24 https://.../wifi-board-game-debug.apk"). Пусто = проверка
 # выключена и игра работает полностью офлайн; родитель при каждой
@@ -1882,6 +1882,27 @@ func _create_diagnostic_bundle(level: int, match_paths: Array = []) -> Dictionar
 	return {"ok": size > 0, "path": zip_path, "size": size, "autosave_included": not autosave_bytes.is_empty()}
 
 
+func _copy_bundle_to_downloads(zip_path: String) -> String:
+	# No-plugin fallback: put a copy in the public Downloads folder so
+	# WhatsApp's document picker can see it (user:// is app-private and
+	# invisible to other apps). Returns the destination path or "".
+	var candidates: Array[String] = []
+	var downloads := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
+	if downloads != "":
+		candidates.append(downloads)
+	if OS.get_name() == "Android":
+		candidates.append("/storage/emulated/0/Download")
+		candidates.append("/storage/emulated/0/Downloads")
+	for dir_path in candidates:
+		if dir_path == "" or not DirAccess.dir_exists_absolute(dir_path):
+			continue
+		var dest := dir_path.path_join(zip_path.get_file())
+		if DirAccess.copy_absolute(zip_path, dest) == OK and FileAccess.file_exists(dest):
+			if FileAccess.get_file_as_bytes(dest).size() > 0:
+				return dest
+	return ""
+
+
 func _share_diagnostic_bundle(bundle: Dictionary) -> bool:
 	var zip_path := str(bundle.get("path", ""))
 	var absolute_path := ProjectSettings.globalize_path(zip_path)
@@ -1893,9 +1914,18 @@ func _share_diagnostic_bundle(bundle: Dictionary) -> bool:
 				_set_status(_tr("log_bundle_opening"))
 				return true
 	# Fallback (template export without the Android plugin, desktop):
-	# the ZIP is ready; copy its path and open WhatsApp with a note.
+	# copy the ZIP to the visible Downloads folder, put its file name
+	# and path on the clipboard, and open WhatsApp with instructions.
+	var downloads_path := _copy_bundle_to_downloads(zip_path)
+	if downloads_path != "":
+		DisplayServer.clipboard_set("%s\n%s" % [zip_path.get_file(), downloads_path])
+		_set_status(_tr("log_bundle_downloads") % downloads_path)
+		_logger().info("UI", "diagnostic bundle copied to Downloads path=%s" % downloads_path)
+		OS.shell_open("https://wa.me/?text=" + (_tr("log_bundle_downloads") % zip_path.get_file()).uri_encode())
+		return false
 	DisplayServer.clipboard_set(absolute_path)
 	_set_status(_tr("log_bundle_ready") % absolute_path)
+	_logger().warning("UI", "diagnostic bundle Downloads copy failed, private path only")
 	OS.shell_open("https://wa.me/?text=" + (_tr("log_bundle_ready") % zip_path.get_file()).uri_encode())
 	return false
 
@@ -18441,6 +18471,11 @@ func _run_bot_self_test() -> void:
 		zip_reader.close()
 	else:
 		bundle_ok = false
+	# No-plugin fallback: ZIP copy lands in the visible Downloads folder.
+	var downloads_copy := _copy_bundle_to_downloads(str(bundle.get("path", "")))
+	bundle_ok = bundle_ok and downloads_copy != "" and FileAccess.file_exists(downloads_copy)
+	if downloads_copy != "":
+		DirAccess.remove_absolute(downloads_copy)
 	var saved_theme_name := theme_name
 	for theme_id in _theme_order():
 		theme_name = str(theme_id)
