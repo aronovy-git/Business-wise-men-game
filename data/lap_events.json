@@ -7,7 +7,7 @@
       "polarity": "positive",
       "weight": 1,
       "effects": {
-        "money": 6000
+        "money": 72000
       },
       "text_key": "lap_event:lap_money_01:text"
     },
@@ -17,7 +17,7 @@
       "polarity": "positive",
       "weight": 1,
       "effects": {
-        "money": 4000,
+        "money": 48000,
         "joy": 2
       },
       "text_key": "lap_event:lap_money_02:text"
@@ -28,7 +28,7 @@
       "polarity": "negative",
       "weight": 1,
       "effects": {
-        "money": -4500
+        "money": -54000
       },
       "text_key": "lap_event:lap_money_03:text"
     },
@@ -38,7 +38,7 @@
       "polarity": "negative",
       "weight": 1,
       "effects": {
-        "money": -3000,
+        "money": -36000,
         "joy": -2
       },
       "text_key": "lap_event:lap_money_04:text"
@@ -49,19 +49,19 @@
       "polarity": "positive",
       "weight": 1,
       "effects": {
-        "money": 2500
+        "money": 30000
       },
       "choice": {
         "accept": {
           "effects": {
-            "money": 7000,
+            "money": 84000,
             "morality": -3
           },
           "accept_key": "lap_event:lap_money_05:accept"
         },
         "decline": {
           "effects": {
-            "money": 2500,
+            "money": 30000,
             "morality": 2
           },
           "decline_key": "lap_event:lap_money_05:decline"
@@ -75,19 +75,19 @@
       "polarity": "negative",
       "weight": 1,
       "effects": {
-        "money": -6000
+        "money": -72000
       },
       "choice": {
         "accept": {
           "effects": {
-            "money": -2000,
+            "money": -24000,
             "joy": -3
           },
           "accept_key": "lap_event:lap_money_06:accept"
         },
         "decline": {
           "effects": {
-            "money": -6000,
+            "money": -72000,
             "joy": 1
           },
           "decline_key": "lap_event:lap_money_06:decline"
@@ -101,7 +101,7 @@
       "polarity": "positive",
       "weight": 1,
       "effects": {
-        "money": 3500,
+        "money": 42000,
         "morality": 1
       },
       "text_key": "lap_event:lap_money_07:text"
@@ -112,7 +112,7 @@
       "polarity": "negative",
       "weight": 1,
       "effects": {
-        "money": -2500
+        "money": -30000
       },
       "text_key": "lap_event:lap_money_08:text"
     },
@@ -122,7 +122,7 @@
       "polarity": "positive",
       "weight": 1,
       "effects": {
-        "money": 5000,
+        "money": 60000,
         "joy": -2
       },
       "text_key": "lap_event:lap_money_09:text"
@@ -133,7 +133,7 @@
       "polarity": "negative",
       "weight": 1,
       "effects": {
-        "money": -3500,
+        "money": -42000,
         "morality": 2
       },
       "text_key": "lap_event:lap_money_10:text"
@@ -191,7 +191,7 @@
       "choice": {
         "accept": {
           "effects": {
-            "money": -3000,
+            "money": -36000,
             "morality": 5,
             "joy": 2
           },
@@ -217,7 +217,7 @@
       "choice": {
         "accept": {
           "effects": {
-            "money": 5000,
+            "money": 60000,
             "morality": -5
           },
           "accept_key": "lap_event:lap_morality_16:accept"
@@ -260,7 +260,7 @@
       "weight": 1,
       "effects": {
         "morality": 2,
-        "money": -1000
+        "money": -12000
       },
       "text_key": "lap_event:lap_morality_19:text"
     },
@@ -292,7 +292,7 @@
       "weight": 1,
       "effects": {
         "joy": 5,
-        "money": -800
+        "money": -9600
       },
       "text_key": "lap_event:lap_joy_22:text"
     },
@@ -313,7 +313,7 @@
       "weight": 1,
       "effects": {
         "joy": -5,
-        "money": -1000
+        "money": -12000
       },
       "text_key": "lap_event:lap_joy_24:text"
     },
@@ -328,7 +328,7 @@
       "choice": {
         "accept": {
           "effects": {
-            "money": -2500,
+            "money": -30000,
             "joy": 9
           },
           "accept_key": "lap_event:lap_joy_25:accept"
@@ -353,7 +353,7 @@
       "choice": {
         "accept": {
           "effects": {
-            "money": 4000,
+            "money": 48000,
             "joy": -8
           },
           "accept_key": "lap_event:lap_joy_26:accept"

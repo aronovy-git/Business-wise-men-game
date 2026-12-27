@@ -143,6 +143,15 @@ const ICON_MAP := {
 ## Положительные тянутся к праведным (школа, детский сад, аптека,
 ## книжный), отрицательные — к бизнесменам/грешным (кафе, рынок,
 ## торговый центр, гостиница), банк/почта/мастерская около нейтрали.
+## NPC demand audit by stable tile id: daily goods are bought most,
+## then services, production, education/municipal and luxury least.
+const DEMAND_MAP := {
+	2: "education", 3: "daily", 6: "daily", 7: "daily", 10: "education",
+	11: "production", 14: "education", 15: "services", 18: "daily",
+	19: "municipal", 22: "services", 23: "services", 26: "production",
+	27: "daily", 30: "production", 31: "production", 34: "luxury",
+	35: "daily", 38: "luxury", 39: "luxury",
+}
 const MORAL_MAP := {
 	2: 80,    # Школа
 	3: 35,    # Кошерный магазин
@@ -212,10 +221,10 @@ static func get_tiles() -> Array:
 	]
 	for tile in result:
 		if str(tile.get("type", "")) == "enterprise":
-			tile["value"] = int(round(12000.0 + clampf(float(int(tile["value"]) - 500) / 700.0, 0.0, 1.0) * 18000.0))  # v0.3 asset_cost~18000
-			tile["stake"] = 2200  # v0.3 base_income
+			tile["value"] = int(round(144000.0 + clampf(float(int(tile["value"]) - 500) / 700.0, 0.0, 1.0) * 216000.0))  # annual: enterprises 144k..360k ₪
+			tile["stake"] = 26400  # annual base business income/exposure
 		elif str(tile.get("type", "")) == "loss":
-			tile["loss"] = int(round(2200.0 * clampf(float(int(tile["loss"])) / 40.0, 0.6, 1.15)))  # salary-8500 base_penalty
+			tile["loss"] = int(round(26400.0 * clampf(float(int(tile["loss"])) / 40.0, 0.6, 1.15)))  # annual penalty base
 	for index in EVENT_MAP.keys():
 		result[index]["skill"] = str(EVENT_MAP[index][0])
 		result[index]["event"] = str(EVENT_MAP[index][1])
@@ -228,6 +237,13 @@ static func get_tiles() -> Array:
 		result[index]["icon"] = str(ICON_MAP[index])
 	for index in MORAL_MAP.keys():
 		result[index]["moral"] = int(MORAL_MAP[index])
+	for tile in result:
+		var tile_id := int(tile.get("id", -1)) if tile.has("id") else result.find(tile)
+		tile["demand_category"] = str(DEMAND_MAP.get(tile_id, ""))
+		tile["commercial"] = str(tile.get("type", "")) == "enterprise" and tile_id not in [2, 10, 19]
+		tile["business_bonus"] = 6900 if bool(tile["commercial"]) else 0
+		tile["study_bonus"] = 1 if tile_id in [1, 2, 5, 9, 10, 13, 14, 25, 29, 33] else 0
+		tile["donation_bonus"] = 1 if tile_id in [1, 13, 17, 21, 25, 29, 33] else 0
 	# v1.19 п.26: равномерное распределение типов по доске.
 	# Шаблон периода 4: заповедь/СТАРТ, предприятие, штраф, предприятие
 	# (M E L E ×10 = 10 заповедей incl. СТАРТ, 20 предприятий, 10 штрафов).

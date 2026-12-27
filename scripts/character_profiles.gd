@@ -1,23 +1,24 @@
 class_name CharacterProfiles
 extends RefCounted
 
-## Salary-8500 rebalance: three archetypes, ten deliberately
+## Annual economy: cash and asset income/value are yearly ₪.
+## Salary-8500/month rebalance: three archetypes, ten deliberately
 ## unbalanced starting profiles, two inclinations each (30% learning
 ## discount + faster learning). Lubavitch son is the cap exception:
 ## wisdom 120 with wisdom_cap 120 and huge cash/assets.
 ## asset_income is paid once per completed lap; asset_value is the
 ## capital value used in standings (roughly one average enterprise).
 const PROFILES := [
-	{"id": "lubavitch_son", "archetype": "sage", "wisdom": 120, "wisdom_cap": 120, "cash": 150000, "path": "judaism", "inclinations": ["цадик", "учитель"], "assets": [{"income": 6000, "value": 18000}, {"income": 5500, "value": 18000}, {"income": 5500, "value": 18000}]},
-	{"id": "athos_novice", "archetype": "sage", "wisdom": 45, "cash": 500, "path": "christianity", "inclinations": ["священник", "кантор"], "assets": []},
-	{"id": "sufi_dervish", "archetype": "sage", "wisdom": 40, "cash": 500, "path": "islam", "inclinations": ["имам", "учитель"], "assets": [{"income": 2000, "value": 7000}]},
-	{"id": "philosophy_professor", "archetype": "sage", "wisdom": 38, "cash": 15000, "path": "science", "inclinations": ["учёный", "учитель"], "assets": [{"income": 3000, "value": 10000}]},
-	{"id": "ramat_gan_ordinary", "archetype": "ordinary", "wisdom": 15, "cash": 10000, "path": "judaism", "inclinations": ["учитель", "кантор"], "assets": [{"income": 5500, "value": 18000}]},
-	{"id": "podil_burgher", "archetype": "ordinary", "wisdom": 10, "cash": 20000, "path": "christianity", "inclinations": ["софер", "учитель"], "assets": [{"income": 8000, "value": 26000}]},
-	{"id": "physics_teacher", "archetype": "ordinary", "wisdom": 24, "cash": 4000, "path": "science", "inclinations": ["учёный", "учитель"], "assets": [{"income": 3000, "value": 10000}]},
-	{"id": "rockefeller_son", "archetype": "businessman", "wisdom": 0, "cash": 5000, "path": "christianity", "inclinations": ["банкир", "CEO"], "assets": [{"income": 6000, "value": 18000}, {"income": 5500, "value": 18000}, {"income": 5500, "value": 18000}]},
-	{"id": "rothschild_heir", "archetype": "businessman", "wisdom": 5, "cash": 80000, "path": "judaism", "inclinations": ["банкир", "адвокат"], "assets": [{"income": 8000, "value": 26000}, {"income": 7000, "value": 23000}, {"income": 7000, "value": 23000}]},
-	{"id": "tel_aviv_startuper", "archetype": "businessman", "wisdom": 8, "cash": 1000, "path": "science", "inclinations": ["CEO", "торговец"], "assets": [{"income": 7000, "value": 20000}, {"income": 5000, "value": 14000}]},
+	{"id": "lubavitch_son", "archetype": "sage", "wisdom": 120, "wisdom_cap": 120, "cash": 1800000, "path": "judaism", "inclinations": ["цадик", "учитель"], "assets": [{"income": 72000, "value": 216000}, {"income": 66000, "value": 216000}, {"income": 66000, "value": 216000}]},
+	{"id": "athos_novice", "archetype": "sage", "wisdom": 45, "cash": 6000, "path": "christianity", "inclinations": ["священник", "кантор"], "assets": []},
+	{"id": "sufi_dervish", "archetype": "sage", "wisdom": 40, "cash": 6000, "path": "islam", "inclinations": ["имам", "учитель"], "assets": [{"income": 24000, "value": 84000}]},
+	{"id": "philosophy_professor", "archetype": "sage", "wisdom": 38, "cash": 180000, "path": "science", "inclinations": ["учёный", "учитель"], "assets": [{"income": 36000, "value": 120000}]},
+	{"id": "ramat_gan_ordinary", "archetype": "ordinary", "wisdom": 15, "cash": 120000, "path": "judaism", "inclinations": ["учитель", "кантор"], "assets": [{"income": 66000, "value": 216000}]},
+	{"id": "podil_burgher", "archetype": "ordinary", "wisdom": 10, "cash": 240000, "path": "christianity", "inclinations": ["софер", "учитель"], "assets": [{"income": 96000, "value": 312000}]},
+	{"id": "physics_teacher", "archetype": "ordinary", "wisdom": 24, "cash": 48000, "path": "science", "inclinations": ["учёный", "учитель"], "assets": [{"income": 36000, "value": 120000}]},
+	{"id": "rockefeller_son", "archetype": "businessman", "wisdom": 0, "cash": 60000, "path": "christianity", "inclinations": ["банкир", "CEO"], "assets": [{"income": 72000, "value": 216000}, {"income": 66000, "value": 216000}, {"income": 66000, "value": 216000}]},
+	{"id": "rothschild_heir", "archetype": "businessman", "wisdom": 5, "cash": 960000, "path": "judaism", "inclinations": ["банкир", "адвокат"], "assets": [{"income": 96000, "value": 312000}, {"income": 84000, "value": 276000}, {"income": 84000, "value": 276000}]},
+	{"id": "tel_aviv_startuper", "archetype": "businessman", "wisdom": 8, "cash": 12000, "path": "science", "inclinations": ["CEO", "торговец"], "assets": [{"income": 84000, "value": 240000}, {"income": 60000, "value": 168000}]},
 ]
 
 static func count() -> int:
