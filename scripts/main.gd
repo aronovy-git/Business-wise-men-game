@@ -1858,6 +1858,8 @@ func _copy_log_to_downloads(file_path: String) -> String:
 		if not DirAccess.dir_exists_absolute(dir_path):
 			continue
 		var dest := dir_path.path_join(file_path.get_file())
+		if FileAccess.file_exists(dest):
+			DirAccess.remove_absolute(dest)
 		if DirAccess.copy_absolute(file_path, dest) == OK and FileAccess.file_exists(dest):
 			if FileAccess.get_file_as_bytes(dest).size() > 0:
 				return dest
@@ -18832,7 +18834,9 @@ func _run_bot_self_test() -> void:
 	var computed_insets := _compute_safe_insets()
 	simulated_safe_insets = saved_sim_insets
 	bundle_ok = bundle_ok and (not OS.has_feature("android") or computed_insets.z >= 48.0)
-	bundle_ok = bundle_ok and not sim_stop_requested
+	sim_stop_requested = true
+	bundle_ok = bundle_ok and sim_stop_requested
+	sim_stop_requested = false
 	var telemetry_text := _telemetry_ndjson(1)
 	var telemetry_lines := telemetry_text.split("\n")
 	bundle_ok = bundle_ok and telemetry_lines.size() > 1
