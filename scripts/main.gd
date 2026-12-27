@@ -33,8 +33,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "6.0.3"
-const GAME_VERSION_CODE := 75
+const GAME_VERSION := "6.0.4"
+const GAME_VERSION_CODE := 76
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
 # external-config priority at startup. Log export still copies the
@@ -68,6 +68,9 @@ const BANK_EMPLOYER := -1
 const MUNICIPALITY := -2
 const NPC_EMPLOYER := -3  # invisible background NPC service pool
 const CONTRACT_PENALTY := 80
+const CONTRACT_RATES := [600, 750, 950, 1200, 1500]  # ILS/tile, terms 1..5
+const CONTRACT_STUDY_COST := 4000
+const CONTRACT_AUCTION_MAX_RATE := 3000
 const TITHE_POINTS_GAIN := 1
 const TITHE_POINTS_LOSS := 3
 const MITZVAH_POINTS := 3
@@ -730,6 +733,13 @@ var contrast_value: Label
 var brightness_slider: HSlider
 var brightness_value: Label
 var question_overlay: Control
+var contract_overlay: Control
+var contract_title_label: Label
+var contract_body_label: Label
+var contract_buttons_box: VBoxContainer
+var _contract_overlay_sig: String = ""
+var _shabashka_open: bool = false
+var question_study_label: Label
 var question_label: Label
 var question_options_box: VBoxContainer
 var shown_question_key: String = ""
@@ -2217,7 +2227,7 @@ func _npc_decision_active() -> bool:
 	var actor := _pending_actor()
 	if actor <= 0 or not players.has(actor) or bool(players[actor].get("is_bot", false)):
 		return false
-	return str(pending.get("kind", "")) in ["action", "action_roll", "buy_shares", "buy_counter", "question", "tithe", "trial", "lap_event", "contract_employer", "contract_duration", "contract_consent", "contract_end_offer"]
+	return str(pending.get("kind", "")) in ["action", "action_roll", "buy_shares", "buy_counter", "question", "tithe", "trial", "lap_event", "contract_employer", "contract_duration", "contract_auction", "contract_consent", "contract_end_offer"]
 
 
 func _npc_service_available(required: String) -> bool:
@@ -3491,7 +3501,7 @@ func _make_adaptive_tab_row(min_height: float = 48.0):
 
 
 func _all_overlays() -> Array:
-	return [popup_overlay, character_overlay, settings_overlay, logs_overlay, question_overlay, lap_event_overlay, trade_overlay, donate_overlay, consultation_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, journal_overlay, turn_card_overlay, cards_overlay, save_overlay, exit_overlay, update_overlay]
+	return [contract_overlay, popup_overlay, character_overlay, settings_overlay, logs_overlay, question_overlay, lap_event_overlay, trade_overlay, donate_overlay, consultation_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, journal_overlay, turn_card_overlay, cards_overlay, save_overlay, exit_overlay, update_overlay]
 
 func _apply_theme() -> void:
 	_sync_icon_palette()
@@ -4424,6 +4434,7 @@ func _build_ui() -> void:
 	_build_character_overlay()
 	_build_settings_overlay()
 	_build_question_overlay()
+	_build_contract_overlay()
 	_build_lap_event_overlay()
 	_build_trade_overlay()
 	_build_donate_overlay()
@@ -6486,6 +6497,9 @@ func _build_question_overlay() -> void:
 	question_plate.add_child(_icon_caption("question", _tr("question_title"), _tr("tip_rules"), 30.0, 19))
 	question_label = _make_label("", 27)
 	question_plate.add_child(question_label)
+	question_study_label = _make_label("", 21)
+	question_study_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	question_plate.add_child(question_study_label)
 	question_options_box = VBoxContainer.new()
 	question_options_box.add_theme_constant_override("separation", 10)
 	vbox.add_child(question_options_box)
@@ -6500,6 +6514,83 @@ func _build_question_overlay() -> void:
 	var hide_button := _make_button(_tr("short_hide"), 20, false, "hide", _tr("question_hide"))
 	hide_button.pressed.connect(func(): question_overlay.visible = false)
 	outer.add_child(hide_button)
+
+
+
+func _build_contract_overlay() -> void:
+	contract_overlay = _build_overlay(Vector2(760, 560), false)
+	var outer := _overlay_vbox(contract_overlay)
+	contract_title_label = _overlay_header(contract_overlay, outer, _tr("contract_auction_title") % [1, 600], 28, "contract")
+	var body := _overlay_scroll(outer)
+	contract_body_label = _make_label("", 22)
+	contract_body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	contract_body_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_child(contract_body_label)
+	contract_buttons_box = VBoxContainer.new()
+	contract_buttons_box.add_theme_constant_override("separation", 10)
+	contract_buttons_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_child(contract_buttons_box)
+
+
+func _refresh_contract_overlay() -> void:
+	if contract_overlay == null:
+		return
+	var kind := str(pending.get("kind", ""))
+	var actor := _pending_actor()
+	var my_id := _my_id()
+	var show := (kind in ["contract_duration", "contract_auction"] or _shabashka_open) and not test_run_active and phase == "playing"
+	if not show:
+		contract_overlay.visible = false
+		_contract_overlay_sig = ""
+		return
+	var sig := "%s|%s|%s|%s" % [kind, str(pending), language, str(_shabashka_open)]
+	if sig == _contract_overlay_sig and contract_overlay.visible:
+		return
+	_contract_overlay_sig = sig
+	for child in contract_buttons_box.get_children():
+		child.queue_free()
+	if _shabashka_open and kind == "action":
+		var tile_index := int(pending.get("tile", 0))
+		contract_title_label.text = _bidi(_tr("shabashka_title") % _tile_name(tile_index))
+		contract_body_label.text = _bidi(_tr("shabashka_body") % [_shabashka_fee(my_id, tile_index)])
+		var roll_btn := _make_button(_tr("shabashka_roll"), 22, true, "dice_pair", _tr("shabashka_tip"))
+		roll_btn.custom_minimum_size = Vector2(0, 56)
+		roll_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		roll_btn.pressed.connect(_on_shabashka_pressed)
+		contract_buttons_box.add_child(roll_btn)
+		var cancel_btn := _make_button(_tr("contract_auction_pass"), 22, false, "close", _tr("tip_close"))
+		cancel_btn.custom_minimum_size = Vector2(0, 56)
+		cancel_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cancel_btn.pressed.connect(func(): _shabashka_open = false; contract_overlay.visible = false; _contract_overlay_sig = "")
+		contract_buttons_box.add_child(cancel_btn)
+	elif kind == "contract_duration":
+		contract_title_label.text = _bidi(_tr("contract_term_title"))
+		contract_body_label.text = _bidi(_tr("contract_term_body"))
+		if actor == my_id:
+			for laps in [1, 2, 3, 4, 5]:
+				var b := _make_button((_tr("laps_count") % laps) + " · %d ₪" % _contract_rate(laps), 22, laps == 3, "contract", _tr("tip_long_press"))
+				b.custom_minimum_size = Vector2(0, 56)
+				b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				b.pressed.connect(_on_contract_duration_pressed.bind(laps))
+				contract_buttons_box.add_child(b)
+	else:
+		contract_title_label.text = _bidi(_tr("contract_auction_title") % [int(pending.get("laps", 1)), int(pending.get("rate", 0))])
+		var leader := int(pending.get("leader", 0))
+		contract_body_label.text = _bidi(_tr("contract_auction_body") % [_display_name(int(pending.get("worker", -1))), _employer_display_name(leader) if leader != 0 else "—", _display_name(actor)])
+		if actor == my_id:
+			var raise_btn := _make_button(_tr("contract_auction_raise"), 22, true, "bank", _tr("tip_long_press"))
+			raise_btn.custom_minimum_size = Vector2(0, 56)
+			raise_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			raise_btn.pressed.connect(_on_contract_auction_pressed.bind(true))
+			contract_buttons_box.add_child(raise_btn)
+			var pass_btn := _make_button(_tr("contract_auction_pass"), 22, false, "close", _tr("tip_long_press"))
+			pass_btn.custom_minimum_size = Vector2(0, 56)
+			pass_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			pass_btn.pressed.connect(_on_contract_auction_pressed.bind(false))
+			contract_buttons_box.add_child(pass_btn)
+	_apply_safe_area()
+	_raise_overlay(contract_overlay)
+	contract_overlay.visible = true
 
 
 func _build_lap_event_overlay() -> void:
@@ -11249,6 +11340,7 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 	var my_money := int(players[my_id].get("money", 0)) if players.has(my_id) else 0
 	var my_employer := int(players[my_id].get("employer", 0)) if players.has(my_id) else 0
 	var action_sig := "%s|%s|%s|%d|%d|%s|%s|%d|%d|%s|%.2f|%.2f|%s|%s|%s|%s" % [phase, language, str(player_order), my_id, current_id, str(has_rolled) + str(last_dice), str(pending), my_money, my_employer, theme_name, contrast, brightness, str(test_run_active), board_theme, str(_ability_action_available(my_id)), _skills_text(my_id) + str(trade_offers) + str(satirical_mode) + str(_cards_of(my_id)) + str(int(players[my_id].get("points", 0)) if players.has(my_id) else 0)]
+	_refresh_contract_overlay()
 	if action_sig == _action_signature and action_box.get_child_count() > 0:
 		return
 	_action_signature = action_sig
@@ -11342,6 +11434,12 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		if action_warning_label != null:
 			action_warning_label.visible = joy_blocked
 			action_warning_label.text = _bidi("⚠ " + _tr("joy_burnout_block")) if joy_blocked else ""
+		if not waiting_roll and _shabashka_eligible(my_id, action_tile_index):
+			var shab_btn := _make_button(_tr("shabashka_button"), 20, false, "contract", _tr("shabashka_tip"))
+			shab_btn.custom_minimum_size = Vector2(0, 52)
+			shab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			shab_btn.pressed.connect(_show_shabashka_overlay)
+			_action_row([shab_btn])
 		action_box.set_meta("dice_result_shown", true)
 		if waiting_roll:
 			var chosen := str(pending.get("choice", "business"))
@@ -11431,11 +11529,19 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 	if kind == "contract_duration" and actor == my_id:
 		action_title.text = _bidi(_tr("contract_duration_title") % _employer_display_name(int(pending.get("employer", BANK_EMPLOYER))))
 		var buttons: Array = []
-		for laps in [1, 2, 3]:
-			var b := _make_button(_tr("laps_count") % laps, 20, false, "refresh", _tr("tip_long_press"))
+		for laps in [1, 2, 3, 4, 5]:
+			var b := _make_button((_tr("laps_count") % laps) + " · %d ₪" % _contract_rate(laps), 20, false, "refresh", _tr("tip_long_press"))
 			b.pressed.connect(_on_contract_duration_pressed.bind(laps))
 			buttons.append(b)
 		_action_row(buttons)
+		return
+	if kind == "contract_auction" and actor == my_id:
+		action_title.text = _bidi(_tr("contract_auction_title") % [int(pending.get("laps", 1)), int(pending.get("rate", 0))])
+		var raise_btn := _make_button(_tr("contract_auction_raise"), 20, true, "bank", _tr("tip_long_press"))
+		raise_btn.pressed.connect(_on_contract_auction_pressed.bind(true))
+		var pass_btn := _make_button(_tr("contract_auction_pass"), 20, false, "close", _tr("tip_long_press"))
+		pass_btn.pressed.connect(_on_contract_auction_pressed.bind(false))
+		_action_row([raise_btn, pass_btn])
 		return
 	if kind == "contract_consent" and actor == my_id:
 		action_title.text = _bidi(_tr("contract_consent_title") % [_display_name(int(pending.get("worker", -1))), int(pending.get("laps", 1))])
@@ -11528,6 +11634,11 @@ func _show_question() -> void:
 	if str(localised_question.get("q", "")) == "":
 		localised_question = {"q": str(pending.get("q_text", "")), "options": pending.get("options", []), "answer": 0, "explain": ""}
 	question_label.text = _bidi(str(localised_question.get("q", "")))
+	if question_study_label != null:
+		var q_actor := _pending_actor()
+		var q_employer := int(players[q_actor].get("employer", 0)) if q_actor > 0 and players.has(q_actor) else 0
+		question_study_label.visible = q_employer != 0
+		question_study_label.text = _bidi(_tr("contract_study_5050") % [CONTRACT_STUDY_COST / 2, CONTRACT_STUDY_COST / 2, _employer_display_name(q_employer)]) if q_employer != 0 else ""
 	_question_pending_answer = -1
 	if question_result_label != null:
 		question_result_label.visible = false
@@ -14149,6 +14260,7 @@ func _host_roll(peer_id: int) -> void:
 	last_business_shown = false
 	var total := die
 	has_rolled = true
+	players[peer_id]["shabashka_used"] = false
 	var old_position := int(players[peer_id]["position"])
 	var raw_position := old_position + total
 	var new_position := raw_position % tiles.size()
@@ -14159,20 +14271,14 @@ func _host_roll(peer_id: int) -> void:
 		_logger().debug("MOVE", "player=%d %d -> %d tile=%s" % [peer_id, old_position, new_position, _tile_name(new_position)])
 	_log_key("dice_move", [{"player": peer_id}, die, {"tile": new_position}])
 	_queue_narration("narr_roll_detail", [{"player": peer_id}, die, {"tile": new_position}, _player_coefficient(peer_id)])
+	_pay_contract_per_tile(peer_id, die)
 	if raw_position >= tiles.size():
 		_log_lap_override = clampi(int(players[peer_id]["laps"]) + 1, 1, maxi(total_laps, 1))
 		players[peer_id]["laps"] = int(players[peer_id]["laps"]) + 1
 		_advance_profession_learning(peer_id)
 		var start_bonus := _cfg_int("pass_start_bonus", ConceptRules.BASE_SALARY)  # annual salary
 		var employer_id := int(players[peer_id].get("employer", 0))
-		var worker_salary := start_bonus
-		if employer_id != 0:
-			var employer_salary := int(round(float(start_bonus) * 0.40))  # bank/employer 40%
-			worker_salary = start_bonus - employer_salary
-			if employer_id > 0 and players.has(employer_id):
-				_add_money(employer_id, employer_salary, "money_contract_salary_in")
-			if not sim_fast:
-				_logger().info("CONTRACT", "salary_split worker=%d employer=%s gross=%d worker_part=%d employer_part=%d employer_pct=40" % [peer_id, _employer_display_name(employer_id), start_bonus, worker_salary, employer_salary])
+		var worker_salary := start_bonus  # contract pay is per-tile each turn, not at START
 		_add_money(peer_id, worker_salary, "money_start_in")
 		_add_points(peer_id, -2, "lap_decline")
 		_add_joy(peer_id, -2, "lap_decay")
@@ -14500,7 +14606,7 @@ func _after_action(peer_id: int) -> void:
 	# Банкротства нет: игрок без денег заключает трудовой контракт.
 	if phase == "playing" and pending.is_empty() and players.has(peer_id):
 		if int(players[peer_id].get("money", 0)) <= 0 and int(players[peer_id].get("employer", 0)) == 0 and not bool(players[peer_id].get("left", false)) and not _card_active(peer_id, "credit_line"):  # п.51 «Кредитная линия»: минус без контракта на круг
-			pending = {"kind": "contract_employer", "actor": peer_id, "declined": []}
+			pending = {"kind": "contract_duration", "actor": peer_id, "employer": 0, "declined": []}
 			_log_key("out_of_money", [{"player": peer_id}])
 			_queue_narration("narr_contract_needed", [{"player": peer_id}])
 			return
@@ -15027,6 +15133,7 @@ func _host_choose_action(peer_id: int, choice: String) -> void:
 	# Study opens the quiz modal (top CanvasLayer); bonuses are applied
 	# in _host_answer after the player answers, joy cost included there.
 	if choice == "study":
+		_apply_contract_study(peer_id)
 		var confession := _confession_of(peer_id)
 		var deck: Array = question_decks.get(confession, [])
 		if deck.is_empty():
@@ -15453,21 +15560,169 @@ func _host_contract_employer(peer_id: int, employer_id: int) -> void:
 	_broadcast_state()
 
 
+func _contract_rate(laps: int) -> int:
+	return int(CONTRACT_RATES[clampi(laps, 1, 5) - 1])
+
+
+func _eligible_employers(worker: int, declined: Array = []) -> Array:
+	var out: Array = []
+	for peer_id_variant in player_order:
+		var peer_id := int(peer_id_variant)
+		if peer_id == worker or peer_id in declined or not players.has(peer_id):
+			continue
+		if str(players[peer_id].get("role", "")) == "businessman" and not bool(players[peer_id].get("left", false)):
+			out.append(peer_id)
+	return out
+
+
+func _pay_contract_per_tile(worker: int, tiles_moved: int) -> void:
+	if not players.has(worker):
+		return
+	var employer_id := int(players[worker].get("employer", 0))
+	if employer_id == 0 or tiles_moved <= 0:
+		return
+	var rate := int(players[worker].get("contract_rate", _contract_rate(int(players[worker].get("contract_laps_left", 1)))))
+	var salary := rate * tiles_moved
+	var skill := int(players[worker].get("contract_skill", 0)) + _professions_of(worker).size()
+	var revenue := int(round(float(salary) * (1.25 + 0.05 * float(skill))))
+	_add_money(worker, salary, "money_contract_salary_in")
+	if employer_id > 0 and players.has(employer_id):
+		_add_money(employer_id, -salary, "money_contract_salary_out")
+		_add_money(employer_id, revenue, "money_contract_revenue_in")
+	if not sim_fast:
+		_logger().info("CONTRACT", "per_tile worker=%d employer=%s tiles=%d rate=%d salary=%d revenue=%d skill=%d" % [worker, _employer_display_name(employer_id), tiles_moved, rate, salary, revenue, skill])
+
+
+func _apply_contract_study(worker: int) -> void:
+	if not players.has(worker):
+		return
+	var employer_id := int(players[worker].get("employer", 0))
+	if employer_id == 0:
+		return
+	var half := CONTRACT_STUDY_COST / 2
+	_add_money(worker, -half, "money_contract_study_out")
+	if employer_id > 0 and players.has(employer_id):
+		_add_money(employer_id, -half, "money_contract_study_out")
+		_add_points(employer_id, 1, "contract_study")
+	players[worker]["contract_skill"] = int(players[worker].get("contract_skill", 0)) + 1
+	if not sim_fast:
+		_logger().info("CONTRACT", "study_50_50 worker=%d employer=%s cost=%d worker_part=%d employer_part=%d skill=%d owner_morality=+1" % [worker, _employer_display_name(employer_id), CONTRACT_STUDY_COST, half, half, int(players[worker]["contract_skill"])])
+
+
+
+func _tile_profession(tile_index: int) -> String:
+	if tile_index < 0 or tile_index >= tiles.size():
+		return ""
+	var prof := str(tiles[tile_index].get("profession", ""))
+	return prof if prof != "" else str(tiles[tile_index].get("loss_profession", ""))
+
+
+func _shabashka_eligible(peer_id: int, tile_index: int) -> bool:
+	if not players.has(peer_id) or int(players[peer_id].get("employer", 0)) == 0:
+		return false
+	if bool(players[peer_id].get("shabashka_used", false)):
+		return false
+	var prof := _tile_profession(tile_index)
+	return prof != "" and prof in _professions_of(peer_id) and _majority_owner(tile_index) != peer_id
+
+
+func _shabashka_fee(peer_id: int, tile_index: int) -> int:
+	var prof := _tile_profession(tile_index)
+	var level := maxi(_ability_level(peer_id, prof), 1)
+	var mult: float = [1.0, 1.25, 1.5][mini(level, 3) - 1]
+	return int(round(float(int(PROFESSION_PAY.get(prof, 80))) * 12.0 * mult))
+
+
+func _show_shabashka_overlay() -> void:
+	_shabashka_open = true
+	_contract_overlay_sig = ""
+	_refresh_contract_overlay()
+
+
+func _host_shabashka(peer_id: int, forced_roll: int = 0) -> bool:
+	if str(pending.get("kind", "")) != "action" or _pending_actor() != peer_id:
+		return false
+	var tile_index := int(pending.get("tile", -1))
+	if not _shabashka_eligible(peer_id, tile_index):
+		return false
+	players[peer_id]["shabashka_used"] = true
+	_add_points(peer_id, -2, "shabashka")
+	var roll := clampi(forced_roll, 1, 6) if forced_roll > 0 else randi_range(1, 6)
+	var fee := 0
+	var crit := ""
+	if roll >= 4:
+		fee = _shabashka_fee(peer_id, tile_index)
+		if roll == 6:
+			fee = int(round(float(fee) * 1.5))
+			players[peer_id]["contract_skill"] = int(players[peer_id].get("contract_skill", 0)) + 1
+			crit = "crit_success_extra_skill"
+		_add_money(peer_id, fee, "money_shabashka_in")
+	elif roll == 1:
+		_add_points(peer_id, -1, "shabashka_crit_fail")
+		crit = "crit_fail_extra_morality"
+	if not sim_fast:
+		_logger().info("CONTRACT", "shabashka worker=%d tile=%d profession=%s roll=%d success=%s fee=%d morality=-2 crit=%s" % [peer_id, tile_index, _tile_profession(tile_index), roll, str(roll >= 4), fee, crit])
+	_broadcast_state()
+	return true
+
+
 func _host_contract_duration(peer_id: int, laps: int) -> void:
 	if str(pending.get("kind", "")) != "contract_duration" or _pending_actor() != peer_id:
 		return
-	if laps < 1 or laps > 3:
+	if laps < 1 or laps > 5:
 		return
-	var employer_id := int(pending.get("employer", BANK_EMPLOYER))
 	var declined: Array = pending.get("declined", [])
-	if employer_id > 0 and players.has(employer_id) and not bool(players[employer_id].get("is_bot", false)):
-		# Работодатель-человек должен согласиться.
-		pending = {"kind": "contract_consent", "actor": employer_id, "worker": peer_id, "employer": employer_id, "laps": laps, "declined": declined}
-		_log_key("contract_offer", [{"player": peer_id}, {"player": employer_id}, laps])
+	var chosen := int(pending.get("employer", 0))
+	var rate := _contract_rate(laps)
+	if chosen != 0:
+		_finalize_contract(peer_id, chosen, laps, rate)
 		_broadcast_state()
+		return
+	var bidders := _eligible_employers(peer_id, declined)
+	if bidders.size() >= 2:
+		pending = {"kind": "contract_auction", "actor": int(bidders[0]), "worker": peer_id, "laps": laps, "rate": rate, "leader": 0, "passed": [], "bidders": bidders, "declined": declined}
+		if not sim_fast:
+			_logger().info("CONTRACT", "auction_start worker=%d laps=%d rate=%d bidders=%s" % [peer_id, laps, rate, str(bidders)])
+	elif bidders.size() == 1:
+		var employer_id := int(bidders[0])
+		if bool(players[employer_id].get("is_bot", false)):
+			_finalize_contract(peer_id, employer_id, laps, rate)
+		else:
+			pending = {"kind": "contract_consent", "actor": employer_id, "worker": peer_id, "employer": employer_id, "laps": laps, "rate": rate, "declined": declined}
+			_log_key("contract_offer", [{"player": peer_id}, {"player": employer_id}, laps])
 	else:
-		_finalize_contract(peer_id, employer_id, laps)
-		_broadcast_state()
+		_finalize_contract(peer_id, BANK_EMPLOYER, laps, rate)
+	_broadcast_state()
+
+
+func _host_contract_auction(peer_id: int, raise_bid: bool) -> void:
+	if str(pending.get("kind", "")) != "contract_auction" or _pending_actor() != peer_id:
+		return
+	var worker := int(pending.get("worker", -1))
+	var laps := int(pending.get("laps", 1))
+	var rate := int(pending.get("rate", _contract_rate(laps)))
+	var leader := int(pending.get("leader", 0))
+	var passed: Array = pending.get("passed", []).duplicate()
+	var bidders: Array = pending.get("bidders", []).duplicate()
+	if raise_bid and rate < CONTRACT_AUCTION_MAX_RATE:
+		rate = mini(int(round(float(rate) * 1.10 / 10.0)) * 10, CONTRACT_AUCTION_MAX_RATE)
+		leader = peer_id
+		passed.erase(peer_id)
+	else:
+		if peer_id not in passed:
+			passed.append(peer_id)
+	if not sim_fast:
+		_logger().info("CONTRACT", "auction_bid bidder=%d raise=%s rate=%d leader=%d passed=%s" % [peer_id, str(raise_bid), rate, leader, str(passed)])
+	var remaining: Array = []
+	for bidder_variant in bidders:
+		var bidder := int(bidder_variant)
+		if bidder != leader and bidder not in passed and players.has(bidder) and not bool(players[bidder].get("left", false)):
+			remaining.append(bidder)
+	if remaining.is_empty() or rate >= CONTRACT_AUCTION_MAX_RATE:
+		_finalize_contract(worker, leader if leader != 0 else BANK_EMPLOYER, laps, rate)
+	else:
+		pending = {"kind": "contract_auction", "actor": int(remaining[0]), "worker": worker, "laps": laps, "rate": rate, "leader": leader, "passed": passed, "bidders": bidders, "declined": pending.get("declined", [])}
+	_broadcast_state()
 
 
 func _host_contract_consent(peer_id: int, accept: bool) -> void:
@@ -15475,17 +15730,20 @@ func _host_contract_consent(peer_id: int, accept: bool) -> void:
 		return
 	var worker := int(pending.get("worker", -1))
 	var laps := int(pending.get("laps", 1))
+	var rate := int(pending.get("rate", _contract_rate(laps)))
 	var declined: Array = pending.get("declined", [])
 	if accept:
-		_finalize_contract(worker, peer_id, laps)
+		_finalize_contract(worker, peer_id, laps, rate)
 	else:
 		declined.append(peer_id)
-		pending = {"kind": "contract_employer", "actor": worker, "declined": declined}
+		pending = {"kind": "contract_duration", "actor": worker, "employer": 0, "declined": declined}
 		_log_key("contract_declined", [{"player": peer_id}, {"player": worker}])
 	_broadcast_state()
 
 
-func _finalize_contract(worker: int, employer_id: int, laps: int) -> void:
+func _finalize_contract(worker: int, employer_id: int, laps: int, rate: int = 0) -> void:
+	if rate <= 0:
+		rate = _contract_rate(laps)
 	var debt_cover := maxi(-int(players[worker].get("money", 0)), 0)
 	if debt_cover > 0:
 		if employer_id > 0 and players.has(employer_id):
@@ -15498,12 +15756,16 @@ func _finalize_contract(worker: int, employer_id: int, laps: int) -> void:
 	players[worker]["contract_debt_cover"] = debt_cover
 	players[worker]["employer"] = employer_id
 	players[worker]["contract_laps_left"] = laps
+	players[worker]["contract_rate"] = rate
+	players[worker]["contract_skill"] = int(players[worker].get("contract_skill", 0))
 	players[worker]["contract_expires"] = false
 	pending = {}
 	stats["contracts"] = int(stats["contracts"]) + 1
 	_stat_p(worker, "contracts_count", 1)
 	_log_key("contract_signed", [{"player": worker}, {"employer": employer_id}, laps])
 	_queue_narration("narr_contract_detail", [{"player": worker}, {"employer": employer_id}, laps])
+	if not sim_fast:
+		_logger().info("CONTRACT", "signed worker=%d employer=%s laps=%d rate_per_tile=%d" % [worker, _employer_display_name(employer_id), laps, rate])
 	_maybe_present_skill_choice(worker)
 
 
@@ -16136,6 +16398,26 @@ func _on_contract_duration_pressed(laps: int) -> void:
 		request_contract_duration.rpc_id(1, laps)
 
 
+func _on_shabashka_pressed() -> void:
+	_shabashka_open = false
+	contract_overlay.visible = false
+	if test_run_active:
+		return
+	if is_host:
+		_host_shabashka(1)
+	else:
+		request_shabashka.rpc_id(1)
+
+
+func _on_contract_auction_pressed(raise_bid: bool) -> void:
+	if test_run_active:
+		return
+	if is_host:
+		_host_contract_auction(1, raise_bid)
+	else:
+		request_contract_auction.rpc_id(1, raise_bid)
+
+
 func _on_contract_consent_pressed(accept: bool) -> void:
 	if test_run_active:
 		return
@@ -16260,6 +16542,18 @@ func request_contract_duration(laps: int) -> void:
 func request_contract_consent(accept: bool) -> void:
 	if multiplayer.is_server() and not is_bot_game and not test_run_active:
 		_host_contract_consent(multiplayer.get_remote_sender_id(), accept)
+
+
+@rpc("any_peer", "reliable")
+func request_shabashka() -> void:
+	if multiplayer.is_server() and not is_bot_game and not test_run_active:
+		_host_shabashka(multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "reliable")
+func request_contract_auction(raise_bid: bool) -> void:
+	if multiplayer.is_server() and not is_bot_game and not test_run_active:
+		_host_contract_auction(multiplayer.get_remote_sender_id(), raise_bid)
 
 
 @rpc("any_peer", "reliable")
@@ -16585,7 +16879,9 @@ func _perform_random_step() -> void:
 					choices.append(peer_id)
 			_host_contract_employer(actor, int(choices[randi_range(0, choices.size() - 1)]))
 		"contract_duration":
-			_host_contract_duration(actor, randi_range(1, 3))
+			_host_contract_duration(actor, randi_range(1, 5))
+		"contract_auction":
+			_host_contract_auction(actor, randf() < 0.5)
 		"contract_consent":
 			_host_contract_consent(actor, randi_range(0, 1) == 0)
 		"contract_end_offer":
@@ -16822,6 +17118,8 @@ func _bot_fallback(actor: int, reason: String) -> bool:
 			_host_contract_employer(actor, BANK_EMPLOYER)
 		"contract_duration":
 			_host_contract_duration(actor, 1)
+		"contract_auction":
+			_host_contract_auction(actor, false)
 		"contract_consent":
 			_host_contract_consent(actor, true)
 		"contract_end_offer":
@@ -16886,7 +17184,9 @@ func _run_bot_turns(generation: int) -> void:
 		var actor := _bot_actor_id()
 		if actor == -1:
 			break
-		if animate_bot_turns:
+		if str(pending.get("kind", "")) == "contract_auction":
+			await get_tree().create_timer(randf_range(0.5, 0.8)).timeout
+		elif animate_bot_turns:
 			await get_tree().create_timer(0.85).timeout
 		else:
 			await get_tree().process_frame
@@ -16927,6 +17227,9 @@ func _perform_bot_step(actor: int) -> void:
 				return
 			var pending_tile := int(pending.get("tile", -1))
 			var tile_type := str(tiles[pending_tile].get("type", "")) if pending_tile >= 0 else ""
+			if _shabashka_eligible(actor, pending_tile) and int(player.get("points", 0)) >= 12 and (int(player.get("money", 0)) < 20000 or randf() < 0.4):
+				_host_shabashka(actor)
+				return
 			var spiritual := tile_type in ["mitzvah", "start"] or pending_tile in ConceptRules.STUDY_TILES
 			var bot_choice := BotAI.post_landing_choice(int(player.get("joy", 0)), str(player.get("role", "sage")), tile_type, spiritual, int(player.get("money", 0)), ConceptRules.ACTION_RELAX_COST)
 			if not sim_fast:
@@ -16983,6 +17286,13 @@ func _perform_bot_step(actor: int) -> void:
 			if _pending_actor() != actor:
 				return
 			_host_contract_duration(actor, 1 if int(player.get("money", 0)) > -150 else 2)
+		"contract_auction":
+			if _pending_actor() != actor:
+				return
+			var auction_rate := int(pending.get("rate", 0))
+			var worker_id := int(pending.get("worker", -1))
+			var skilled := worker_id > 0 and players.has(worker_id) and not _professions_of(worker_id).is_empty()
+			_host_contract_auction(actor, int(player.get("money", 0)) > auction_rate * 40 and auction_rate < (1500 if skilled else 1100) and randf() < 0.7)
 		"contract_consent":
 			if _pending_actor() != actor:
 				return
@@ -17215,9 +17525,10 @@ func _run_bot_self_test() -> void:
 	players[1]["points"] = 0
 	pending = {}
 	_after_action(1)
-	ok = ok and str(pending.get("kind", "")) == "contract_employer"
-	_host_contract_employer(1, BANK_EMPLOYER)
 	ok = ok and str(pending.get("kind", "")) == "contract_duration"
+	for pid_contract in player_order:
+		if int(pid_contract) != 1:
+			players[pid_contract]["role"] = "sage"
 	_host_contract_duration(1, 2)
 	ok = ok and int(players[1]["employer"]) == BANK_EMPLOYER and int(players[1]["contract_laps_left"]) == 2
 	checks.append("contract")
@@ -20896,7 +21207,7 @@ func _run_bot_self_test() -> void:
 	checks.append("salary8500_profiles_bankruptcy_spiritual")
 	# 6.0.1 regressions: proportional joy, passive morale, bot burnout,
 	# log Next delay and extracted rule classes/facade.
-	var v601_ok := GAME_VERSION in ["6.0.1", "6.0.2", "6.0.3"] and GAME_VERSION_CODE >= 73
+	var v601_ok := GAME_VERSION in ["6.0.1", "6.0.2", "6.0.3", "6.0.4"] and GAME_VERSION_CODE >= 73
 	v601_ok = v601_ok and RulesFacade.total_wealth(500, 200, 1000) == 1000
 	v601_ok = v601_ok and RulesFacade.joy_from_wealth_gain_exact(100, 1000) > 1.0
 	v601_ok = v601_ok and RulesFacade.joy_from_wealth_gain_exact(100, 1000000) < 0.01
@@ -20911,7 +21222,7 @@ func _run_bot_self_test() -> void:
 	checks.append("v601_rules_hud_bot_log_joy_morale")
 	# 6.0.2: stale modal/action cache must not deaden a new game, and
 	# the async visual test driver must actually advance/log steps.
-	var v602_ok := GAME_VERSION in ["6.0.2", "6.0.3"] and GAME_VERSION_CODE >= 74
+	var v602_ok := GAME_VERSION in ["6.0.2", "6.0.3", "6.0.4"] and GAME_VERSION_CODE >= 74
 	var saved_dev_name_602 := name_edit.text if name_edit != null else ""
 	if name_edit != null:
 		name_edit.text = "YURA"
@@ -20948,7 +21259,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v602_ok
 	checks.append("v602_visual_test_input")
 	# 6.0.3: no free donate/relax, readable TTS employer, stats guard.
-	var v603_ok := GAME_VERSION == "6.0.3" and GAME_VERSION_CODE == 75
+	var v603_ok := GAME_VERSION in ["6.0.3", "6.0.4"] and GAME_VERSION_CODE >= 75
 	current_index = player_order.find(1)
 	phase = "playing"
 	pending = {}
@@ -21038,6 +21349,73 @@ func _run_bot_self_test() -> void:
 	if not v603_ok: print("BOT_TEST_BLOCK_FAIL v603_donate_tts_relax_stats tts=", contract_tts)
 	ok = ok and v603_ok
 	checks.append("v603_donate_tts_relax_stats")
+	# 6.0.4: contract term/auction/per-tile/study 50/50/modal.
+	var v604_ok := GAME_VERSION == "6.0.4" and GAME_VERSION_CODE == 76
+	v604_ok = v604_ok and [_contract_rate(1), _contract_rate(2), _contract_rate(3), _contract_rate(4), _contract_rate(5)] == [600, 750, 950, 1200, 1500]
+	if not players.has(3):
+		players[3] = {"name": "Bot 3", "money": 80000, "points": 0, "joy": 6, "laps": 0, "employer": 0, "contract_laps_left": 0, "role": "businessman", "is_bot": true, "position": 0}
+	if 3 not in player_order:
+		player_order.append(3)
+	players[1]["money"] = -5000
+	players[1]["employer"] = 0
+	players[1]["role"] = "sage"
+	players[2]["money"] = 100000
+	players[2]["role"] = "businessman"
+	players[2]["is_bot"] = true
+	players[2]["left"] = false
+	players[3]["money"] = 100000
+	players[3]["role"] = "businessman"
+	players[3]["is_bot"] = true
+	players[3]["left"] = false
+	player_order = [1, 2, 3]
+	pending = {"kind": "contract_duration", "actor": 1, "employer": 0, "declined": []}
+	_refresh_contract_overlay()
+	v604_ok = v604_ok and contract_overlay.visible and contract_buttons_box.get_child_count() == 5
+	var contract_panel := _overlay_panel(contract_overlay)
+	v604_ok = v604_ok and contract_panel != null and contract_panel.custom_minimum_size.x <= _safe_rect().size.x * 0.9 + 1.0 and contract_panel.custom_minimum_size.y <= _safe_rect().size.y * 0.9 + 1.0
+	_host_contract_duration(1, 5)
+	v604_ok = v604_ok and str(pending.get("kind", "")) == "contract_auction" and int(pending.get("rate", 0)) == 1500
+	_host_contract_auction(_pending_actor(), true)
+	v604_ok = v604_ok and int(pending.get("rate", 0)) == 1650
+	_host_contract_auction(_pending_actor(), false)
+	v604_ok = v604_ok and pending.is_empty() and int(players[1].get("employer", 0)) > 0 and int(players[1].get("contract_rate", 0)) == 1650 and int(players[1].get("contract_laps_left", 0)) == 5
+	var owner_604 := int(players[1]["employer"])
+	players[1]["money"] = 10000
+	players[owner_604]["money"] = 100000
+	players[owner_604]["points"] = 10
+	players[1]["contract_skill"] = 0
+	_pay_contract_per_tile(1, 4)
+	v604_ok = v604_ok and int(players[1]["money"]) == 10000 + 6600
+	v604_ok = v604_ok and int(players[owner_604]["money"]) == 100000 - 6600 + int(round(6600.0 * (1.25 + 0.05 * float(_professions_of(1).size()))))
+	_apply_contract_study(1)
+	v604_ok = v604_ok and int(players[1]["contract_skill"]) == 1 and int(players[owner_604]["points"]) == 11
+	v604_ok = v604_ok and int(players[1]["money"]) == 16600 - 2000
+	# Shabashka: employed, matching profession, not owner.
+	var shab_tile := -1
+	for ti in tiles.size():
+		if _tile_profession(ti) != "":
+			shab_tile = ti
+			break
+	var shab_prof := _tile_profession(shab_tile)
+	players[1]["professions"] = [shab_prof]
+	players[1]["profession_levels"] = {shab_prof: 2}
+	players[1]["skill_levels"] = {shab_prof: 2}
+	players[1]["money"] = 10000
+	players[1]["points"] = 20
+	players[1]["shabashka_used"] = false
+	pending = {"kind": "action", "actor": 1, "tile": shab_tile}
+	v604_ok = v604_ok and _shabashka_eligible(1, shab_tile)
+	var shab_fee := _shabashka_fee(1, shab_tile)
+	v604_ok = v604_ok and _host_shabashka(1, 6)
+	v604_ok = v604_ok and int(players[1]["points"]) == 18 and int(players[1]["money"]) == 10000 + int(round(float(shab_fee) * 1.5))
+	v604_ok = v604_ok and not _host_shabashka(1, 6)
+	pending = {}
+	players[1]["employer"] = 0
+	players[1]["contract_laps_left"] = 0
+	contract_overlay.visible = false
+	if not v604_ok: print("BOT_TEST_BLOCK_FAIL v604_contract_auction employer=", players[1].get("employer"), " rate=", players[1].get("contract_rate"), " money=", players[1].get("money"), " points=", players[1].get("points"), " pending=", pending, " buttons=", contract_buttons_box.get_child_count(), " overlay=", contract_overlay.visible)
+	ok = ok and v604_ok
+	checks.append("v604_contract_auction")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
