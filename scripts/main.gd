@@ -28,8 +28,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "4.7.7"
-const GAME_VERSION_CODE := 52
+const GAME_VERSION := "4.7.8"
+const GAME_VERSION_CODE := 53
 # п.47: адрес маленького файла последней версии (JSON или текст вида
 # "1.24 https://.../wifi-board-game-debug.apk"). Пусто = проверка
 # выключена и игра работает полностью офлайн; родитель при каждой
@@ -98,13 +98,13 @@ const EVENT_PAY := {"шохет": 75, "моэль": 100, "цадик": 95, "им
 # сильные профессии позже: строитель/банкир/врач/адвокат дают больше дохода.
 const CEO_COEFF := 1.25  # п.4: CEO — всё деловое улучшается на 25%
 const SPIRITUAL_COEFF := 8.0 / 6.0  # п.5: у обычного 6, у Цадика/наставника 8
-const PROFESSION_THRESHOLDS := {"CEO": 1400, "строитель": 1400, "банкир": 1300, "врач": 1250, "адвокат": 1150, "торговец": 1000, "повар": 850, "водитель": 700}  # п.49: снижены, относительный коэффициент ~1.0 вместо ~1.9
-const PROFESSION_SLOT_THRESHOLDS := [700, 1050, 1400]  # стоимость акций
+const PROFESSION_THRESHOLDS := {"CEO": 14000, "строитель": 9000, "банкир": 8000, "врач": 7000, "адвокат": 6000, "торговец": 5000, "повар": 4000, "водитель": 3000}  # стоимость акций в экономике ₪
+const PROFESSION_SLOT_THRESHOLDS := [3000, 6500, 10000]  # стоимость акций
 const PROFESSIONS := ["повар", "банкир", "торговец", "строитель", "врач", "водитель", "адвокат", "CEO"]
 const ABILITY_CAP := 3
 # Цены приобретения/продвижения (v1.14, пункт 3): сильные дороже, слабые дешевле.
 # Порог очков/капитала — допуск, цена платится деньгами и для навыков, и для профессий.
-const ABILITY_PRICES := {"цадик": [340, 260, 340], "имам": [340, 260, 340], "священник": [340, 260, 340], "учёный": [340, 260, 340], "шохет": [140, 110, 140], "софер": [130, 100, 130], "кантор": [110, 90, 110], "учитель": [120, 90, 120], "моэль": [100, 80, 100], "строитель": [220, 170, 220], "банкир": [220, 170, 220], "торговец": [190, 150, 190], "повар": [170, 130, 170], "адвокат": [160, 120, 160], "врач": [150, 120, 150], "водитель": [130, 100, 130], "CEO": [660, 520, 660]}  # п.4: CEO очень дорогой
+const ABILITY_PRICES := {"цадик": [340, 260, 340], "имам": [340, 260, 340], "священник": [340, 260, 340], "учёный": [340, 260, 340], "шохет": [140, 110, 140], "софер": [130, 100, 130], "кантор": [110, 90, 110], "учитель": [120, 90, 120], "моэль": [100, 80, 100], "строитель": [3300, 2550, 3300], "банкир": [3300, 2550, 3300], "торговец": [2850, 2250, 2850], "повар": [2550, 1950, 2550], "адвокат": [2400, 1800, 2400], "врач": [2250, 1800, 2250], "водитель": [1950, 1500, 1950], "CEO": [9900, 7800, 9900]}  # п.4: CEO очень дорогой
 const ABILITY_LEVEL_MULT := [1.0, 1.25, 1.5]  # плата L2 +25%, L3 +50% (настроено симуляциями v1.14)
 const ABILITY_LEVEL_POINTS := [2, 3, 4]  # очки исполнителя по уровню
 const BANKER_COMMISSION_RATE := 0.01  # банкир получает 1% с банковских операций: 5% давали ~600 монет/партию комиссии и перегревали профессию (симуляции эксперимента)
@@ -122,22 +122,27 @@ const TRIAL_CHEAT_POINTS := -6  # схитрить: штраф очков (не 
 # Праведник покупает «Благословение», Бизнесмен — карточки ниже,
 # включая «Всё схвачено». Каждая карточка — один раз за круг.
 const CARD_DEFS := {
-	"blessing": {"role": "sage", "base": 140, "rate": 0.06, "icon": "angel"},
-	"good_name": {"role": "sage", "base": 35, "rate": 0.015, "icon": "scales"},
-	"intercession": {"role": "sage", "base": 45, "rate": 0.02, "icon": "shield"},
-	"inspiration": {"role": "sage", "base": 50, "rate": 0.025, "icon": "points"},
-	"generous_hand": {"role": "sage", "base": 40, "rate": 0.02, "icon": "charity"},
-	"bank_friend": {"role": "businessman", "base": 25, "rate": 0.012, "icon": "bank"},
-	"accountant": {"role": "businessman", "base": 30, "rate": 0.015, "icon": "table"},
-	"lawyer": {"role": "businessman", "base": 40, "rate": 0.02, "icon": "lawsuit"},
-	"insider": {"role": "businessman", "base": 30, "rate": 0.015, "icon": "eye"},
-	"lobbyist": {"role": "businessman", "base": 60, "rate": 0.03, "icon": "person"},
-	"raider": {"role": "businessman", "base": 80, "rate": 0.04, "icon": "up"},
-	"credit_line": {"role": "businessman", "base": 50, "rate": 0.025, "icon": "contract"},
-	"monopolist": {"role": "businessman", "base": 70, "rate": 0.035, "icon": "chart"},
-	"grey_scheme": {"role": "businessman", "base": 90, "rate": 0.045, "icon": "devil"},
-	"all_fixed": {"role": "businessman", "base": 150, "rate": 0.07, "icon": "shield"},
+	"blessing": {"role": "sage", "base": 500, "rate": 0.09, "icon": "angel"},
+	"good_name": {"role": "sage", "base": 150, "rate": 0.025, "icon": "scales"},
+	"intercession": {"role": "sage", "base": 200, "rate": 0.035, "icon": "shield"},
+	"inspiration": {"role": "sage", "base": 250, "rate": 0.04, "icon": "points"},
+	"generous_hand": {"role": "sage", "base": 200, "rate": 0.03, "icon": "charity"},
+	"bank_friend": {"role": "businessman", "base": 125, "rate": 0.02, "icon": "bank"},
+	"accountant": {"role": "businessman", "base": 175, "rate": 0.025, "icon": "table"},
+	"lawyer": {"role": "businessman", "base": 225, "rate": 0.035, "icon": "lawsuit"},
+	"insider": {"role": "businessman", "base": 175, "rate": 0.025, "icon": "eye"},
+	"lobbyist": {"role": "businessman", "base": 400, "rate": 0.05, "icon": "person"},
+	"raider": {"role": "businessman", "base": 550, "rate": 0.065, "icon": "up"},
+	"credit_line": {"role": "businessman", "base": 300, "rate": 0.04, "icon": "contract"},
+	"monopolist": {"role": "businessman", "base": 500, "rate": 0.06, "icon": "chart"},
+	"grey_scheme": {"role": "businessman", "base": 650, "rate": 0.075, "icon": "devil"},
+	"all_fixed": {"role": "businessman", "base": 1000, "rate": 0.11, "icon": "shield"},
 }
+const PROFESSION_JOY_ACQUIRE := 6
+const PROFESSION_JOY_PROMOTE := 3
+const PROFESSION_JOY_LAP := 3  # половина регулярного кайфа профессии
+const PROFESSION_JOY_BUSINESS := 3  # вторая половина: успешный Бизнес
+const PROFESSION_STUDY_BONUS := 1  # +1 морали за верную Учёбу в круг профессии
 const CARD_ORDER := ["blessing", "good_name", "intercession", "inspiration", "generous_hand", "bank_friend", "accountant", "lawyer", "insider", "lobbyist", "raider", "credit_line", "monopolist", "grey_scheme", "all_fixed"]
 const TEST_RUN_MAX_STEPS := 8000
 const TEST_RUN_STEP_DELAY := 0.42
@@ -493,6 +498,10 @@ var _log_programmatic_scroll: bool = false
 var _log_last_scroll_value: float = 0.0
 var _log_bottom_follow: bool = false
 var log_page_label: Label
+var log_player_filter: OptionButton
+var log_tile_type_filter: OptionButton
+var log_filter_player_id: int = -1
+var log_filter_tile_type: String = "all"
 var log_page: int = 1
 var log_follow_latest: bool = true
 var log_has_new: bool = false
@@ -514,7 +523,7 @@ var trade_cash: int = 0  # >0: предлагающий доплачивает; 
 var trade_give_label: Label
 var trade_get_label: Label
 var trade_cash_label: Label
-var trade_summary_label: Label
+var trade_summary_label: RichTextLabel
 var test_status_label: Label
 var action_title: Label
 var action_warning_label: Label
@@ -540,8 +549,8 @@ var _popup_swipe_active: bool = false
 var _popup_swipe_done: bool = false
 var _popup_swipe_start: Vector2 = Vector2.ZERO
 var _last_popup_swipe_msec: int = 0
-var popup_body: Label
-var popup_body_bottom: Label
+var popup_body: RichTextLabel
+var popup_body_bottom: RichTextLabel
 var popup_dice_button: Button
 var popup_dice_label: Label
 var popup_dice_stake: int = 0
@@ -562,7 +571,8 @@ var donate_cash_label: Label
 var donate_cash_caption: Label
 var donate_ent_option: OptionButton
 var donate_share_label: Label
-var donate_preview_label: Label
+var donate_preview_label: RichTextLabel
+var donate_confirm_button: Button
 var settings_overlay: Control
 var breadcrumb_label: Label
 var rules_overlay: Control
@@ -583,7 +593,7 @@ var exit_overlay: Control = null
 var lobby_exit_button: Button = null
 var _speech_mode: String = "command"  # command|rules
 var stats_overlay: Control
-var stats_body: Label
+var stats_body: RichTextLabel
 var stats_chart_box: VBoxContainer  # п.7: бары ресурсов по игрокам
 var chart_overlay: Control
 var chart_box: VBoxContainer
@@ -591,7 +601,9 @@ var buy_overlay: Control
 var buy_title: Label
 var buy_note: Label
 var buy_amount_label: Label
-var buy_cost_label: Label
+var buy_cost_label: RichTextLabel
+var buy_badge_labels: Array = []
+var buy_percent_slider: HSlider
 var buy_confirm_button: Button
 var buy_max_button: Button
 var buy_percent: int = 0
@@ -2519,6 +2531,9 @@ func _apply_theme() -> void:
 		edit.add_theme_stylebox_override("normal", _panel_style(_theme_colour("panel"), _theme_colour("accent"), 1, 8))
 		edit.add_theme_color_override("font_color", _theme_colour("text"))
 		edit.add_theme_color_override("font_placeholder_color", _theme_colour("text").lerp(_theme_colour("panel"), 0.5))
+	for rich_label in [popup_body, popup_body_bottom, stats_body, donate_preview_label, buy_cost_label]:
+		if rich_label != null:
+			rich_label.add_theme_color_override("default_color", _theme_colour("text"))
 	if log_view != null:
 		log_view.add_theme_color_override("default_color", _theme_colour("text"))
 		log_view.add_theme_stylebox_override("normal", _panel_style(_theme_colour("panel"), _theme_colour("accent"), 1, 8))
@@ -2651,6 +2666,29 @@ func _make_label(text: String, font_size: int = 18) -> Label:
 	if not suppress_themed_register:
 		themed_labels.append(label)
 	return label
+
+
+func _make_rich_label(font_size: int = 18) -> RichTextLabel:
+	# Информационные окна: только [b]/[color], без кликабельных [url].
+	var label := RichTextLabel.new()
+	label.bbcode_enabled = true
+	label.fit_content = true
+	label.scroll_active = false
+	label.selection_enabled = false
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.add_theme_font_size_override("normal_font_size", font_size)
+	label.add_theme_font_size_override("bold_font_size", font_size)
+	label.add_theme_color_override("default_color", _theme_colour("text"))
+	return label
+
+
+func _set_parameter_text(label: RichTextLabel, text: String, already_bbcode: bool = false) -> void:
+	if label == null:
+		return
+	var rendered := text if already_bbcode else LogHighlight.bbcode_escape(text)
+	label.layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "he" else Control.LAYOUT_DIRECTION_LTR
+	label.text = _bidi(LogHighlight.highlight_log_numbers(rendered))
 
 
 func _make_button(text: String, font_size: int = 20, primary: bool = false, icon_kind: String = "", tooltip: String = "") -> Button:
@@ -3298,10 +3336,10 @@ func _build_ui() -> void:
 	popup_sections_box = VBoxContainer.new()
 	popup_sections_box.add_theme_constant_override("separation", 10)
 	popup_scroll_box.add_child(popup_sections_box)
-	popup_body = _make_label("", 21)
+	popup_body = _make_rich_label(21)
 	popup_body.visible = false
 	popup_scroll_box.add_child(popup_body)
-	popup_body_bottom = _make_label("", 21)
+	popup_body_bottom = _make_rich_label(21)
 	popup_body_bottom.visible = false
 	popup_scroll_box.add_child(popup_body_bottom)
 	# п.28: менее важное — таблица кубика за отдельной кнопкой.
@@ -5127,7 +5165,7 @@ func _build_trade_overlay() -> void:
 	(cash_row[1] as Button).pressed.connect(func(): _trade_adjust("cash", -50))
 	(cash_row[3] as Button).pressed.connect(func(): _trade_adjust("cash", 50))
 	vbox.add_child(cash_row[0])
-	trade_summary_label = _make_label("", 20)
+	trade_summary_label = _make_rich_label(20)
 	vbox.add_child(trade_summary_label)
 	var buttons := HBoxContainer.new()
 	outer.add_child(buttons)
@@ -5153,8 +5191,8 @@ func _build_donate_overlay() -> void:
 	vbox.add_child(donate_cash_caption)
 	var cash_row := _trade_stepper_row(_tr("donate_amount"))
 	donate_cash_label = cash_row[2]
-	(cash_row[1] as Button).pressed.connect(func(): _donate_adjust("cash", -5000))
-	(cash_row[3] as Button).pressed.connect(func(): _donate_adjust("cash", 5000))
+	(cash_row[1] as Button).pressed.connect(func(): _donate_adjust("cash", -1000))
+	(cash_row[3] as Button).pressed.connect(func(): _donate_adjust("cash", 1000))
 	vbox.add_child(cash_row[0])
 	vbox.add_child(_icon_caption("shares", _tr("donate_ent"), _tr("tip_shares"), 28.0, 19))
 	donate_ent_option = _make_option([], 20, "shares")
@@ -5163,18 +5201,19 @@ func _build_donate_overlay() -> void:
 	vbox.add_child(donate_ent_option)
 	var share_row := _trade_stepper_row(_tr("donate_share_amount"))
 	donate_share_label = share_row[2]
-	(share_row[1] as Button).pressed.connect(func(): _donate_adjust("shares", -5000))
-	(share_row[3] as Button).pressed.connect(func(): _donate_adjust("shares", 5000))
+	(share_row[1] as Button).pressed.connect(func(): _donate_adjust("shares", -1000))
+	(share_row[3] as Button).pressed.connect(func(): _donate_adjust("shares", 1000))
 	vbox.add_child(share_row[0])
-	donate_preview_label = _make_label("", 21)
+	donate_preview_label = _make_rich_label(21)
 	vbox.add_child(donate_preview_label)
 	var buttons := HBoxContainer.new()
 	buttons.add_theme_constant_override("separation", 10)
 	outer.add_child(buttons)
-	var confirm := _make_button(_tr("short_donate"), 21, true, "charity", _tr("tip_donate"))
-	confirm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	confirm.pressed.connect(_on_donate_confirm_pressed)
-	buttons.add_child(confirm)
+	donate_confirm_button = _make_button(_tr("short_donate"), 21, true, "charity", _tr("tip_donate"))
+	donate_confirm_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	donate_confirm_button.custom_minimum_size = Vector2(0, 56)
+	donate_confirm_button.pressed.connect(_on_donate_confirm_pressed)
+	buttons.add_child(donate_confirm_button)
 	var cancel := _make_button(_tr("short_cancel"), 21, false, "close", _tr("tip_cancel"))
 	cancel.pressed.connect(func(): donate_overlay.visible = false)
 	buttons.add_child(cancel)
@@ -5200,17 +5239,30 @@ func _donate_points_for_value(value: int, rolled: bool = false, peer_id: int = -
 	return int(floor(points))
 
 
+func _donate_unavailable_key() -> String:
+	if phase != "playing" or test_run_active:
+		return "donate_unavailable_pending"
+	if _current_player_id() != _my_id():
+		return "donate_unavailable_turn"
+	if not pending.is_empty() and not (str(pending.get("kind", "")) == "action" and int(pending.get("actor", -1)) == _my_id()):
+		return "donate_unavailable_pending"
+	if players.has(_my_id()) and int(players[_my_id()].get("laps", 0)) >= maxi(total_laps - 1, 0):
+		return "donate_unavailable_final"
+	if players.has(_my_id()) and int(players[_my_id()].get("donation_lap_value", 0)) >= 2000:
+		return "donate_unavailable_limit"
+	return ""
+
+
 func _open_donate_overlay() -> void:
 	_logger().info("UI", "open _open_donate_overlay")
-	if phase != "playing" or test_run_active or not pending.is_empty():
-		return
-	if _current_player_id() != _my_id():
-		return
+	# Дар не должен выглядеть мёртвой кнопкой: окно открывается и в фазе
+	# выбора действия, а если сейчас нельзя — внутри явно написана причина.
 	donate_cash_amount = 0
 	donate_share_amount = 0
 	_fill_share_option(donate_ent_option, _my_id())
 	_refresh_donate_summary()
 	donate_overlay.visible = true
+	_raise_overlay(donate_overlay)
 
 
 func _donate_adjust(which: String, delta: int) -> void:
@@ -5234,13 +5286,23 @@ func _refresh_donate_summary() -> void:
 	var tile := donate_ent_option.get_item_id(donate_ent_option.selected)
 	var share_value := _share_money_value(tile, donate_share_amount) if tile >= 0 else 0
 	var total_value := donate_cash_amount + share_value
-	if total_value <= 0:
-		donate_preview_label.text = _bidi(_tr("donate_preview_none"))
+	var unavailable := _donate_unavailable_key()
+	if unavailable != "":
+		_set_parameter_text(donate_preview_label, _tr(unavailable))
+	elif total_value <= 0:
+		_set_parameter_text(donate_preview_label, _tr("donate_preview_none"))
+	elif total_value < 2000:
+		_set_parameter_text(donate_preview_label, _tr("donate_preview_min") % [total_value, 2000])
 	else:
-		donate_preview_label.text = _bidi(_tr("donate_preview") % [total_value, int(round(float(_donate_points_for_value(int(donate_cash_amount / 100) + int(floor(float(share_value) * 0.7 / 100.0)), false, _my_id())) * 0.15))])
+		_set_parameter_text(donate_preview_label, _tr("donate_preview") % [total_value, 2 + (2 if _card_active(_my_id(), "generous_hand") else 0)])
+	if donate_confirm_button != null:
+		donate_confirm_button.disabled = unavailable != "" or total_value < 2000
 
 
 func _on_donate_confirm_pressed() -> void:
+	if _donate_unavailable_key() != "":
+		_refresh_donate_summary()
+		return
 	_interrupt_narration_for_local_action()
 	var tile := donate_ent_option.get_item_id(donate_ent_option.selected)
 	donate_overlay.visible = false
@@ -5758,7 +5820,7 @@ func _build_stats_overlay() -> void:
 	stats_chart_box.add_theme_constant_override("separation", 6)
 	stats_chart_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vbox.add_child(stats_chart_box)
-	stats_body = _make_label("", 18)
+	stats_body = _make_rich_label(18)
 	stats_body.custom_minimum_size = Vector2(0, 0)
 	stats_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stats_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -5835,6 +5897,7 @@ func _rebuild_stats_chart() -> void:
 			cell.add_child(bar)
 			var value_label := _make_label(str(value), 16)
 			value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			value_label.add_theme_color_override("font_color", _contrast_safe(colour, _theme_colour("panel")))
 			cell.add_child(value_label)
 			grid.add_child(cell)
 
@@ -5898,10 +5961,11 @@ func _stats_bar_group(title_key: String, icon: String, rows: Array) -> void:
 		value_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		value_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		value_label.size_flags_stretch_ratio = 0.15
-		value_label.add_theme_color_override("font_color", _theme_colour("text"))
+		value_label.add_theme_color_override("font_color", _contrast_safe(Color.html(LogHighlight.COLOUR_LOSS) if int(row[1]) < 0 else colour, _theme_colour("panel")))
 		line.add_child(value_label)
 	var footer := _make_label("Σ %d %s" % [total_value, unit], 16)
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	footer.add_theme_color_override("font_color", _contrast_safe(Color.html(LogHighlight.COLOUR_LOSS if total_value < 0 else LogHighlight.COLOUR_NEUTRAL), _theme_colour("panel")))
 	box.add_child(footer)
 
 func _stats_grouped_charts() -> void:
@@ -6040,6 +6104,7 @@ func _stats_enterprise_table() -> void:
 			cell.add_child(bar)
 			var value_label := _make_label(str(int(metric[0])) + ("%" if int(metric[1]) == 100 else ""), 14)
 			value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			value_label.add_theme_color_override("font_color", _contrast_safe(Color.html(LogHighlight.COLOUR_LOSS) if int(metric[0]) < 0 else metric[2], _theme_colour("panel")))
 			cell.add_child(value_label)
 			grid.add_child(cell)
 
@@ -6087,8 +6152,7 @@ func _open_stats_overlay() -> void:
 	_stats_enterprise_table()
 	if stats_body != null:
 		stats_body.visible = stats_tab == "details"
-		stats_body.text = _statistics_text(false) if stats_tab == "details" else ""
-		stats_body.layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "he" else Control.LAYOUT_DIRECTION_LTR
+		_set_parameter_text(stats_body, _statistics_text(true) if stats_tab == "details" else "", true)
 	stats_overlay.visible = true
 	_live_stats_signature = _live_stats_signature_now()
 	_raise_overlay(stats_overlay)
@@ -6641,6 +6705,22 @@ func _build_journal_overlay() -> void:
 	log_bottom_button.tooltip_text = _tr("log_scroll_bottom")
 	log_bottom_button.pressed.connect(_on_log_scroll_bottom_pressed)
 	header.add_child(log_bottom_button)
+	var filters := HBoxContainer.new()
+	filters.name = "JournalFilters"
+	filters.add_theme_constant_override("separation", 8)
+	outer.add_child(filters)
+	log_player_filter = _make_option([], 17, "player")
+	log_player_filter.name = "JournalPlayerFilter"
+	log_player_filter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	log_player_filter.custom_minimum_size = Vector2(0, 44)
+	log_player_filter.item_selected.connect(_on_log_player_filter_selected)
+	filters.add_child(log_player_filter)
+	log_tile_type_filter = _make_option([], 17, "table")
+	log_tile_type_filter.name = "JournalTileTypeFilter"
+	log_tile_type_filter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	log_tile_type_filter.custom_minimum_size = Vector2(0, 44)
+	log_tile_type_filter.item_selected.connect(_on_log_tile_type_filter_selected)
+	filters.add_child(log_tile_type_filter)
 	log_view = RichTextLabel.new()
 	log_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	log_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -6698,11 +6778,86 @@ func _on_log_scroll_value_changed(value: float) -> void:
 	_log_last_scroll_value = value
 
 
+func _refresh_journal_filters() -> void:
+	if log_player_filter == null or log_tile_type_filter == null:
+		return
+	log_player_filter.clear()
+	log_player_filter.add_item(_bidi(_tr("filter_all_players")), -1)
+	for peer_id_variant in player_order:
+		var peer_id := int(peer_id_variant)
+		if players.has(peer_id):
+			log_player_filter.add_item(_bidi(_display_name(peer_id)), peer_id)
+	for i in log_player_filter.item_count:
+		if log_player_filter.get_item_id(i) == log_filter_player_id:
+			log_player_filter.select(i)
+			break
+	log_tile_type_filter.clear()
+	var type_ids := ["all", "enterprise", "loss", "spiritual"]
+	for i in type_ids.size():
+		log_tile_type_filter.add_item(_bidi(_tr("log_filter_tile_" + str(type_ids[i]))), i)
+		if str(type_ids[i]) == log_filter_tile_type:
+			log_tile_type_filter.select(i)
+
+
+func _on_log_player_filter_selected(index: int) -> void:
+	log_filter_player_id = log_player_filter.get_item_id(index)
+	_log_signature = ""
+	_refresh_log()
+
+
+func _on_log_tile_type_filter_selected(index: int) -> void:
+	log_filter_tile_type = ["all", "enterprise", "loss", "spiritual"][clampi(index, 0, 3)]
+	_log_signature = ""
+	_refresh_log()
+
+
+func _log_entry_refs(value: Variant, player_ids: Dictionary, tile_ids: Dictionary) -> void:
+	if value is Dictionary:
+		if value.has("player"):
+			player_ids[int(value["player"])] = true
+		if value.has("employer") and int(value["employer"]) > 0:
+			player_ids[int(value["employer"])] = true
+		if value.has("tile"):
+			tile_ids[int(value["tile"])] = true
+		if value.has("service_event"):
+			tile_ids[int(value["service_event"])] = true
+		for nested in value.values():
+			_log_entry_refs(nested, player_ids, tile_ids)
+	elif value is Array:
+		for nested in value:
+			_log_entry_refs(nested, player_ids, tile_ids)
+
+
+func _log_entry_matches_filters(entry: Dictionary) -> bool:
+	if log_filter_player_id < 0 and log_filter_tile_type == "all":
+		return true
+	var player_ids := {}
+	var tile_ids := {}
+	_log_entry_refs(entry.get("args", []), player_ids, tile_ids)
+	if log_filter_player_id >= 0 and not player_ids.has(log_filter_player_id):
+		return false
+	if log_filter_tile_type != "all":
+		var matched := false
+		for tile_id_variant in tile_ids.keys():
+			var tile_id := int(tile_id_variant)
+			if tile_id < 0 or tile_id >= tiles.size():
+				continue
+			var tile_type := str(tiles[tile_id].get("type", ""))
+			if log_filter_tile_type == "spiritual":
+				matched = matched or tile_type in ["mitzvah", "start"]
+			else:
+				matched = matched or tile_type == log_filter_tile_type
+		if not matched:
+			return false
+	return true
+
+
 func _open_journal_overlay() -> void:
 	_logger().info("UI", "open _open_journal_overlay")
 	_log_bottom_follow = false
 	log_follow_latest = true
 	_log_signature = ""
+	_refresh_journal_filters()
 	_refresh_log()
 	journal_overlay.visible = true
 	_raise_overlay(journal_overlay)
@@ -6810,46 +6965,92 @@ func _open_chart_overlay() -> void:
 	_raise_overlay(chart_overlay)
 
 
+func _buy_badge() -> Label:
+	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_theme_stylebox_override("panel", _panel_style(_theme_colour("secondary"), _theme_colour("border"), 1, 8))
+	var label := _make_label("", 16)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	label.clip_text = true
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	panel.add_child(label)
+	buy_badge_labels.append(label)
+	return label
+
+
 func _build_buy_overlay() -> void:
-	buy_overlay = _build_overlay(Vector2(760, 600), false)
+	# Переговоры: одна строка заголовка, бейджи, селектор процента,
+	# сводка и крупная CTA. Окно на modal layer поверх карточки/HUD.
+	buy_overlay = _build_overlay(Vector2(820, 620), false)
 	var outer := _overlay_vbox(buy_overlay)
-	buy_title = _overlay_header(buy_overlay, outer, "", 28, "shares")
+	buy_title = _overlay_header(buy_overlay, outer, "", 24, "shares")
+	buy_title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	buy_title.clip_text = true
+	buy_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	buy_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var vbox := _overlay_scroll(outer)
-	var buy_profile_row := HBoxContainer.new()
-	buy_profile_row.add_theme_constant_override("separation", 10)
-	vbox.add_child(buy_profile_row)
-	buy_profile_icon = _make_icon("scales", 44.0, _tr("tip_profile"))
-	buy_profile_row.add_child(buy_profile_icon)
-	buy_note = _make_label("", 20)
+	vbox.add_theme_constant_override("separation", 10)
+	var badges := HBoxContainer.new()
+	badges.name = "NegotiationBadges"
+	badges.add_theme_constant_override("separation", 8)
+	vbox.add_child(badges)
+	buy_badge_labels.clear()
+	for badge_i in 4:
+		var badge := _buy_badge()
+		badges.add_child(badge.get_parent())
+	buy_note = _make_label("", 17)
 	buy_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	buy_profile_row.add_child(buy_note)
+	vbox.add_child(buy_note)
+	var selector := _plate(vbox)
+	selector.add_child(_icon_caption("shares", _tr("buy_percent_selector"), _tr("tip_shares"), 26.0, 18))
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
-	vbox.add_child(row)
+	row.add_theme_constant_override("separation", 8)
+	selector.add_child(row)
 	for delta in [-5, -1, 1, 5]:
-		var step := _make_button(("%s%d%%" % ["+" if delta > 0 else "−", absi(delta)]), 22, false, "shares", _tr("tip_shares"))
+		var step := _make_button(("%s%d%%" % ["+" if delta > 0 else "−", absi(delta)]), 20, false, "shares", _tr("tip_shares"))
 		step.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		step.custom_minimum_size = Vector2(0, 52)
 		step.pressed.connect(_buy_adjust.bind(delta))
 		row.add_child(step)
 		if delta == -1:
 			buy_amount_label = _make_label("0%", 30)
 			buy_amount_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			buy_amount_label.custom_minimum_size = Vector2(190, 54)
+			buy_amount_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			buy_amount_label.custom_minimum_size = Vector2(170, 54)
+			buy_amount_label.add_theme_color_override("font_color", _contrast_safe(Color.html(LogHighlight.COLOUR_ENTERPRISE), _theme_colour("panel")))
 			row.add_child(buy_amount_label)
-	buy_max_button = _make_button("33%", 21, false, "shares", _tr("tip_shares"))
+	buy_percent_slider = HSlider.new()
+	buy_percent_slider.name = "NegotiationPercentSlider"
+	buy_percent_slider.min_value = 0
+	buy_percent_slider.max_value = 33
+	buy_percent_slider.step = 1
+	buy_percent_slider.custom_minimum_size = Vector2(0, 44)
+	buy_percent_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	buy_percent_slider.value_changed.connect(_on_buy_slider_changed)
+	selector.add_child(buy_percent_slider)
+	buy_max_button = _make_button("", 20, false, "shares", _tr("tip_shares"))
+	buy_max_button.custom_minimum_size = Vector2(0, 50)
 	buy_max_button.pressed.connect(func(): buy_percent = _buy_max_percent(_my_id(), int(pending.get("tile", -1))); _refresh_buy_summary())
-	vbox.add_child(buy_max_button)
-	buy_cost_label = _make_label("", 22)
-	vbox.add_child(buy_cost_label)
+	selector.add_child(buy_max_button)
+	var summary := _plate(vbox)
+	summary.add_child(_icon_caption("stats", _tr("buy_summary"), _tr("tip_profile"), 26.0, 18))
+	buy_cost_label = _make_rich_label(21)
+	summary.add_child(buy_cost_label)
 	var buttons := HBoxContainer.new()
 	buttons.add_theme_constant_override("separation", 10)
 	outer.add_child(buttons)
-	buy_confirm_button = _make_button(_tr("short_propose"), 21, true, "shares", _tr("tip_profile"))
+	buy_confirm_button = _make_button(_tr("short_propose"), 23, true, "shares", _tr("tip_profile"))
 	buy_confirm_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	buy_confirm_button.size_flags_stretch_ratio = 2.0
+	buy_confirm_button.custom_minimum_size = Vector2(0, 64)
 	buy_confirm_button.pressed.connect(func(): _on_buy_pressed(buy_percent))
 	buttons.add_child(buy_confirm_button)
 	var skip_button := _make_button(_tr("short_no"), 21, false, "close", _tr("buy_shares_skip"))
 	skip_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	skip_button.size_flags_stretch_ratio = 1.0
+	skip_button.custom_minimum_size = Vector2(0, 64)
 	skip_button.pressed.connect(func(): _on_buy_pressed(0))
 	buttons.add_child(skip_button)
 
@@ -7190,6 +7391,12 @@ func _buy_max_percent(peer_id: int, tile_index: int) -> int:
 	return result
 
 
+func _on_buy_slider_changed(value: float) -> void:
+	var tile_index := int(pending.get("tile", -1))
+	buy_percent = clampi(int(round(value)), 0, _buy_max_percent(_my_id(), tile_index))
+	_refresh_buy_summary()
+
+
 func _open_buy_overlay() -> void:
 	_logger().info("UI", "open _open_buy_overlay")
 	var tile_index := int(pending.get("tile", -1))
@@ -7198,6 +7405,7 @@ func _open_buy_overlay() -> void:
 	buy_percent = mini(buy_percent, _buy_max_percent(_my_id(), tile_index))
 	_refresh_buy_summary()
 	buy_overlay.visible = true
+	_raise_overlay(buy_overlay)
 
 
 func _buy_adjust(delta: int) -> void:
@@ -7215,20 +7423,33 @@ func _refresh_buy_summary() -> void:
 	buy_title.text = _bidi(_tr("buy_shares_title") % _tile_name(tile_index))
 	if buy_profile_icon != null:
 		buy_profile_icon.set_icon(_moral_icon_kind(_enterprise_moral(tile_index)), _theme_colour("accent"))
-	buy_note.text = _bidi((_tr("buy_shares_note") % [free_pct, int(players[_my_id()].get("money", 0)) if players.has(_my_id()) else 0]) + "\n" + (_tr("profile_line") % [_tr(_profile_label_key(_enterprise_moral(tile_index))), _enterprise_moral(tile_index), _player_moral_rating(_my_id()), _tr(_match_label_key(_negotiation_match(_my_id(), tile_index)))]))
+	buy_note.text = _bidi(_tr("buy_shares_note_short"))
+	var badge_texts := [
+		_tr("buy_badge_profile") % [_tr(_profile_label_key(_enterprise_moral(tile_index))), _enterprise_moral(tile_index)],
+		_tr("buy_badge_match") % [_player_moral_rating(_my_id()), _tr(_match_label_key(_negotiation_match(_my_id(), tile_index)))],
+		_tr("buy_badge_free") % free_pct,
+		_tr("buy_badge_money") % (int(players[_my_id()].get("money", 0)) if players.has(_my_id()) else 0),
+	]
+	for badge_i in mini(buy_badge_labels.size(), badge_texts.size()):
+		(buy_badge_labels[badge_i] as Label).text = _bidi(str(badge_texts[badge_i]))
 	buy_amount_label.text = _bidi(_tr("buy_shares_amount") % buy_percent)
 	var owned_after := _shares_of(_my_id(), tile_index) + _buy_nominal(tile_index, buy_percent)
 	var owned_pct := int(round(100.0 * float(owned_after) / float(base)))
 	var majority_suffix := _tr("buy_shares_majority") if owned_after * 2 > base else ""
 	var cost_text := _tr("buy_shares_cost") % [_buy_cost(tile_index, buy_percent), owned_pct, majority_suffix]
 	if buy_max_button != null:
-		buy_max_button.text = _bidi("%d%%" % _buy_percent_cap(_my_id(), tile_index))
+		buy_max_button.text = _bidi(_tr("buy_max") % _buy_max_percent(_my_id(), tile_index))
+	if buy_percent_slider != null:
+		buy_percent_slider.set_block_signals(true)
+		buy_percent_slider.max_value = maxi(_buy_max_percent(_my_id(), tile_index), 1)
+		buy_percent_slider.value = buy_percent
+		buy_percent_slider.set_block_signals(false)
 	if pending.has("insider_roll") and buy_percent > 0:
 		var preview := _negotiation_outcome(_my_id(), tile_index, buy_percent, float(pending.get("insider_roll", -1.0)), float(pending.get("insider_price_roll", -1.0)), float(pending.get("insider_counter_roll", -1.0)))
 		var preview_cost := int(round(float(_buy_cost(tile_index, int(preview.get("percent", buy_percent)))) * float(int(preview.get("price_pct", 100))) / 100.0))
 		cost_text += "\n" + _tr("insider_preview_" + str(preview.get("outcome", "accept"))) % [int(preview.get("percent", buy_percent)), preview_cost, int(preview.get("price_pct", 100))]
-	buy_cost_label.text = _bidi(cost_text)
-	buy_confirm_button.text = _bidi(_tr("short_propose") + " · %d%%" % buy_percent)
+	_set_parameter_text(buy_cost_label, cost_text)
+	buy_confirm_button.text = _bidi(_tr("buy_cta") % [buy_percent, _buy_cost(tile_index, buy_percent)])
 	buy_confirm_button.disabled = buy_percent <= 0
 
 
@@ -7519,7 +7740,7 @@ func _refresh_trade_summary() -> void:
 		cash_text = _tr("trade_cash_pay") % trade_cash
 	elif trade_cash < 0:
 		cash_text = _tr("trade_cash_receive") % absi(trade_cash)
-	trade_summary_label.text = _bidi(_tr("trade_summary") % [give_text, cash_text, get_text])
+	_set_parameter_text(trade_summary_label, _tr("trade_summary") % [give_text, cash_text, get_text])
 
 
 func _on_trade_send_pressed() -> void:
@@ -9313,7 +9534,7 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		var my_joy := int(players[my_id].get("joy", 0))
 		var availability := ConceptRules.action_availability(action_tile_type, my_joy)
 		var business_money := ConceptRules.action_business_money(action_tile_type)
-		var study_gain := ConceptRules.action_study_morality(action_tile_type, action_tile_index)
+		var study_gain := _study_gain_for(my_id, action_tile_type, action_tile_index)
 		var relax_values := ConceptRules.action_relax(my_money)
 		var relax_tip := _tr("tip_action_relax_free") if int(relax_values[0]) == 0 else _tr("tip_action_relax") % int(relax_values[0])
 		var waiting_roll := kind == "action_roll"
@@ -9671,7 +9892,10 @@ func _add_popup_plate(heading: String, lines: Array) -> void:
 		box.add_child(head)
 	var text := "\n".join(lines).strip_edges()
 	if text != "":
-		box.add_child(_make_label(text, 20))
+		var rich := _make_rich_label(20)
+		rich.add_theme_color_override("default_color", _readable_on(plate_bg))
+		_set_parameter_text(rich, text)
+		box.add_child(rich)
 	popup_sections_box.add_child(plate)
 
 
@@ -9711,9 +9935,9 @@ func _show_popup(title: String, body: String, body_bottom: String = "") -> void:
 	popup_title.add_theme_color_override("font_color", _readable_on(_popup_header_colour()))
 	if popup_header_panel != null:
 		popup_header_panel.add_theme_stylebox_override("panel", _panel_style(_popup_header_colour(), _popup_header_colour().darkened(0.3), 1, 12))
-	popup_body.text = _bidi(body)
+	_set_parameter_text(popup_body, body)
 	if popup_body_bottom != null:
-		popup_body_bottom.text = _bidi(body_bottom)
+		_set_parameter_text(popup_body_bottom, body_bottom)
 	_rebuild_popup_sections(body, body_bottom)
 	if popup_pie_row != null:
 		popup_pie_row.visible = false
@@ -9781,6 +10005,7 @@ func _show_ownership_pie(tile_index: int) -> void:
 			text = _tr("popup_legend_item") % [_display_name(int(slice["peer_id"])), pct] + " · %d %s" % [_share_money_value(popup_tile_index, _shares_of(int(slice["peer_id"]), popup_tile_index)), _tr("coins")]
 		var label := _make_label(text, 19)
 		label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		label.add_theme_color_override("font_color", _contrast_safe(Color.html(LogHighlight.COLOUR_ENTERPRISE), _theme_colour("panel")))
 		row.add_child(label)
 		popup_legend_box.add_child(row)
 	popup_pie_row.visible = true
@@ -11247,8 +11472,8 @@ func _refresh_log() -> void:
 	log_page_label.text = _bidi((_tr("log_lap") % [log_page, max_lap]) + (_tr("log_new") if log_has_new else ""))
 	log_prev_button.disabled = log_page <= 1
 	log_next_button.disabled = log_page >= max_lap
-	var entries := _log_entries_for_lap(log_page)
-	var sig := "%d|%d|%d|%d|%d|%s|%s|%s|%s" % [log_page, max_lap, entries.size(), log_lines.size(), turn_cards.size(), str(log_follow_latest), language, theme_name, str(satirical_mode)]
+	var entries := _log_entries_for_lap(log_page).filter(func(entry): return _log_entry_matches_filters(entry))
+	var sig := "%d|%d|%d|%d|%d|%s|%s|%s|%s|%d|%s" % [log_page, max_lap, entries.size(), log_lines.size(), turn_cards.size(), str(log_follow_latest), language, theme_name, str(satirical_mode), log_filter_player_id, log_filter_tile_type]
 	if sig == _log_signature:
 		return
 	_log_signature = sig
@@ -11269,7 +11494,7 @@ func _refresh_log() -> void:
 			header_added = true
 		var line := _render_log_entry(entries[i], language, true)
 		localised.append(("[color=#ffd166]▶[/color] " + line) if is_last_turn else ("    " + line))
-	var text := "\n".join(localised) if not localised.is_empty() else _bbcode_escape(_tr("log_empty"))
+	var text := "\n".join(localised) if not localised.is_empty() else _bbcode_escape(_tr("log_filter_empty") if log_filter_player_id >= 0 or log_filter_tile_type != "all" else _tr("log_empty"))
 	_write_breadcrumb("in_game_log lap=%d entries=%d pending=%s" % [log_page, entries.size(), str(pending.get("kind", ""))])
 	if log_view.text != text:
 		var scroll_value := log_view.get_v_scroll_bar().value
@@ -11580,6 +11805,21 @@ func _sim_ability_add(ability: String, field: String, amount: int) -> void:
 	sim_ability_stats[ability] = bucket
 
 
+func _profession_lap_active(peer_id: int) -> bool:
+	return players.has(peer_id) and not _professions_of(peer_id).is_empty() and int(players[peer_id].get("profession_lap", -1)) == int(players[peer_id].get("laps", 0))
+
+
+func _study_gain_for(peer_id: int, tile_type: String, tile_index: int) -> int:
+	var gain := ConceptRules.action_study_morality(tile_type, tile_index)
+	if _profession_lap_active(peer_id):
+		gain += PROFESSION_STUDY_BONUS
+	return gain
+
+
+func _study_joy_for(peer_id: int) -> int:
+	return -5 if _profession_lap_active(peer_id) else ConceptRules.ACTION_STUDY_JOY
+
+
 func _host_ability(peer_id: int, action: String, ability: String, replace_ability: String = "") -> bool:
 	if not _is_valid_turn(peer_id) or not pending.is_empty():
 		return false
@@ -11648,6 +11888,8 @@ func _host_ability(peer_id: int, action: String, ability: String, replace_abilit
 	if track == "profession":
 		players[peer_id]["professions"] = owned
 		players[peer_id]["profession_levels"] = levels
+		players[peer_id]["profession_lap"] = int(players[peer_id].get("laps", 0))
+		_add_joy(peer_id, PROFESSION_JOY_ACQUIRE if action == "acquire" else PROFESSION_JOY_PROMOTE, "profession_" + action)
 	else:
 		players[peer_id]["skills"] = owned
 		players[peer_id]["skill_levels"] = levels
@@ -11662,7 +11904,7 @@ func _host_choose_skill(peer_id: int, skill: String, replace_ability: String = "
 
 
 func _ability_expected() -> Dictionary:
-	return {"строитель": 350.0, "торговец": 250.0, "повар": 220.0, "водитель": 180.0, "банкир": 400.0, "врач": 480.0, "адвокат": 430.0, "цадик": 520.0, "имам": 520.0, "священник": 520.0, "шохет": 320.0, "софер": 300.0, "моэль": 240.0, "кантор": 280.0, "учитель": 300.0, "CEO": 1600.0, "учёный": 520.0}
+	return {"строитель": 5250.0, "торговец": 3750.0, "повар": 3300.0, "водитель": 2700.0, "банкир": 6000.0, "врач": 7200.0, "адвокат": 6450.0, "цадик": 520.0, "имам": 520.0, "священник": 520.0, "шохет": 320.0, "софер": 300.0, "моэль": 240.0, "кантор": 280.0, "учитель": 300.0, "CEO": 24000.0, "учёный": 520.0}
 
 
 func _bot_choose_skill(actor: int) -> String:
@@ -11677,7 +11919,7 @@ func _bot_choose_skill(actor: int) -> String:
 		for peer_id in player_order:
 			if players.has(peer_id) and ability in _abilities_of(int(peer_id)):
 				holders += 1
-		var score := float(expected.get(str(ability), 50.0)) - float(_ability_price(str(ability), 1)) - float(holders) * 180.0 + randf_range(-20.0, 20.0)
+		var score := float(expected.get(str(ability), 50.0)) - float(_ability_price(str(ability), 1)) - float(holders) * 1800.0 + randf_range(-300.0, 300.0)
 		if score > best_score:
 			best_score = score
 			best = str(ability)
@@ -11699,7 +11941,7 @@ func _bot_maybe_card(actor: int) -> bool:
 		return false
 	var money := int(players[actor].get("money", 0))
 	var behind := _relative_rank(actor) >= maxi(player_order.size() - 1, 2)
-	if money < 1400 and not behind:
+	if money < 8000 and not behind:
 		return false
 	var share_value := _share_value(actor)
 	var near_majority := false
@@ -11710,12 +11952,12 @@ func _bot_maybe_card(actor: int) -> bool:
 			if owned * 4 >= base and owned * 2 <= base:
 				near_majority = true
 	var expected := {
-		"blessing": 170.0, "all_fixed": 160.0, "grey_scheme": 95.0,
-		"monopolist": float(share_value) * 0.10, "raider": 110.0 if near_majority else 25.0,
-		"lobbyist": 75.0, "credit_line": 80.0 if money < 900 else 25.0,
-		"lawyer": 55.0, "insider": 40.0,
-		"accountant": float(maxi(int(players[actor].get("lap_net_profit", 0)), 0)) * 0.05 + 15.0,
-		"bank_friend": 20.0,
+		"blessing": 2500.0, "all_fixed": 3500.0, "grey_scheme": 2200.0,
+		"monopolist": float(share_value) * 0.15, "raider": 2500.0 if near_majority else 600.0,
+		"lobbyist": 1800.0, "credit_line": 1800.0 if money < 9000 else 600.0,
+		"lawyer": 1300.0, "insider": 900.0,
+		"accountant": float(maxi(int(players[actor].get("lap_net_profit", 0)), 0)) * 0.10 + 300.0,
+		"bank_friend": 500.0,
 	}
 	var best_card := ""
 	var best_score := 0.0
@@ -11724,16 +11966,16 @@ func _bot_maybe_card(actor: int) -> bool:
 		if not _card_available(actor, card_id):
 			continue
 		var price := _card_price(actor, card_id)
-		var reserve := 200 if card_id in ["credit_line", "lawyer"] else 650
+		var reserve := 1500 if card_id in ["credit_line", "lawyer"] else 3000
 		if money - price < reserve:
 			continue
-		var score := float(expected.get(card_id, 0.0)) - float(price) + randf_range(-15.0, 15.0)
+		var score := float(expected.get(card_id, 0.0)) - float(price) + randf_range(-200.0, 200.0)
 		if behind:
-			score += 15.0
+			score += 300.0
 		if score > best_score:
 			best_score = score
 			best_card = card_id
-	if best_card == "" or best_score < 10.0 or randf() > 0.4:
+	if best_card == "" or best_score < 100.0 or randf() > 0.4:
 		players[actor]["card_action_lap"] = lap
 		return false
 	var acted := _host_buy_card(actor, best_card)
@@ -11750,7 +11992,7 @@ func _bot_maybe_ability(actor: int) -> bool:
 	if int(players[actor].get("ability_action_lap", -1)) == int(players[actor].get("laps", 0)):
 		return false  # бот делает не больше одной покупки/замены за круг
 	var money := int(players[actor].get("money", 0))
-	var reserve := 900 if laps_left > 3 else 550
+	var reserve := 6000 if laps_left > 3 else 3500
 	var remaining := clampf(float(laps_left) / 10.0, 0.2, 1.0)
 	var expected := _ability_expected()
 	var track := _ability_track(actor)
@@ -11758,7 +12000,7 @@ func _bot_maybe_ability(actor: int) -> bool:
 	var best_action := ""
 	var best_ability := ""
 	var best_replace := ""
-	var best_score := -40.0
+	var best_score := -600.0
 	for ability_variant in owned:
 		var ability := str(ability_variant)
 		var level := _ability_level(actor, ability)
@@ -11767,7 +12009,7 @@ func _bot_maybe_ability(actor: int) -> bool:
 		var price := _ability_price(ability, level + 1)
 		if money - price < reserve:
 			continue
-		var score := float(expected.get(ability, 50.0)) * 0.5 * remaining - float(price) - 60.0 + randf_range(-15.0, 15.0)
+		var score := float(expected.get(ability, 50.0)) * 0.5 * remaining - float(price) - 900.0 + randf_range(-200.0, 200.0)
 		if score > best_score:
 			best_score = score
 			best_action = "promote"
@@ -11777,7 +12019,7 @@ func _bot_maybe_ability(actor: int) -> bool:
 		var ability := str(ability_variant)
 		var price := _ability_price(ability, 1)
 		# CEO дорогой и меняет всю деловую игру: бот готов вложить почти всё.
-		var need_reserve := 150 if ability == "CEO" else reserve
+		var need_reserve := 1000 if ability == "CEO" else reserve
 		if money - price < need_reserve:
 			continue
 		var holders := 0
@@ -11797,7 +12039,7 @@ func _bot_maybe_ability(actor: int) -> bool:
 					weakest = old
 			replace = weakest
 			replace_cost = weakest_value * remaining * 0.25
-		var score := float(expected.get(ability, 50.0)) * remaining - float(price) - float(holders) * 180.0 - replace_cost + randf_range(-20.0, 20.0)
+		var score := float(expected.get(ability, 50.0)) * remaining - float(price) - float(holders) * 1800.0 - replace_cost + randf_range(-300.0, 300.0)
 		if score > best_score:
 			best_score = score
 			best_action = "acquire"
@@ -11837,6 +12079,8 @@ func _host_roll(peer_id: int) -> void:
 		var start_bonus := 13500 # v0.3 salary
 		_add_money(peer_id, start_bonus, "money_start_in")
 		_add_joy(peer_id, -2, "lap_decay")  # v0.3 lap_decay
+		if not _professions_of(peer_id).is_empty():
+			_add_joy(peer_id, PROFESSION_JOY_LAP * mini(_professions_of(peer_id).size(), 2), "profession_lap")
 		players[peer_id]["donation_lap_value"] = 0
 		var tithe_bonus := int(players[peer_id].get("pending_tithe_bonus", 0))
 		if tithe_bonus > 0:
@@ -12552,7 +12796,7 @@ func _host_choose_action(peer_id: int, choice: String) -> void:
 		var q_index := int(deck.pop_back()) if not deck.is_empty() else 0
 		question_decks[confession] = deck
 		question_counter += 1
-		pending = {"kind": "question", "actor": peer_id, "tile": tile_index, "confession": confession, "q_index": q_index, "key": "study-%d-%d" % [peer_id, question_counter], "study_gain": ConceptRules.action_study_morality(tile_type, tile_index), "study_joy": ConceptRules.ACTION_STUDY_JOY}
+		pending = {"kind": "question", "actor": peer_id, "tile": tile_index, "confession": confession, "q_index": q_index, "key": "study-%d-%d" % [peer_id, question_counter], "study_gain": _study_gain_for(peer_id, tile_type, tile_index), "study_joy": _study_joy_for(peer_id)}
 		if not sim_fast:
 			_logger().info("DECISION", "player=%d action=study quiz tile=%d q=%d" % [peer_id, tile_index, q_index])
 		_broadcast_state()
@@ -12598,6 +12842,8 @@ func _host_action_roll(peer_id: int, forced_roll: int = 0) -> void:
 	var morality_delta := int(outcome[1])
 	var joy_delta := int(outcome[2])
 	var success := bool(outcome[3])
+	if choice == "business" and success and not _professions_of(peer_id).is_empty():
+		joy_delta += PROFESSION_JOY_BUSINESS
 	pending = {}
 	last_dice = [roll, 0]
 	last_business_pct = 0
@@ -13149,9 +13395,10 @@ func _bot_trade_accepts(recipient: int, offer: Dictionary = {}) -> bool:
 func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -> bool:
 	# Пожертвование (цдака): деньги и/или акции превращаются в очки
 	# заповедей. Акции возвращаются в свободный пул предприятия.
-	# Очки за пожертвование НЕ делятся по контракту. Порог навыка может
-	# быть достигнут пожертвованием — выбор навыка встанет в очередь.
-	if not _is_valid_turn(peer_id) or not pending.is_empty():
+	# Очки за пожертвование НЕ делятся по контракту. Дар разрешён и в
+	# обычной фазе выбора Бизнес/Учёба/Удовольствие: pending сохраняется.
+	var pending_ok := pending.is_empty() or (str(pending.get("kind", "")) == "action" and int(pending.get("actor", -1)) == peer_id)
+	if not _is_valid_turn(peer_id) or not pending_ok:
 		return false
 	if cash < 0 or share_amount < 0 or (cash <= 0 and share_amount <= 0):
 		return false
@@ -14746,10 +14993,10 @@ func _run_bot_self_test() -> void:
 	_update_choice_queues()
 	ok = ok and int(players[bot_id].get("skill_choices_queued", 0)) == 0
 	ok = ok and int(players[bot_id]["profession_choices_queued"]) == 0 and _available_choices(bot_id, "profession").is_empty()
-	# Акции на 700 открывают только водителя (порог 700); повар — 850.
-	players[bot_id]["shares"] = {"21": 700}
+	# Акции на 3500 открывают только водителя (порог 3000); повар — 4000.
+	players[bot_id]["shares"] = {"21": 3500}
 	_update_choice_queues()
-	ok = ok and _share_value(bot_id) >= 700 and int(players[bot_id]["profession_choices_queued"]) == 1 and pending.is_empty()
+	ok = ok and _share_value(bot_id) >= 3000 and int(players[bot_id]["profession_choices_queued"]) == 1 and pending.is_empty()
 	ok = ok and _available_choices(bot_id, "profession") == ["водитель"]
 	# Акции проданы/пожертвованы после порога — допуск по пику не пропадает.
 	players[bot_id]["shares"] = {}
@@ -14759,9 +15006,9 @@ func _run_bot_self_test() -> void:
 	pending = {}
 	current_index = player_order.find(bot_id)
 	ok = ok and not _maybe_present_skill_choice(bot_id) and pending.is_empty()
-	# Пик акций 1350: доступны все, кроме строителя (1400).
-	players[bot_id]["money"] = 1000
-	players[bot_id]["peak_shares"] = 1350
+	# Пик акций 8500: доступны все, кроме строителя (9000) и CEO.
+	players[bot_id]["money"] = 10000
+	players[bot_id]["peak_shares"] = 8500
 	players[bot_id]["shares"] = {"15": 401}
 	ok = ok and _available_choices(bot_id, "profession") == ["повар", "банкир", "торговец", "врач", "водитель", "адвокат"]
 	ok = ok and _bot_choose_skill(bot_id) != ""
@@ -14776,9 +15023,9 @@ func _run_bot_self_test() -> void:
 	players[1]["skills_claimed"] = 0
 	players[1]["professions"] = []
 	players[1]["profession_levels"] = {}
-	players[1]["money"] = 2100
-	players[1]["shares"] = {"21": 900}
-	players[1]["peak_shares"] = 1700
+	players[1]["money"] = 30000
+	players[1]["shares"] = {"21": 9000}
+	players[1]["peak_shares"] = 17000
 	current_index = 0
 	_update_choice_queues()
 	pending = {}
@@ -14787,7 +15034,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and ability_overlay.visible and ability_title_label.text.contains("Выберите профессию")
 	ability_overlay.visible = false
 	_on_skill_choice_pressed("банкир")
-	ok = ok and "банкир" in _professions_of(1) and int(players[1]["money"]) == 2100 - _ability_price("банкир", 1) and pending.is_empty()
+	ok = ok and "банкир" in _professions_of(1) and int(players[1]["money"]) == 30000 - _ability_price("банкир", 1) and pending.is_empty()
 	players[1]["role"] = "sage"
 	players[1]["professions"] = []
 	players[1]["professions_claimed"] = 0
@@ -14968,8 +15215,8 @@ func _run_bot_self_test() -> void:
 	players[1]["professions"] = []
 	players[1]["professions_claimed"] = 0
 	players[1]["profession_choices_queued"] = 1
-	players[1]["money"] = 1000
-	players[1]["peak_shares"] = 1700
+	players[1]["money"] = 10000
+	players[1]["peak_shares"] = 17000
 	current_index = 0
 	has_rolled = false
 	pending = {}
@@ -15929,7 +16176,7 @@ func _run_bot_self_test() -> void:
 	# Journal BBCode is highlight-only ([b]/[color], token/tile/number
 	# colours), never clickable [url]; Hebrew bidi keeps tags intact.
 	var link_log := _render_log_entry({"lap": 1, "key": "dice_move", "args": [{"player": vbot}, 3, {"tile": 15}]}, "ru", true)
-	var link_ok := not link_log.contains("[url=") and log_view.bbcode_enabled and stats_body is Label
+	var link_ok := not link_log.contains("[url=") and log_view.bbcode_enabled and stats_body is RichTextLabel
 	link_ok = link_ok and link_log.contains("[b][color=#") and link_log.contains("#ffd166")
 	if not link_ok: print("BOT_TEST_DIAG journal_bbcode=", link_log, " enabled=", log_view.bbcode_enabled)
 	var link_he := _render_log_entry({"lap": 1, "key": "dice_move", "args": [{"player": vbot}, 3, {"tile": 15}]}, "he", true)
@@ -16000,7 +16247,7 @@ func _run_bot_self_test() -> void:
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 
 	# v1.15.1: регрессия краша при запуске на Redmi/Android 16.
-	var crash_ok := stats_body != null and stats_body is Label and log_view.bbcode_enabled
+	var crash_ok := stats_body != null and stats_body is RichTextLabel and log_view.bbcode_enabled
 	crash_ok = crash_ok and not _tr("voice_ask").contains("🎤")
 	var he_stats := _statistics_text(false)
 	crash_ok = crash_ok and not he_stats.contains("[url=") and not log_view.fit_content
@@ -16060,8 +16307,8 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# П.20/21/22: допуск по акциям, иконки/тултипы, все окна компактны.
-	var v118_ok := PROFESSION_THRESHOLDS["водитель"] == 700 and PROFESSION_THRESHOLDS["строитель"] == 1400
-	v118_ok = v118_ok and PROFESSION_SLOT_THRESHOLDS == [700, 1050, 1400]
+	var v118_ok := PROFESSION_THRESHOLDS["водитель"] == 3000 and PROFESSION_THRESHOLDS["строитель"] == 9000
+	v118_ok = v118_ok and PROFESSION_SLOT_THRESHOLDS == [3000, 6500, 10000]
 	v118_ok = v118_ok and _ability_icon_kind("банкир") == "bank" and _ability_icon_kind("цадик") == "synagogue" and _ability_icon_kind("имам") == "crescent"
 	var chip := _icon_caption("shares", "900", _tr("tip_shares"))
 	v118_ok = v118_ok and chip.get_child_count() == 2 and (chip.get_child(0) as Control).tooltip_text != ""
@@ -16618,7 +16865,7 @@ func _run_bot_self_test() -> void:
 	var grey_price_late := _card_price(1, "grey_scheme")
 	v124_ok = v124_ok and grey_price_high > grey_price_low and grey_price_late < grey_price_high
 	players[1]["position"] = 0
-	players[1]["money"] = 3000
+	players[1]["money"] = 20000
 	# Серая схема: убыток -> прибыль, очки падают, второй раз не работает.
 	v124_ok = v124_ok and _host_buy_card(1, "grey_scheme")
 	v124_ok = v124_ok and not _host_buy_card(1, "grey_scheme")
@@ -17057,7 +17304,7 @@ func _run_bot_self_test() -> void:
 	# v2.0 MAJOR: версия, контрпредложение, интернет-код, озвучка,
 	# золотые иконки, групповая статистика, конфессии везде.
 	var v200_ok := true
-	v200_ok = v200_ok and GAME_VERSION == "4.7.7" and GAME_VERSION_CODE == 52
+	v200_ok = v200_ok and GAME_VERSION == "4.7.8" and GAME_VERSION_CODE == 53
 	v200_ok = v200_ok and _version_compatible("4.7") and _version_compatible("4.7.9") and not _version_compatible("4.6")
 	v200_ok = v200_ok and not _version_compatible("3.0") and not _version_compatible("2.1") and not _version_compatible("4.2") and not _version_compatible("")
 	v200_ok = v200_ok and _parse_host_code("example.ddns.net:7777") == ["example.ddns.net", 7777]
@@ -17141,7 +17388,7 @@ func _run_bot_self_test() -> void:
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
-	var v300_ok := GAME_VERSION == "4.7.7" and GAME_VERSION_CODE == 52
+	var v300_ok := GAME_VERSION == "4.7.8" and GAME_VERSION_CODE == 53
 	v300_ok = v300_ok and _is_relay_code("ABCD2345") and _is_relay_code("abcd-2345") and not _is_relay_code("ABC234") and not _is_relay_code("192.168.1.20") and not _is_relay_code("host.example:7777")
 	v300_ok = v300_ok and relay_host_button != null and _cfg_int("penalty_tile_max", 0) == 4025 and absf(_cfg_float("business_loss_cap_share_of_33pct", 0.0) - 0.2) < 0.001
 	for tile300 in tiles:
@@ -17225,7 +17472,7 @@ func _run_bot_self_test() -> void:
 	# v4.1 п.3-10: панель, пресеты, пай профессий, журнал, вкладки,
 	# приглашение, ответ вопроса, статистика саб-табами.
 	var v410_ok := true
-	v410_ok = v410_ok and GAME_VERSION == "4.7.7" and GAME_VERSION_CODE == 52
+	v410_ok = v410_ok and GAME_VERSION == "4.7.8" and GAME_VERSION_CODE == 53
 	for preset_id in ["optimistic", "random", "apocalypse"]:
 		v410_ok = v410_ok and not _read_json_dict("res://presets/%s.json" % preset_id).is_empty()
 	_on_preset_selected(1)
@@ -17311,7 +17558,7 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# v4.3 п.3-7: Мудрец/пути/tr_path, layout, ключ комнаты, журнал, YURA.
-	var v430_ok := GAME_VERSION == "4.7.7" and GAME_VERSION_CODE == 52
+	var v430_ok := GAME_VERSION == "4.7.8" and GAME_VERSION_CODE == 53
 	v430_ok = v430_ok and I18n.tr_path("path_place", "judaism", "ru") == "синагога"
 	v430_ok = v430_ok and I18n.tr_path("path_place", "science", "ru").contains("университет")
 	v430_ok = v430_ok and (I18n.tr_path("path_action_button", "science", "en") % 5).contains("Research")
@@ -17397,7 +17644,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v430_ok
 	checks.append("minor_v430_sage_layout_roomkey_logger_dev_yura")
 	# v4.4 Focus in center: TopHUD + CenterBoardHub + RightSidebar.
-	var v440_ok := GAME_VERSION == "4.7.7" and GAME_VERSION_CODE == 52
+	var v440_ok := GAME_VERSION == "4.7.8" and GAME_VERSION_CODE == 53
 	v440_ok = v440_ok and top_hud != null and absf(top_hud.size_flags_stretch_ratio - 0.08) < 0.001
 	v440_ok = v440_ok and centre_board_hub != null and board_panel.is_ancestor_of(centre_board_hub)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(centre_card_header)
@@ -17448,7 +17695,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v441_ok
 	checks.append("patch_v441_square_board_sidebar_fit_session_logger")
 	# v4.5 relay reliability: strict code, invite extraction, masking, timeouts.
-	var v450_ok := GAME_VERSION == "4.7.7" and GAME_VERSION_CODE == 52
+	var v450_ok := GAME_VERSION == "4.7.8" and GAME_VERSION_CODE == 53
 	v450_ok = v450_ok and RelayPeer.is_valid_room_code("ABCD2345") and not RelayPeer.is_valid_room_code("ABCD1234") and not RelayPeer.is_valid_room_code("ABCD234") and not RelayPeer.is_valid_room_code("ABCD23456")
 	v450_ok = v450_ok and _normalize_relay_code("Код комнаты: ABCD2345. Android: https://example.invalid/a.apk") == "ABCD2345"
 	v450_ok = v450_ok and RelayPeer.mask_room_code("ABCD2345") == "AB***45"
@@ -17462,7 +17709,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v450_ok
 	checks.append("minor_v450_relay_reliability")
 	# v4.5.1: одна транзакция события, passive/good_deeds, TTS, UI скриншотов.
-	var v451_ok := GAME_VERSION == "4.7.7" and GAME_VERSION_CODE == 52
+	var v451_ok := GAME_VERSION == "4.7.8" and GAME_VERSION_CODE == 53
 	var src451 := FileAccess.get_file_as_string("res://scripts/main.gd")
 	v451_ok = v451_ok and src451.count("_add_money(payer, -") == 2
 	v451_ok = v451_ok and src451.count("mitzvah" + "_events") == 0
@@ -17824,6 +18071,65 @@ func _run_bot_self_test() -> void:
 	if not hud_ok: print("BOT_TEST_BLOCK_FAIL hud_player_click_fixed_actions row=", fixed_action_row != null and fixed_action_row.visible, " ids=", fixed_ids, "/", fixed_ids_after, " tabs=", players_tabs.get_child_count(), " popup=", popup_overlay.visible, "/", popup_player_id)
 	ok = ok and hud_ok
 	checks.append("hud_player_click_fixed_actions")
+	# Связи/Защита, цены профессий, кайф и усиленная Учёба.
+	_on_bot_pressed()
+	pending = {}
+	var conn_ok := _tr("short_cards") == "Связи/Защита" and _tr("cards_title").contains("Связи/Защита")
+	conn_ok = conn_ok and _ability_price("CEO", 1) > _ability_price("строитель", 1) and _ability_price("строитель", 1) > _ability_price("водитель", 1)
+	conn_ok = conn_ok and int(CARD_DEFS["all_fixed"]["base"]) > int(CARD_DEFS["bank_friend"]["base"])
+	var conn_actor := -1
+	for conn_pid in player_order:
+		if players.has(int(conn_pid)):
+			conn_actor = int(conn_pid)
+			break
+	if players.has(conn_actor):
+		players[conn_actor]["professions"] = ["водитель"]
+		players[conn_actor]["profession_lap"] = int(players[conn_actor].get("laps", 0))
+		conn_ok = conn_ok and _profession_lap_active(conn_actor) and _study_gain_for(conn_actor, "enterprise", 15) == 2 and _study_joy_for(conn_actor) == -5
+		players[conn_actor]["professions"] = []
+		players[conn_actor]["profession_lap"] = -1
+	if not conn_ok: print("BOT_TEST_BLOCK_FAIL connections_professions_study")
+	ok = ok and conn_ok
+	checks.append("connections_professions_study")
+	# Дар в фазе выбора, фильтры журнала, подсветка и переговоры.
+	var gift_ok := log_player_filter != null and log_tile_type_filter != null
+	gift_ok = gift_ok and stats_body is RichTextLabel and popup_body is RichTextLabel and buy_cost_label is RichTextLabel
+	gift_ok = gift_ok and buy_badge_labels.size() == 4 and buy_percent_slider != null and buy_title.autowrap_mode == TextServer.AUTOWRAP_OFF
+	var saved_phase := phase
+	var saved_pending := pending.duplicate(true)
+	var saved_current := current_index
+	phase = "playing"
+	var gift_actor := -1
+	for gift_pid in player_order:
+		if players.has(int(gift_pid)):
+			gift_actor = int(gift_pid)
+			break
+	gift_ok = gift_ok and gift_actor > 0
+	current_index = maxi(player_order.find(gift_actor), 0)
+	players[gift_actor]["laps"] = 0
+	players[gift_actor]["donation_lap_value"] = 0
+	pending = {"kind": "action", "actor": gift_actor, "tile": 15}
+	_open_donate_overlay()
+	gift_ok = gift_ok and donate_overlay.visible and _donate_unavailable_key() == ""
+	donate_overlay.visible = false
+	log_filter_player_id = gift_actor
+	log_filter_tile_type = "enterprise"
+	gift_ok = gift_ok and _log_entry_matches_filters({"args": [{"player": gift_actor}, {"tile": 15}]})
+	gift_ok = gift_ok and not _log_entry_matches_filters({"args": [{"player": gift_actor}, {"tile": 14}]})
+	log_filter_player_id = -1
+	log_filter_tile_type = "all"
+	pending = {"kind": "buy_shares", "actor": gift_actor, "tile": 15}
+	buy_percent = 10
+	_open_buy_overlay()
+	gift_ok = gift_ok and buy_overlay.visible and buy_overlay.get_parent() == modal_layer
+	gift_ok = gift_ok and buy_confirm_button.custom_minimum_size.y >= 64.0 and buy_cost_label.text.contains("[color=")
+	buy_overlay.visible = false
+	phase = saved_phase
+	pending = saved_pending
+	current_index = saved_current
+	if not gift_ok: print("BOT_TEST_BLOCK_FAIL gift_journal_highlight_negotiation donate=", donate_overlay.visible, " filters=", log_player_filter != null, "/", log_tile_type_filter != null, " badges=", buy_badge_labels.size(), " slider=", buy_percent_slider != null)
+	ok = ok and gift_ok
+	checks.append("gift_journal_filters_highlight_negotiation")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
