@@ -1,14 +1,16 @@
 class_name ConceptRules
 extends RefCounted
 
-## Salary-8500 rebalance (2026-12-27): archetypes/profiles, wisdom pace.
-const BASE_SALARY := 8500
+## Annual economy (2026-12-27): one lap = one year. Salary is
+## 8 500 ₪/month, paid once per lap as 102 000 ₪/year at START.
+const MONTHLY_SALARY := 8500
+const BASE_SALARY := 102000
 const MAX_WISDOM := 60
 const WISDOM_TARGET_PER_LAP := 6.0
 const BANKRUPTCY_BASE_CHANCE := 0.15
-const BANKRUPTCY_NO_ASSET_FINE := 1500
+const BANKRUPTCY_NO_ASSET_FINE := 18000
 const SPIRITUAL_NEGATIVE_CHANCE := 0.25
-const SPIRITUAL_NEGATIVE_DONATION := 1000
+const SPIRITUAL_NEGATIVE_DONATION := 12000
 const JOY_MIN := -50
 const JOY_MAX := 100
 const LEISURE_TILES := [15, 34] # Cafe, Hotel
@@ -17,10 +19,10 @@ const STUDY_TILES := [1, 5, 9, 25] # Synagogue/study/library/prayer house
 static func start_values(role: String) -> Array:
 	# Archetype bases; exact player starts come from CharacterProfiles.
 	if role == "sage":
-		return [30, 2000, 6]
+		return [30, 24000, 6]
 	if role == "ordinary":
-		return [15, 10000, 6]
-	return [0, 5000, 6]
+		return [15, 120000, 6]
+	return [0, 60000, 6]
 
 static func bankruptcy_saved(wisdom: int, roll: int) -> bool:
 	# Saving throw on the 0..60 wisdom scale: roll 1..6 succeeds when
@@ -49,7 +51,7 @@ static func joy_business_coeff(joy: int) -> float:
 
 
 static func final_score(capital: int, morality: int, joy: int) -> float:
-	return float(capital) / 1000.0 + float(morality) * 2.2 + float(joy) * 1.2
+	return float(capital) / 12000.0 + float(morality) * 2.2 + float(joy) * 1.2
 
 static func shield_threshold(morality: int) -> int:
 	if morality >= 50:
@@ -77,21 +79,21 @@ static func format_money(amount: int, symbol: String = "₪") -> String:
 	return sign + digits + out + " " + symbol
 
 ## 1d6 + three post-landing choices (2026-12-26).
-const ACTION_BUSINESS_MONEY := 1150
-const ACTION_BUSINESS_TILE_BONUS := 575
+const ACTION_BUSINESS_MONEY := 13800
+const ACTION_BUSINESS_TILE_BONUS := 6900
 const ACTION_BUSINESS_JOY := -6
 const ACTION_STUDY_MORALITY := 1
 const ACTION_STUDY_TILE_BONUS := 1
 const ACTION_STUDY_JOY := -6
-const ACTION_RELAX_COST := 1200
+const ACTION_RELAX_COST := 14400  # 1 200 ₪/month of pleasure, per year
 const ACTION_RELAX_JOY := 25
 const ACTION_RELAX_FREE_JOY := 15
 # Manual business/pleasure roll on enterprise tiles: 4-6 success, 1-3 failure.
 const ACTION_ROLL_SUCCESS_MIN := 4
-const ACTION_BUSINESS_FAIL_MONEY := -575
+const ACTION_BUSINESS_FAIL_MONEY := -6900
 const ACTION_BUSINESS_SUCCESS_JOY := 6
 const ACTION_BUSINESS_FAIL_JOY := -6
-const ACTION_PLEASURE_SUCCESS_BONUS := 575
+const ACTION_PLEASURE_SUCCESS_BONUS := 6900
 const ACTION_PLEASURE_FAIL_JOY := -2
 const ACTION_PLEASURE_FREE_FAIL_JOY := -2
 

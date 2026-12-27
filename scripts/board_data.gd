@@ -212,10 +212,10 @@ static func get_tiles() -> Array:
 	]
 	for tile in result:
 		if str(tile.get("type", "")) == "enterprise":
-			tile["value"] = int(round(12000.0 + clampf(float(int(tile["value"]) - 500) / 700.0, 0.0, 1.0) * 18000.0))  # v0.3 asset_cost~18000
-			tile["stake"] = 2200  # v0.3 base_income
+			tile["value"] = int(round(144000.0 + clampf(float(int(tile["value"]) - 500) / 700.0, 0.0, 1.0) * 216000.0))  # annual: enterprises 144k..360k ₪
+			tile["stake"] = 26400  # annual base business income/exposure
 		elif str(tile.get("type", "")) == "loss":
-			tile["loss"] = int(round(2200.0 * clampf(float(int(tile["loss"])) / 40.0, 0.6, 1.15)))  # salary-8500 base_penalty
+			tile["loss"] = int(round(26400.0 * clampf(float(int(tile["loss"])) / 40.0, 0.6, 1.15)))  # annual penalty base
 	for index in EVENT_MAP.keys():
 		result[index]["skill"] = str(EVENT_MAP[index][0])
 		result[index]["event"] = str(EVENT_MAP[index][1])

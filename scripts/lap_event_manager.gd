@@ -29,7 +29,7 @@ static func pick_event(events: Array, used_ids: Array, money: int, joy: int) -> 
 		var event: Dictionary = event_variant
 		var weight := float(event.get("weight", 1.0))
 		if str(event.get("polarity", "")) == "negative":
-			if str(event.get("category", "")) == "money" and money < 3000:
+			if str(event.get("category", "")) == "money" and money < 36000:
 				weight *= 0.5
 			if str(event.get("category", "")) == "joy" and joy < 0:
 				weight *= 0.5

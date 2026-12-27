@@ -7,30 +7,32 @@
       "symbol": "₪",
       "salary_min": 8500,
       "salary_max": 8500,
-      "enterprise_min": 12000,
-      "enterprise_max": 30000,
-      "small_expense_min": 1200,
-      "small_expense_max": 2200,
+      "enterprise_min": 144000,
+      "enterprise_max": 360000,
+      "small_expense_min": 14400,
+      "small_expense_max": 26400,
       "starts": {
         "sage": {
           "morality": 30,
-          "money": 2000,
+          "money": 24000,
           "joy": 6,
           "asset_income": 0
         },
         "ordinary": {
           "morality": 15,
-          "money": 10000,
+          "money": 120000,
           "joy": 6,
-          "asset_income": 5500
+          "asset_income": 66000
         },
         "businessman": {
           "morality": 0,
-          "money": 5000,
+          "money": 60000,
           "joy": 6,
-          "asset_income": 17000
+          "asset_income": 204000
         }
-      }
+      },
+      "salary_period": "month",
+      "annual_salary": 102000
     }
   }
 }

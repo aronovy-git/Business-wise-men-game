@@ -29,7 +29,7 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "5.0.14"
+const GAME_VERSION := "5.0.15"
 const GAME_VERSION_CODE := 69
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
@@ -53,7 +53,7 @@ const MAX_PLAYERS := 8
 const START_MONEY := 2000
 const START_BUDGET := 2400
 const COINS_PER_MORALITY := 15
-const PASS_START_BONUS := 8500
+const PASS_START_BONUS := 102000  # annual salary (8500/month x 12)
 const VIEW_W := 1280.0
 const VIEW_H := 720.0
 # п.38: периметр толще, центр компактнее — боковые клетки шире,
@@ -110,8 +110,8 @@ const EVENT_PAY := {"шохет": 75, "моэль": 100, "цадик": 95, "им
 # сильные профессии позже: строитель/банкир/врач/адвокат дают больше дохода.
 const CEO_COEFF := 1.25  # п.4: CEO — всё деловое улучшается на 25%
 const SPIRITUAL_COEFF := 8.0 / 6.0  # п.5: у обычного 6, у Цадика/наставника 8
-const PROFESSION_THRESHOLDS := {"CEO": 14000, "строитель": 9000, "банкир": 8000, "врач": 7000, "адвокат": 6000, "торговец": 5000, "повар": 4000, "водитель": 3000}  # стоимость акций в экономике ₪
-const PROFESSION_SLOT_THRESHOLDS := [3000, 6500, 10000]  # стоимость акций
+const PROFESSION_THRESHOLDS := {"CEO": 168000, "строитель": 108000, "банкир": 96000, "врач": 84000, "адвокат": 72000, "торговец": 60000, "повар": 48000, "водитель": 36000}  # стоимость акций в экономике ₪
+const PROFESSION_SLOT_THRESHOLDS := [36000, 78000, 120000]  # стоимость акций
 const PROFESSIONS := ["повар", "банкир", "торговец", "строитель", "врач", "водитель", "адвокат", "CEO"]
 const ABILITY_CAP := 3
 # Цены приобретения/продвижения (v1.14, пункт 3): сильные дороже, слабые дешевле.
@@ -155,7 +155,7 @@ const PROFESSION_JOY_PROMOTE := 3
 const PROFESSION_JOY_LAP := 3  # половина регулярного кайфа профессии
 const PROFESSION_JOY_BUSINESS := 3  # вторая половина: успешный Бизнес
 const PROFESSION_STUDY_BONUS := 1  # +1 морали за верную Учёбу в круг профессии
-const PROFESSION_EXPENSIVE_PRICE := 3300  # банкир/строитель/CEO: обучение 2 круга, остальные 1
+const PROFESSION_EXPENSIVE_PRICE := 39600  # банкир/строитель/CEO: обучение 2 круга, остальные 1
 const CARD_ORDER := ["blessing", "good_name", "intercession", "inspiration", "generous_hand", "bank_friend", "accountant", "lawyer", "insider", "lobbyist", "raider", "credit_line", "monopolist", "grey_scheme", "all_fixed"]
 const TEST_RUN_MAX_STEPS := 8000
 const TEST_RUN_STEP_DELAY := 0.42
@@ -914,9 +914,38 @@ func _load_balance_config() -> void:
 				for key in flat2.keys():
 					balance_config[key] = flat2[key]
 				balance_config_source = path
+	_annualize_legacy_config()
 	_apply_npc_config_default()
 	event_chance = _cfg_float("event_chance", EVENT_CHANCE)
 	profession_event_chance = _cfg_float("profession_event_chance", PROFESSION_EVENT_CHANCE)
+
+
+func _annualize_legacy_config() -> void:
+	# One lap = one year. Old user/preset configs in the monthly or
+	# legacy-coin scale must not silently shrink the annual economy:
+	# small money values are lifted to the annual scale, price/pay
+	# scales below 6 are treated as pre-annual multipliers (x12).
+	if int(balance_config.get("pass_start_bonus", 102000)) < 20000:
+		balance_config["pass_start_bonus"] = 102000
+		balance_config["pass_start_bonus_min"] = 81600
+		balance_config["pass_start_bonus_max"] = 122400
+	if int(balance_config.get("start_money", 24120)) < 20000:
+		balance_config["start_money"] = 24120
+	if int(balance_config.get("start_budget", 28800)) < 20000:
+		balance_config["start_budget"] = int(balance_config.get("start_budget", 2400)) * 12
+	if int(balance_config.get("coins_per_morality", 180)) < 100:
+		balance_config["coins_per_morality"] = int(balance_config.get("coins_per_morality", 15)) * 12
+	if int(balance_config.get("penalty_tile_max", 30360)) < 1000:
+		balance_config["penalty_tile_min"] = 15840
+		balance_config["penalty_tile_max"] = 30360
+	for key in ["contract_penalty", "contract_penalty_min", "contract_penalty_max"]:
+		if int(balance_config.get(key, 960)) < 1000:
+			balance_config[key] = int(balance_config.get(key, 80)) * 12
+	for key in ["ability_price_scale", "card_price_scale", "event_pay_scale", "profession_pay_scale"]:
+		if float(balance_config.get(key, 12.0)) < 6.0:
+			balance_config[key] = float(balance_config.get(key, 1.0)) * 12.0
+	if float(balance_config.get("donation_rate_scale", 0.0833333)) > 0.5:
+		balance_config["donation_rate_scale"] = float(balance_config.get("donation_rate_scale", 1.0)) / 12.0
 
 
 func _apply_npc_config_default() -> void:
@@ -949,27 +978,29 @@ func _apply_balance_config_to_tiles() -> void:
 		if ex.has("prison_skip_turn"):
 			tiles[i]["prison"] = bool(ex["prison_skip_turn"])
 	for tile in tiles:
-		# Israel ILS economy: game_model.json explicit values are in the old
-		# coin scale; convert once (board_data already scaled, explicit
-		# overwrote it above). Guard by magnitude so custom ILS models and
-		# repeated reloads are not double-scaled.
+		# Annual ILS economy: game_model.json explicit values may be in
+		# the old coin or monthly scale; convert once to annual values.
+		# Guard by magnitude so annual models and repeated reloads are
+		# not double-scaled.
 		if str(tile.get("type", "")) == "enterprise":
-			# v0.3-balanced-nis: asset_cost 18000 base, ranked 12000..30000;
-			# stake = base_income 2200 (business exposure per action).
+			# Annual: enterprises ranked 144000..360000 ₪, stake =
+			# 26400 ₪/year base business income/exposure.
 			var old_value := int(tile.get("value", 0))
-			if old_value < 12000 or old_value > 30000:
-				var rank := clampf(float(old_value - 50000) / 455000.0, 0.0, 1.0) if old_value > 30000 else clampf(float(old_value - 500) / 700.0, 0.0, 1.0)
-				tile["value"] = int(round(12000.0 + rank * 18000.0))
-			tile["stake"] = 2200
+			if old_value < 144000 or old_value > 360000:
+				var rank := clampf(float(old_value - 12000) / 18000.0, 0.0, 1.0) if old_value > 30000 else clampf(float(old_value - 500) / 700.0, 0.0, 1.0)
+				tile["value"] = int(round(144000.0 + rank * 216000.0))
+			tile["stake"] = 26400
 		elif str(tile.get("type", "")) == "loss":
-			# v0.3: base_penalty 3500, scaled by tile severity 0.6..1.15.
+			# Annual penalty: base 26400 ₪/year, severity 0.6..1.15.
 			var base_loss := int(tile.get("loss", 0))
 			var severity := clampf(float(base_loss) / 40.0, 0.6, 1.15)
-			if base_loss > 2530:
-				severity = clampf(float(base_loss) / 3500.0, 0.6, 1.15)
+			if base_loss > 30360:
+				severity = clampf(float(base_loss) / 42000.0, 0.6, 1.15)
+			elif base_loss > 2530:
+				severity = clampf(float(base_loss) / 26400.0, 0.6, 1.15)
 			elif base_loss > 100:
 				severity = clampf(float(base_loss) / 2200.0, 0.6, 1.15)
-			tile["loss"] = int(round(2200.0 * severity * scale))
+			tile["loss"] = int(round(26400.0 * severity * scale))
 
 
 func _reload_model_config() -> void:
@@ -1599,9 +1630,9 @@ func _tts_flush_turn() -> String:
 		var joy_delta := joy_now - int(turn.get("joy0", 0))
 		var points_now := int(player_now.get("points", 0))
 		var points_delta := points_now - int(turn.get("points0", 0))
-		if int(player_now.get("money", 0)) < 3000 and money_delta < 0:
+		if int(player_now.get("money", 0)) < 36000 and money_delta < 0:
 			parts.append(_tts_tr("tts_money_low"))
-		elif money_delta >= 1000:
+		elif money_delta >= 12000:
 			parts.append(_tts_tr("tts_money_up"))
 		elif money_delta <= -1000:
 			parts.append(_tts_tr("tts_money_down"))
@@ -1974,7 +2005,7 @@ func _npc_demand_bonus_for(asset_income: int) -> int:
 	var weight := 1.0
 	if int(npc_calc_result.get("count", -1)) == n:
 		weight = clampf(float(npc_calc_result.get("avg_weight", 1.0)), 0.7, 1.3)
-	return mini(int(round(base * factor * weight)), 4000)
+	return mini(int(round(base * factor * weight)), 48000)
 
 
 func _reset_npc_calc() -> void:
@@ -2047,7 +2078,7 @@ func _run_npc_calc_async(generation: int) -> void:
 			var hash_value := int(abs(sin(float(i + 1) * 12.9898) * 43758.5453) * 1000.0) % 1000
 			var weight := 0.7 + float(hash_value) / 1000.0 * 0.6
 			npc_calc_weight_sum += weight
-			npc_calc_spending_sum += int(round(8500.0 * weight * 0.35))
+			npc_calc_spending_sum += int(round(102000.0 * weight * 0.35))  # annual salary based demand
 			var ability := str(abilities[i % abilities.size()])
 			npc_calc_service_counts[ability] = int(npc_calc_service_counts.get(ability, 0)) + 1
 			npc_calc_cursor += 1
@@ -6388,12 +6419,12 @@ func _donate_points_for_value(value: int, rolled: bool = false, peer_id: int = -
 	var already := int(players[peer_id].get("donation_lap_value", 0)) if peer_id > 0 and players.has(peer_id) else 0
 	var remaining := maxi(value, 0)
 	var points := 0.0
-	var tiers := [[300, 3.0, 5.0, 4.0], [700, 2.0, 3.0, 2.0], [999999, 1.0, 1.0, 1.0]]
+	var tiers := [[3600, 3.0, 5.0, 4.0], [8400, 2.0, 3.0, 2.0], [9999999, 1.0, 1.0, 1.0]]
 	for tier in tiers:
 		if remaining <= 0:
 			break
 		var cap := int(tier[0])
-		var segment := mini(remaining, maxi(cap - already, 0)) if cap < 999999 else remaining
+		var segment := mini(remaining, maxi(cap - already, 0)) if cap < 9999999 else remaining
 		if segment > 0:
 			var rate := randf_range(float(tier[1]), float(tier[2])) if (rolled and weights_random_enabled) else float(tier[3])
 			points += float(segment) * rate * _cfg_float("donation_rate_scale", 1.0) / 100.0
@@ -6411,7 +6442,7 @@ func _donate_unavailable_key() -> String:
 		return "donate_unavailable_pending"
 	if players.has(_my_id()) and int(players[_my_id()].get("laps", 0)) >= maxi(total_laps - 1, 0):
 		return "donate_unavailable_final"
-	if players.has(_my_id()) and int(players[_my_id()].get("donation_lap_value", 0)) >= 2000:
+	if players.has(_my_id()) and int(players[_my_id()].get("donation_lap_value", 0)) >= 24000:
 		return "donate_unavailable_limit"
 	return ""
 
@@ -6454,12 +6485,12 @@ func _refresh_donate_summary() -> void:
 		_set_parameter_text(donate_preview_label, _tr(unavailable))
 	elif total_value <= 0:
 		_set_parameter_text(donate_preview_label, _tr("donate_preview_none"))
-	elif total_value < 2000:
+	elif total_value < 24000:
 		_set_parameter_text(donate_preview_label, _tr("donate_preview_min") % [total_value, 2000])
 	else:
 		_set_parameter_text(donate_preview_label, _tr("donate_preview") % [total_value, 2 + (2 if _card_active(_my_id(), "generous_hand") else 0)])
 	if donate_confirm_button != null:
-		donate_confirm_button.disabled = unavailable != "" or total_value < 2000
+		donate_confirm_button.disabled = unavailable != "" or total_value < 24000
 
 
 func _on_donate_confirm_pressed() -> void:
@@ -6626,7 +6657,7 @@ func _consultation_text(peer_id: int) -> String:
 		risks.append(_tr("consult_risk_debt"))
 	if joy <= 5:
 		risks.append(_tr("consult_risk_burnout") % joy)
-	if money >= 0 and money < 3000:
+	if money >= 0 and money < 36000:
 		risks.append(_tr("consult_risk_cash"))
 	if wisdom < mini(cap, 6 * (laps_done + 1)):
 		risks.append(_tr("consult_risk_wisdom"))
@@ -6636,7 +6667,7 @@ func _consultation_text(peer_id: int) -> String:
 	lines.append(_tr("consult_next"))
 	if joy <= 0:
 		lines.append(_tr("consult_step_relax"))
-	elif money < 3000:
+	elif money < 36000:
 		lines.append(_tr("consult_step_money"))
 	elif wisdom < mini(cap, 6 * (laps_done + 1)) or str(player.get("role", "")) == "sage":
 		lines.append(_tr("consult_step_study"))
@@ -6656,7 +6687,7 @@ func _consultation_text(peer_id: int) -> String:
 			nearest_tile = tile_index
 			nearest_owned = owned
 			nearest_value = value
-	if nearest_tile >= 0 and money >= 3000:
+	if nearest_tile >= 0 and money >= 36000:
 		lines.append(_tr("consult_step_majority") % [nearest_tile, nearest_owned, nearest_value])
 	else:
 		lines.append(_tr("consult_step_ability"))
@@ -9310,7 +9341,7 @@ func _ability_level(peer_id: int, ability: String) -> int:
 
 func _ability_price(ability: String, target_level: int, peer_id: int = 0) -> int:
 	var prices: Array = ABILITY_PRICES.get(ability, [9999, 9999, 9999])
-	var price := float(int(prices[clampi(target_level - 1, 0, 2)])) * _cfg_float("ability_price_scale", 1.0)
+	var price := float(int(prices[clampi(target_level - 1, 0, 2)])) * _cfg_float("ability_price_scale", 12.0)
 	if _has_inclination(peer_id, ability):
 		price *= 0.7  # inclination: 30% learning discount
 	return int(round(price))
@@ -9549,7 +9580,7 @@ func _card_price(peer_id: int, card_id: String) -> int:
 	var raw := float(def.get("base", 0)) + float(def.get("rate", 0.0)) * float(capital)
 	# Остаток круга: покупка в конце круга дешевле (минимум 40%).
 	var remaining := clampf(float(tiles.size() - int(players[peer_id].get("position", 0))) / float(maxi(tiles.size(), 1)), 0.4, 1.0)
-	return maxi(10, int(round(raw * _cfg_float("card_price_scale", 1.0) * remaining / 10.0)) * 10)
+	return maxi(10, int(round(raw * _cfg_float("card_price_scale", 12.0) * remaining / 10.0)) * 10)
 
 
 func _card_available(peer_id: int, card_id: String) -> bool:
@@ -11474,7 +11505,7 @@ func _popup_event_line(tile_index: int) -> String:
 	if skill in LEADER_SKILLS and not (viewer > 0 and players.has(viewer)):
 		skill = _leader_skill(my_confession)
 	var event_name := _event_name_localised(tile_index, _confession_of(viewer) if viewer > 0 and players.has(viewer) else my_confession, language)
-	return _tr("popup_event_short") % [event_name, "5–7", int(EVENT_PAY.get(skill, 100)), I18n.skill_name(skill, language, my_confession)]
+	return _tr("popup_event_short") % [event_name, "5–7", int(round(float(int(EVENT_PAY.get(skill, 100))) * _cfg_float("event_pay_scale", 12.0))), I18n.skill_name(skill, language, my_confession)]
 
 
 
@@ -11678,7 +11709,7 @@ func _show_tile_popup(tile_index: int) -> void:
 				if str(tile.get("skill", "")) != "":
 					bottom.append(_popup_event_line(tile_index))
 				if str(tile.get("profession", "")) != "":
-					bottom.append(_tr("popup_service_short") % [I18n.service_event_name(int(tile.get("id", tile_index)), language, str(tile.get("service_event", "")), my_confession), int(round(float(int(PROFESSION_PAY.get(str(tile.get("profession", "")), 80))) * SERVICE_FEE_SCALE)), I18n.profession_name(str(tile.get("profession", "")), language), "1–3"])
+					bottom.append(_tr("popup_service_short") % [I18n.service_event_name(int(tile.get("id", tile_index)), language, str(tile.get("service_event", "")), my_confession), int(round(float(int(PROFESSION_PAY.get(str(tile.get("profession", "")), 80))) * _cfg_float("profession_pay_scale", 12.0) * _cfg_float("service_fee_scale", SERVICE_FEE_SCALE))), I18n.profession_name(str(tile.get("profession", "")), language), "1–3"])
 	var here: Array[String] = []
 	for peer_id in player_order:
 		if players.has(peer_id) and int(players[peer_id].get("position", -1)) == tile_index and not bool(players[peer_id].get("left", false)):
@@ -13538,7 +13569,7 @@ func _host_choose_skill(peer_id: int, skill: String, replace_ability: String = "
 
 
 func _ability_expected() -> Dictionary:
-	return {"строитель": 5250.0, "торговец": 3750.0, "повар": 3300.0, "водитель": 2700.0, "банкир": 6000.0, "врач": 7200.0, "адвокат": 6450.0, "цадик": 520.0, "имам": 520.0, "священник": 520.0, "шохет": 320.0, "софер": 300.0, "моэль": 240.0, "кантор": 280.0, "учитель": 300.0, "CEO": 24000.0, "учёный": 520.0}
+	return {"строитель": 63000.0, "торговец": 45000.0, "повар": 39600.0, "водитель": 32400.0, "банкир": 72000.0, "врач": 86400.0, "адвокат": 77400.0, "цадик": 6240.0, "имам": 6240.0, "священник": 6240.0, "шохет": 3840.0, "софер": 3600.0, "моэль": 2880.0, "кантор": 3360.0, "учитель": 3600.0, "CEO": 288000.0, "учёный": 6240.0}
 
 
 func _bot_choose_skill(actor: int) -> String:
@@ -13555,7 +13586,7 @@ func _bot_choose_skill(actor: int) -> String:
 		for peer_id in player_order:
 			if players.has(peer_id) and ability in _abilities_of(int(peer_id)):
 				holders += 1
-		var score := float(expected.get(str(ability), 50.0)) - float(_ability_price(str(ability), 1, actor)) - float(holders) * 1800.0 + randf_range(-300.0, 300.0)
+		var score := float(expected.get(str(ability), 600.0)) - float(_ability_price(str(ability), 1, actor)) - float(holders) * 21600.0 + randf_range(-3600.0, 3600.0)
 		if score > best_score:
 			best_score = score
 			best = str(ability)
@@ -13577,7 +13608,7 @@ func _bot_maybe_card(actor: int) -> bool:
 		return false
 	var money := int(players[actor].get("money", 0))
 	var behind := _relative_rank(actor) >= maxi(player_order.size() - 1, 2)
-	if money < 8000 and not behind:
+	if money < 96000 and not behind:
 		return false
 	var share_value := _share_value(actor)
 	var near_majority := false
@@ -13588,12 +13619,12 @@ func _bot_maybe_card(actor: int) -> bool:
 			if owned * 4 >= base and owned * 2 <= base:
 				near_majority = true
 	var expected := {
-		"blessing": 2500.0, "all_fixed": 3500.0, "grey_scheme": 2200.0,
-		"monopolist": float(share_value) * 0.15, "raider": 2500.0 if near_majority else 600.0,
-		"lobbyist": 1800.0, "credit_line": 1800.0 if money < 9000 else 600.0,
-		"lawyer": 1300.0, "insider": 900.0,
-		"accountant": float(maxi(int(players[actor].get("lap_net_profit", 0)), 0)) * 0.10 + 300.0,
-		"bank_friend": 500.0,
+		"blessing": 30000.0, "all_fixed": 42000.0, "grey_scheme": 26400.0,
+		"monopolist": float(share_value) * 0.15, "raider": 30000.0 if near_majority else 7200.0,
+		"lobbyist": 21600.0, "credit_line": 21600.0 if money < 108000 else 7200.0,
+		"lawyer": 15600.0, "insider": 10800.0,
+		"accountant": float(maxi(int(players[actor].get("lap_net_profit", 0)), 0)) * 0.10 + 3600.0,
+		"bank_friend": 6000.0,
 	}
 	var best_card := ""
 	var best_score := 0.0
@@ -13602,16 +13633,16 @@ func _bot_maybe_card(actor: int) -> bool:
 		if not _card_available(actor, card_id):
 			continue
 		var price := _card_price(actor, card_id)
-		var reserve := 1500 if card_id in ["credit_line", "lawyer"] else 3000
+		var reserve := 18000 if card_id in ["credit_line", "lawyer"] else 36000
 		if money - price < reserve:
 			continue
-		var score := float(expected.get(card_id, 0.0)) - float(price) + randf_range(-200.0, 200.0)
+		var score := float(expected.get(card_id, 0.0)) - float(price) + randf_range(-2400.0, 2400.0)
 		if behind:
-			score += 300.0
+			score += 3600.0
 		if score > best_score:
 			best_score = score
 			best_card = card_id
-	if best_card == "" or best_score < 100.0 or randf() > 0.4:
+	if best_card == "" or best_score < 1200.0 or randf() > 0.4:
 		players[actor]["card_action_lap"] = lap
 		return false
 	var acted := _host_buy_card(actor, best_card)
@@ -13628,7 +13659,7 @@ func _bot_maybe_ability(actor: int) -> bool:
 	if int(players[actor].get("ability_action_lap", -1)) == int(players[actor].get("laps", 0)):
 		return false  # бот делает не больше одной покупки/замены за круг
 	var money := int(players[actor].get("money", 0))
-	var reserve := 6000 if laps_left > 3 else 3500
+	var reserve := 72000 if laps_left > 3 else 42000
 	var remaining := clampf(float(laps_left) / 10.0, 0.2, 1.0)
 	var expected := _ability_expected()
 	var track := _ability_track(actor)
@@ -13636,7 +13667,7 @@ func _bot_maybe_ability(actor: int) -> bool:
 	var best_action := ""
 	var best_ability := ""
 	var best_replace := ""
-	var best_score := -600.0
+	var best_score := -7200.0
 	for ability_variant in owned:
 		var ability := str(ability_variant)
 		var level := _ability_level(actor, ability)
@@ -13645,7 +13676,7 @@ func _bot_maybe_ability(actor: int) -> bool:
 		var price := _ability_price(ability, level + 1, actor)
 		if money - price < reserve:
 			continue
-		var score := float(expected.get(ability, 50.0)) * 0.5 * remaining - float(price) - 900.0 + randf_range(-200.0, 200.0)
+		var score := float(expected.get(ability, 600.0)) * 0.5 * remaining - float(price) - 10800.0 + randf_range(-2400.0, 2400.0)
 		if score > best_score:
 			best_score = score
 			best_action = "promote"
@@ -13666,16 +13697,16 @@ func _bot_maybe_ability(actor: int) -> bool:
 		var replace_cost := 0.0
 		if owned.size() >= ABILITY_CAP:
 			var weakest := ""
-			var weakest_value := 999999.0
+			var weakest_value := 9999999.0
 			for old_variant in owned:
 				var old := str(old_variant)
-				var value := float(expected.get(old, 50.0)) * float(ABILITY_LEVEL_MULT[_ability_level(actor, old) - 1])
+				var value := float(expected.get(old, 600.0)) * float(ABILITY_LEVEL_MULT[_ability_level(actor, old) - 1])
 				if value < weakest_value:
 					weakest_value = value
 					weakest = old
 			replace = weakest
 			replace_cost = weakest_value * remaining * 0.25
-		var score := float(expected.get(ability, 50.0)) * remaining - float(price) - float(holders) * 1800.0 - replace_cost + randf_range(-300.0, 300.0)
+		var score := float(expected.get(ability, 600.0)) * remaining - float(price) - float(holders) * 21600.0 - replace_cost + randf_range(-3600.0, 3600.0)
 		if score > best_score:
 			best_score = score
 			best_action = "acquire"
@@ -13713,7 +13744,7 @@ func _host_roll(peer_id: int) -> void:
 		_log_lap_override = clampi(int(players[peer_id]["laps"]) + 1, 1, maxi(total_laps, 1))
 		players[peer_id]["laps"] = int(players[peer_id]["laps"]) + 1
 		_advance_profession_learning(peer_id)
-		var start_bonus := ConceptRules.BASE_SALARY
+		var start_bonus := _cfg_int("pass_start_bonus", ConceptRules.BASE_SALARY)  # annual salary: 8500/month x 12
 		_add_money(peer_id, start_bonus, "money_start_in")
 		_add_joy(peer_id, -2, "lap_decay")  # v0.3 lap_decay
 		if not _professions_of(peer_id).is_empty():
@@ -13736,8 +13767,8 @@ func _host_roll(peer_id: int) -> void:
 			if int(players[peer_id]["contract_laps_left"]) <= 0:
 				players[peer_id]["contract_expires"] = true
 				_log_key("contract_ending", [{"player": peer_id}])
-		# Десятина с прибыли круга (v1.15), а не со всего капитала:
-		# 10% чистой прибыли круга, не ниже нуля.
+		# Десятина с годовой прибыли круга, а не со всего капитала:
+		# 10% чистой прибыли года, не ниже нуля.
 		var lap_profit := int(players[peer_id].get("lap_net_profit", 0))
 		var tithe_rate := 0.10  # v0.3 tithe_rate
 		var tithe_amount := int(floor(float(maxi(lap_profit, 0)) * tithe_rate))
@@ -13858,7 +13889,7 @@ func _maybe_spiritual_negative(peer_id: int, tile_index: int, force: bool = fals
 	return true
 
 func _pay_dividends(peer_id: int) -> int:
-	var rate := 2600.0 / 18000.0  # v0.3 asset_yield/asset_cost
+	var rate := 31200.0 / 216000.0  # annual dividend yield ~14.4%/year
 	for i in tiles.size():
 		if str(tiles[i].get("type", "")) == "enterprise" and _majority_owner(i) == peer_id:
 			rate += _cfg_float("dividend_majority_bonus", 0.02)
@@ -13975,7 +14006,7 @@ func _resolve_loss_tile(peer_id: int, tile_index: int) -> Dictionary:
 		return {"loss": 0, "paid": 0, "cut": 0, "recipient": MUNICIPALITY, "reason": "shield", "shield_roll": shield_roll}
 	var coeff := _player_coefficient(peer_id)
 	var rolled_loss_base := _rand_money(int(tile.get("loss", 0)))
-	var loss := clampi(int(round(float(rolled_loss_base + 450 * int(players[peer_id].get("laps", 0))) / coeff)), 200, 8000)
+	var loss := clampi(int(round(float(rolled_loss_base + 5400 * int(players[peer_id].get("laps", 0))) / coeff)), 2400, 96000)
 	var profession := str(tile.get("loss_profession", ""))
 	var payment := _penalty_recipient(peer_id, profession) if profession != "" else {"recipient": BANK_EMPLOYER, "reason": "bank", "holders": []}
 	var recipient := int(payment["recipient"])
@@ -14144,7 +14175,7 @@ func _resolve_mitzvah_event(peer_id: int, tile_index: int, resume_action: bool =
 	var skill := _event_skill_for(peer_id, tile_index)
 	if skill == "":
 		skill = _leader_skill(_confession_of(peer_id))
-	var pay := _rand_money(int(round(float(int(EVENT_PAY.get(skill, 100))) * _cfg_float("event_pay_scale", 1.0))))
+	var pay := _rand_money(int(round(float(int(EVENT_PAY.get(skill, 100))) * _cfg_float("event_pay_scale", 12.0))))
 	var event_points := 1
 	if _card_active(peer_id, "inspiration"):
 		_consume_card(peer_id, "inspiration")
@@ -14201,7 +14232,7 @@ func _resolve_profession_event(peer_id: int, tile_index: int, resume_business: b
 	if profession == "":
 		return
 	# п.37: услуга при бизнесе дешевле — 70% базовой платы (±20% разброс).
-	var pay := _rand_money(int(round(float(int(PROFESSION_PAY.get(profession, 80))) * _cfg_float("profession_pay_scale", 1.0) * _cfg_float("service_fee_scale", SERVICE_FEE_SCALE))))
+	var pay := _rand_money(int(round(float(int(PROFESSION_PAY.get(profession, 80))) * _cfg_float("profession_pay_scale", 12.0) * _cfg_float("service_fee_scale", SERVICE_FEE_SCALE))))
 	var service_points := _spiritual_gain(peer_id, _rand_points(_cfg_int("profession_event_points", PROFESSION_EVENT_POINTS)))  # п.5
 	if _card_active(peer_id, "all_fixed"):
 		service_points = 0
@@ -15183,14 +15214,14 @@ func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -
 			return false
 		share_value = _share_money_value(tile_index, share_amount)
 	if not sim_fast:
-		_logger().debug("DECISION", "player=%d action=donate amount=%d reason=%s" % [peer_id, cash + share_value, "high_cash_reserve" if int(players[peer_id].get("money", 0)) > 1200 else "wisdom_gain"])
+		_logger().debug("DECISION", "player=%d action=donate amount=%d reason=%s" % [peer_id, cash + share_value, "high_cash_reserve" if int(players[peer_id].get("money", 0)) > 14400 else "wisdom_gain"])
 	var total_value := cash + share_value
-	if int(players[peer_id].get("donation_lap_value", 0)) >= 2000:
+	if int(players[peer_id].get("donation_lap_value", 0)) >= 24000:
 		if not sim_fast:
 			_logger().info("DECISION", "player=%d action=donate blocked reason=duplicate_donate_lap lap_value=%d" % [peer_id, int(players[peer_id].get("donation_lap_value", 0))])
 		return false  # v0.3: one moral unit per lap (anti-arbitrage vs scoring)
 	var points_value := total_value
-	var points_gain := 2 if total_value >= 2000 else 0
+	var points_gain := 2 if total_value >= 24000 else 0
 	if _card_active(peer_id, "generous_hand"):
 		points_gain += 2
 	if points_gain <= 0:
@@ -16030,13 +16061,13 @@ func _random_donate(actor: int) -> bool:
 		return false
 	var share_tiles: Array = []
 	for i in tiles.size():
-		if str(tiles[i].get("type", "")) == "enterprise" and _shares_of(actor, i) >= 5000:
+		if str(tiles[i].get("type", "")) == "enterprise" and _shares_of(actor, i) >= 60000:
 			share_tiles.append(i)
 	if not share_tiles.is_empty() and randi_range(0, 1) == 0:
 		var tile_index := int(share_tiles[randi_range(0, share_tiles.size() - 1)])
-		return _host_donate(actor, 0, tile_index, mini(5000 * randi_range(1, 4), _shares_of(actor, tile_index)))
-	if money > 22000:
-		return _host_donate(actor, 2000, -1, 0)
+		return _host_donate(actor, 0, tile_index, mini(60000 * randi_range(1, 4), _shares_of(actor, tile_index)))
+	if money > 264000:
+		return _host_donate(actor, 24000, -1, 0)
 	return false
 
 
@@ -16085,29 +16116,29 @@ func _bot_maybe_donate(actor: int) -> bool:
 		return false
 	var player: Dictionary = players[actor]
 	var money := int(player.get("money", 0))
-	if money <= 2000:
+	if money <= 24000:
 		return false
 	var laps_done := int(player.get("laps", 0))
 	var laps_left := total_laps - laps_done
 	var final_phase := laps_done >= total_laps or (laps_left <= 1 and has_rolled)
-	var reserve := 350 if final_phase else (1150 if laps_left <= 3 else 1700)
+	var reserve := 4200 if final_phase else (13800 if laps_left <= 3 else 20400)
 	if not final_phase and str(player.get("role", "")) == "businessman":
 		# Бот-Бизнесмен копит деньги на акции до следующего порога
 		# профессии (п.20), а не жертвует излишки раньше времени.
-		var next_prof_threshold := 999999
+		var next_prof_threshold := 9999999
 		for ability in _all_choices(actor, "profession"):
 			if _choice_level(actor, "profession") < _ability_threshold(str(ability), "profession"):
 				next_prof_threshold = mini(next_prof_threshold, _ability_threshold(str(ability), "profession"))
-		if next_prof_threshold < 999999:
-			reserve = maxi(reserve, clampi(next_prof_threshold - _share_value(actor) + 500, 900, 2200))
+		if next_prof_threshold < 9999999:
+			reserve = maxi(reserve, clampi(next_prof_threshold - _share_value(actor) + 6000, 10800, 26400))
 	# Ради порога навыка: не хватает немного очков, а денег много.
-	var next_skill_threshold := 999999
+	var next_skill_threshold := 9999999
 	for ability in _all_choices(actor, "spiritual"):
 		if _choice_level(actor, "spiritual") < _ability_threshold(str(ability), "spiritual"):
 			next_skill_threshold = mini(next_skill_threshold, _ability_threshold(str(ability), "spiritual"))
-	# v0.3: one 2000 moral unit/lap; score gain 3-4*2.2+3*1.2 > 2 capital.
-	if int(player.get("donation_lap_value", 0)) < 2000 and money > 18000 and money - 2000 >= BotAI.CASH_RESERVE:
-		if _host_donate(actor, 2000, -1, 0):
+	# Annual: one 24000 moral unit/year; score gain preserved.
+	if int(player.get("donation_lap_value", 0)) < 24000 and money > 216000 and money - 24000 >= BotAI.CASH_RESERVE:
+		if _host_donate(actor, 24000, -1, 0):
 			return true
 	return false  # v0.3 capital is score: no excess/share dumping
 
@@ -16132,7 +16163,7 @@ func _bot_maybe_trade(actor: int) -> bool:
 			var theirs := _shares_of(peer_id, i)
 			if theirs < 50:
 				continue
-			var amount := mini(theirs, 200)
+			var amount := mini(theirs, 2400)
 			var cash := int(round(float(_share_money_value(i, amount)) * 1.1 / 10.0)) * 10
 			if int(players[actor].get("money", 0)) < cash + BotAI.CASH_RESERVE:
 				continue
@@ -16299,7 +16330,7 @@ func _perform_bot_step(actor: int) -> void:
 			elif not has_rolled:
 				if int(player.get("employer", 0)) != 0 and int(player.get("money", 0)) > 700 and int(player.get("mutual_offer_lap", -1)) != int(player.get("laps", 0)):
 					_host_contract_end_offer(actor, actor)
-				elif int(player.get("employer", 0)) != 0 and int(player.get("money", 0)) > 1200:
+				elif int(player.get("employer", 0)) != 0 and int(player.get("money", 0)) > 14400:
 					_host_break_contract(actor)
 				elif _bot_maybe_trade(actor):
 					pass
@@ -16820,7 +16851,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and not _maybe_present_skill_choice(bot_id) and pending.is_empty()
 	# Пик акций 8500: доступны все, кроме строителя (9000) и CEO.
 	players[bot_id]["money"] = 10000
-	players[bot_id]["peak_shares"] = 8500
+	players[bot_id]["peak_shares"] = 102000
 	players[bot_id]["shares"] = {"15": 401}
 	ok = ok and _available_choices(bot_id, "profession") == ["повар", "банкир", "торговец", "врач", "водитель", "адвокат"]
 	ok = ok and _bot_choose_skill(bot_id) != ""
@@ -16840,7 +16871,7 @@ func _run_bot_self_test() -> void:
 	players[1]["profession_levels"] = {}
 	players[1]["money"] = 30000
 	players[1]["shares"] = {"21": 9000}
-	players[1]["peak_shares"] = 17000
+	players[1]["peak_shares"] = 204000
 	current_index = 0
 	_update_choice_queues()
 	pending = {}
@@ -17037,7 +17068,7 @@ func _run_bot_self_test() -> void:
 	players[1]["professions_claimed"] = 0
 	players[1]["profession_choices_queued"] = 1
 	players[1]["money"] = 10000
-	players[1]["peak_shares"] = 17000
+	players[1]["peak_shares"] = 204000
 	current_index = 0
 	has_rolled = false
 	pending = {}
@@ -18130,8 +18161,8 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# П.20/21/22: допуск по акциям, иконки/тултипы, все окна компактны.
-	var v118_ok := PROFESSION_THRESHOLDS["водитель"] == 3000 and PROFESSION_THRESHOLDS["строитель"] == 9000
-	v118_ok = v118_ok and PROFESSION_SLOT_THRESHOLDS == [3000, 6500, 10000]
+	var v118_ok := PROFESSION_THRESHOLDS["водитель"] == 36000 and PROFESSION_THRESHOLDS["строитель"] == 108000
+	v118_ok = v118_ok and PROFESSION_SLOT_THRESHOLDS == [36000, 78000, 120000]
 	v118_ok = v118_ok and _ability_icon_kind("банкир") == "bank" and _ability_icon_kind("цадик") == "synagogue" and _ability_icon_kind("имам") == "crescent"
 	var chip := _icon_caption("shares", "900", _tr("tip_shares"))
 	v118_ok = v118_ok and chip.get_child_count() == 2 and (chip.get_child(0) as Control).tooltip_text != ""
@@ -19263,7 +19294,7 @@ func _run_bot_self_test() -> void:
 	v400_ok = v400_ok and ConceptRules.format_money(80000) == "80 000 ₪" and ConceptRules.format_money(-5000) == "-5 000 ₪"
 	for tile_i in tiles.size():
 		if str(tiles[tile_i].get("type", "")) == "enterprise":
-			v400_ok = v400_ok and int(tiles[tile_i]["value"]) >= 12000 and int(tiles[tile_i]["value"]) <= 30000
+			v400_ok = v400_ok and int(tiles[tile_i]["value"]) >= 144000 and int(tiles[tile_i]["value"]) <= 360000
 		elif str(tiles[tile_i].get("type", "")) == "loss":
 			v400_ok = v400_ok and int(tiles[tile_i]["loss"]) >= 200 and int(tiles[tile_i]["loss"]) <= 4025
 	v400_ok = v400_ok and ABILITY_CAP == 3 and CARD_DEFS.size() == 15
@@ -19855,10 +19886,10 @@ func _run_bot_self_test() -> void:
 	for ti_geo in 40:
 		geo_ok = geo_ok and _tile_rect(ti_geo).size.is_equal_approx(first_tile) and absf(first_tile.x - first_tile.y) < 0.01
 	geo_ok = geo_ok and _board_rect().encloses(_centre_panel_rect())
-	geo_ok = geo_ok and ConceptRules.action_business_money("enterprise") == 1725 and ConceptRules.action_study_morality("mitzvah", 1) == 2
+	geo_ok = geo_ok and ConceptRules.action_business_money("enterprise") == 20700 and ConceptRules.action_study_morality("mitzvah", 1) == 2
 	geo_ok = geo_ok and not ConceptRules.action_can_work(0) and ConceptRules.action_can_work(1)
 	geo_ok = geo_ok and ConceptRules.action_relax(0) == [0, 15] and ConceptRules.action_relax(1200) == [1200, 25]
-	geo_ok = geo_ok and BotAI.post_landing_choice(15, "businessman", "enterprise", false) == "relax" and BotAI.post_landing_reason(15, "enterprise", false) == "low_joy_relax" and BotAI.buy_reserve(5, false, 0, 18000, false) == 3000 and ConceptRules.ACTION_STUDY_JOY == -6
+	geo_ok = geo_ok and BotAI.post_landing_choice(15, "businessman", "enterprise", false) == "relax" and BotAI.post_landing_reason(15, "enterprise", false) == "low_joy_relax" and BotAI.buy_reserve(5, false, 0, 216000, false) == 36000 and ConceptRules.ACTION_STUDY_JOY == -6
 	geo_ok = geo_ok and BotAI.post_landing_choice(16, "businessman", "enterprise", false) == "business"
 	geo_ok = geo_ok and BotAI.post_landing_choice(16, "sage", "mitzvah", true) == "study"
 	geo_ok = geo_ok and ConceptRules.action_availability("enterprise", 1) == {"business": true, "study": true, "relax": true}
@@ -20089,11 +20120,11 @@ func _run_bot_self_test() -> void:
 	if not bundle_ok: print("BOT_TEST_BLOCK_FAIL log_bundle_test_controls_contrast log_file=", log_file_path, " spin=", test_count_spin.value if test_count_spin != null else -1, " telemetry_lines=", telemetry_lines.size(), " schema=", schema_parsed, " developers=", developers.size(), " payload_downloads=", payload_downloads, " downloads_copy=", downloads_copy, " logs_parent=", logs_top_button.get_parent() == controls_save_button.get_parent(), " dev_parent=", developer_tools_container.get_parent().name if developer_tools_container.get_parent() != null else "null", " test_parent=", test_row_ref.get_parent().name if test_row_ref.get_parent() != null else "null")
 	ok = ok and bundle_ok
 	checks.append("log_bundle_test_controls_contrast_audit")
-	var profiles_ok := CharacterProfiles.count() == 10 and ConceptRules.BASE_SALARY == 8500 and ConceptRules.MAX_WISDOM == 60
-	profiles_ok = profiles_ok and CharacterProfiles.lap_income(CharacterProfiles.by_index(0), ConceptRules.BASE_SALARY) == 25500
-	profiles_ok = profiles_ok and CharacterProfiles.lap_income(CharacterProfiles.by_index(4), ConceptRules.BASE_SALARY) == 14000
-	profiles_ok = profiles_ok and CharacterProfiles.lap_income(CharacterProfiles.by_index(7), ConceptRules.BASE_SALARY) == 25500
-	profiles_ok = profiles_ok and _profile_summary_text(8).contains("30500")
+	var profiles_ok := CharacterProfiles.count() == 10 and ConceptRules.MONTHLY_SALARY == 8500 and ConceptRules.BASE_SALARY == 102000 and ConceptRules.MAX_WISDOM == 60
+	profiles_ok = profiles_ok and CharacterProfiles.lap_income(CharacterProfiles.by_index(0), ConceptRules.BASE_SALARY) == 306000
+	profiles_ok = profiles_ok and CharacterProfiles.lap_income(CharacterProfiles.by_index(4), ConceptRules.BASE_SALARY) == 168000
+	profiles_ok = profiles_ok and CharacterProfiles.lap_income(CharacterProfiles.by_index(7), ConceptRules.BASE_SALARY) == 306000
+	profiles_ok = profiles_ok and _profile_summary_text(8).contains("366000")
 	var lubavitch := CharacterProfiles.by_index(0)
 	profiles_ok = profiles_ok and int(lubavitch.get("wisdom", 0)) == 120 and int(lubavitch.get("cash", 0)) >= 100000 and CharacterProfiles.wisdom_cap(lubavitch, ConceptRules.MAX_WISDOM) == 120
 	for profile_variant in CharacterProfiles.PROFILES:
@@ -20109,12 +20140,12 @@ func _run_bot_self_test() -> void:
 	players[1]["points"] = 0
 	profiles_ok = profiles_ok and _maybe_bankruptcy_crisis(1, 6, true) and _assets_of(1).is_empty() and int(players[1]["joy"]) == 8
 	var money_before_fine := int(players[1]["money"])
-	profiles_ok = profiles_ok and _maybe_bankruptcy_crisis(1, 6, true) and int(players[1]["money"]) == money_before_fine - 1500
+	profiles_ok = profiles_ok and _maybe_bankruptcy_crisis(1, 6, true) and int(players[1]["money"]) == money_before_fine - 18000
 	players[1]["points"] = 10
 	players[1]["joy"] = 10
 	var money_before_spiritual := int(players[1]["money"])
 	profiles_ok = profiles_ok and _maybe_spiritual_negative(1, 0, true)
-	profiles_ok = profiles_ok and (int(players[1]["points"]) < 10 or int(players[1]["money"]) == money_before_spiritual - 1000)
+	profiles_ok = profiles_ok and (int(players[1]["points"]) < 10 or int(players[1]["money"]) == money_before_spiritual - 12000)
 	_add_points(1, 100, "test_cap")
 	profiles_ok = profiles_ok and int(players[1]["points"]) == 60
 	var cfg_tmp := "user://config_package_test"
@@ -20131,7 +20162,7 @@ func _run_bot_self_test() -> void:
 		profiles_ok = profiles_ok and preview_text.contains(_tr("profile_preview_skills").split("%s")[0]) and (preview_text.contains(_tr("profile_preview_assets").split("%d")[0]) or preview_text.contains(_tr("profile_preview_no_assets").split("%d")[0]))
 	npc_background_count = 24
 	_reset_npc_calc()
-	profiles_ok = profiles_ok and _npc_demand_bonus_for(17000) > 1000 and _npc_service_available("CEO") and _npc_service_available("учитель")
+	profiles_ok = profiles_ok and _npc_demand_bonus_for(204000) > 12000 and _npc_service_available("CEO") and _npc_service_available("учитель")
 	var npc_payment := _pay_service_holder(1, 15, "CEO", 100)
 	profiles_ok = profiles_ok and int(npc_payment.get("recipient", 0)) == NPC_EMPLOYER and str(npc_payment.get("reason", "")) == "npc"
 	var saved_phase_npc := phase
@@ -20882,7 +20913,7 @@ func _run_screenshot() -> void:
 	event_img.save_png("user://screenshot-event.png")
 	players[1]["role"] = "businessman"
 	players[1]["money"] = 3000
-	players[1]["peak_shares"] = 1800
+	players[1]["peak_shares"] = 21600
 	players[1]["shares"] = {"21": 900, "15": 500}
 	players[1]["professions"] = ["банкир"]
 	players[1]["profession_levels"] = {"банкир": 2}
