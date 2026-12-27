@@ -2,7 +2,12 @@ class_name LogHighlight
 extends RefCounted
 
 ## BBCode-подсветка журнала: экранирование и окраска чисел.
-## Вынесено из main.gd без изменения поведения.
+## Единая палитра параметров для журнала и информационных областей.
+const COLOUR_GAIN := "#43d17c"
+const COLOUR_LOSS := "#ff6b6b"
+const COLOUR_NEUTRAL := "#ffd166"
+const COLOUR_ENTERPRISE := "#ffb35c"
+const COLOUR_SPIRITUAL := "#35c4b5"
 
 
 static func bbcode_escape(text: String) -> String:
@@ -39,11 +44,11 @@ static func highlight_log_numbers(text: String) -> String:
 		elif colour_depth > 0:
 			result += token
 		else:
-			var colour := "#ffd166"
+			var colour := COLOUR_NEUTRAL
 			if token.contains("+"):
-				colour = "#43d17c"
+				colour = COLOUR_GAIN
 			elif token.contains("-") or token.contains("−"):
-				colour = "#ff6b6b"
+				colour = COLOUR_LOSS
 			result += "[b][color=%s]%s[/color][/b]" % [colour, token]
 		cursor = found.get_end()
 	result += text.substr(cursor)
