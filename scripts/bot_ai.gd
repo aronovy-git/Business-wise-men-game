@@ -21,12 +21,17 @@ static func needed_percent(base: int, owned: int, target_pct: int = 55) -> int:
 	return int(ceil(100.0 * float(maxi(int(round(float(base) * float(target_pct) / 100.0)) - owned, 0)) / float(maxi(base, 1))))
 
 
+const CASH_RESERVE := 3000  # bots keep this cash buffer in every priority
+
 static func buy_reserve(laps_left: int, ability_match: bool, owned: int, base: int, wants_shares: bool) -> int:
-	var reserve := 600 if laps_left <= 1 else (900 if laps_left <= 3 else 1300)
+	# Final lap may spend down; otherwise never break the 3000 reserve.
+	if laps_left <= 1:
+		return 600
+	var reserve := CASH_RESERVE
 	if ability_match or owned * 4 >= base:
-		reserve = maxi(reserve - 250, 400)
-	if wants_shares and laps_left > 1 and owned > 0:
-		reserve = maxi(reserve - 150, 600)
+		reserve = maxi(reserve - 250, CASH_RESERVE)
+	if wants_shares and owned > 0:
+		reserve = maxi(reserve - 150, CASH_RESERVE)
 	return reserve
 
 
@@ -61,6 +66,18 @@ static func accepts_contract_end(is_worker: bool, worker_money: int, contract_la
 	if is_worker:
 		return worker_money > 200
 	return worker_money >= 500 or contract_laps_left <= 1 or randf() < 0.25
+
+
+static func post_landing_reason(joy: int, tile_type: String, spiritual_tile: bool) -> String:
+	if tile_type == "loss":
+		return "penalty_tile_study_only"
+	if joy <= 15:
+		return "low_joy_relax"
+	if tile_type == "enterprise":
+		return "enterprise_business_bonus"
+	if spiritual_tile:
+		return "spiritual_study_bonus"
+	return "default_relax"
 
 
 static func post_landing_choice(joy: int, _role: String, tile_type: String, spiritual_tile: bool) -> String:

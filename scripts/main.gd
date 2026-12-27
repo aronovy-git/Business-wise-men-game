@@ -12511,7 +12511,7 @@ func _study_gain_for(peer_id: int, tile_type: String, tile_index: int) -> int:
 
 
 func _study_joy_for(peer_id: int) -> int:
-	return -5 if _profession_lap_active(peer_id) else ConceptRules.ACTION_STUDY_JOY
+	return -3 if _profession_lap_active(peer_id) else ConceptRules.ACTION_STUDY_JOY
 
 
 func _host_ability(peer_id: int, action: String, ability: String, replace_ability: String = "") -> bool:
@@ -12539,7 +12539,11 @@ func _host_ability(peer_id: int, action: String, ability: String, replace_abilit
 			if target_level > 3:
 				return false
 		elif action == "acquire":
-			if ability in owned or _choice_level(peer_id, track) < _ability_threshold(ability, track):
+			if ability in owned:
+				if not sim_fast:
+					_logger().info("DECISION", "player=%d action=acquire_ability blocked reason=duplicate_profession ability=%s" % [peer_id, ability])
+				return false
+			if _choice_level(peer_id, track) < _ability_threshold(ability, track):
 				return false
 			if owned.size() >= ABILITY_CAP and replace_ability not in owned:
 				return false
@@ -12580,7 +12584,11 @@ func _host_ability(peer_id: int, action: String, ability: String, replace_abilit
 		_log_key("ability_promoted", [{"player": peer_id}, {"ability": ability}, level + 1, price])
 		_queue_narration("narr_ability_promoted", [{"player": peer_id}, {"ability": ability}, level + 1])
 	elif action == "acquire":
-		if ability in owned or _choice_level(peer_id, track) < _ability_threshold(ability, track):
+		if ability in owned:
+			if not sim_fast:
+				_logger().info("DECISION", "player=%d action=acquire_ability blocked reason=duplicate_ability ability=%s" % [peer_id, ability])
+			return false
+		if _choice_level(peer_id, track) < _ability_threshold(ability, track):
 			return false
 		var price := _ability_price(ability, 1)
 		if money <= price:
@@ -12684,8 +12692,8 @@ func _bot_choose_skill(actor: int) -> String:
 	var best := ""
 	var best_score := -999999.0
 	for ability in _available_choices(actor, track):
-		if int(players[actor].get("money", 0)) <= _ability_price(str(ability), 1):
-			continue
+		if int(players[actor].get("money", 0)) - _ability_price(str(ability), 1) < BotAI.CASH_RESERVE:
+			continue  # duplicate-free choices only, 3000 reserve kept
 		var holders := 0
 		for peer_id in player_order:
 			if players.has(peer_id) and ability in _abilities_of(int(peer_id)):
@@ -12790,7 +12798,7 @@ func _bot_maybe_ability(actor: int) -> bool:
 		var ability := str(ability_variant)
 		var price := _ability_price(ability, 1)
 		# CEO дорогой и меняет всю деловую игру: бот готов вложить почти всё.
-		var need_reserve := 1000 if ability == "CEO" else reserve
+		var need_reserve := maxi(reserve, BotAI.CASH_RESERVE)
 		if money - price < need_reserve:
 			continue
 		var holders := 0
@@ -14177,6 +14185,8 @@ func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -
 	if int(players[peer_id].get("laps", 0)) >= maxi(total_laps - 1, 0):
 		return false  # v4.0: на последнем круге пожертвования запрещены
 	if cash > int(players[peer_id].get("money", 0)):
+		if not sim_fast:
+			_logger().info("DECISION", "player=%d action=donate blocked reason=negative_balance cash=%d money=%d" % [peer_id, cash, int(players[peer_id].get("money", 0))])
 		return false
 	var share_value := 0
 	if share_amount > 0:
@@ -14189,6 +14199,8 @@ func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -
 		_logger().debug("DECISION", "player=%d action=donate amount=%d reason=%s" % [peer_id, cash + share_value, "high_cash_reserve" if int(players[peer_id].get("money", 0)) > 1200 else "wisdom_gain"])
 	var total_value := cash + share_value
 	if int(players[peer_id].get("donation_lap_value", 0)) >= 2000:
+		if not sim_fast:
+			_logger().info("DECISION", "player=%d action=donate blocked reason=duplicate_donate_lap lap_value=%d" % [peer_id, int(players[peer_id].get("donation_lap_value", 0))])
 		return false  # v0.3: one moral unit per lap (anti-arbitrage vs scoring)
 	var points_value := total_value
 	var points_gain := 2 if total_value >= 2000 else 0
@@ -15090,7 +15102,7 @@ func _bot_maybe_donate(actor: int) -> bool:
 		if _choice_level(actor, "spiritual") < _ability_threshold(str(ability), "spiritual"):
 			next_skill_threshold = mini(next_skill_threshold, _ability_threshold(str(ability), "spiritual"))
 	# v0.3: one 2000 moral unit/lap; score gain 3-4*2.2+3*1.2 > 2 capital.
-	if int(player.get("donation_lap_value", 0)) < 2000 and money > 18000:
+	if int(player.get("donation_lap_value", 0)) < 2000 and money > 18000 and money - 2000 >= BotAI.CASH_RESERVE:
 		if _host_donate(actor, 2000, -1, 0):
 			return true
 	return false  # v0.3 capital is score: no excess/share dumping
@@ -15118,7 +15130,7 @@ func _bot_maybe_trade(actor: int) -> bool:
 				continue
 			var amount := mini(theirs, 200)
 			var cash := int(round(float(_share_money_value(i, amount)) * 1.1 / 10.0)) * 10
-			if int(players[actor].get("money", 0)) < cash + 200:
+			if int(players[actor].get("money", 0)) < cash + BotAI.CASH_RESERVE:
 				continue
 			if _trade_is_valid(actor, peer_id, -1, 0, i, amount, cash):
 				_host_propose_trade(actor, peer_id, -1, 0, i, amount, cash)
@@ -15199,7 +15211,10 @@ func _perform_bot_step(actor: int) -> void:
 			var pending_tile := int(pending.get("tile", -1))
 			var tile_type := str(tiles[pending_tile].get("type", "")) if pending_tile >= 0 else ""
 			var spiritual := tile_type in ["mitzvah", "start"] or pending_tile in ConceptRules.STUDY_TILES
-			_host_choose_action(actor, BotAI.post_landing_choice(int(player.get("joy", 0)), str(player.get("role", "sage")), tile_type, spiritual))
+			var bot_choice := BotAI.post_landing_choice(int(player.get("joy", 0)), str(player.get("role", "sage")), tile_type, spiritual)
+			if not sim_fast:
+				_logger().info("DECISION", "player=%d action=%s reason=%s joy=%d money=%d tile_type=%s" % [actor, bot_choice, BotAI.post_landing_reason(int(player.get("joy", 0)), tile_type, spiritual), int(player.get("joy", 0)), int(player.get("money", 0)), tile_type])
+			_host_choose_action(actor, bot_choice)
 		"action_roll":
 			if _pending_actor() != actor:
 				return
@@ -18826,16 +18841,16 @@ func _run_bot_self_test() -> void:
 	geo_ok = geo_ok and ConceptRules.action_business_money("enterprise") == 1725 and ConceptRules.action_study_morality("mitzvah", 1) == 2
 	geo_ok = geo_ok and not ConceptRules.action_can_work(0) and ConceptRules.action_can_work(1)
 	geo_ok = geo_ok and ConceptRules.action_relax(0) == [0, 15] and ConceptRules.action_relax(1200) == [1200, 25]
-	geo_ok = geo_ok and BotAI.post_landing_choice(15, "businessman", "enterprise", false) == "relax"
+	geo_ok = geo_ok and BotAI.post_landing_choice(15, "businessman", "enterprise", false) == "relax" and BotAI.post_landing_reason(15, "enterprise", false) == "low_joy_relax" and BotAI.buy_reserve(5, false, 0, 18000, false) == 3000 and ConceptRules.ACTION_STUDY_JOY == -6
 	geo_ok = geo_ok and BotAI.post_landing_choice(16, "businessman", "enterprise", false) == "business"
 	geo_ok = geo_ok and BotAI.post_landing_choice(16, "sage", "mitzvah", true) == "study"
 	geo_ok = geo_ok and ConceptRules.action_availability("enterprise", 1) == {"business": true, "study": true, "relax": true}
 	geo_ok = geo_ok and ConceptRules.action_availability("loss", 1) == {"business": false, "study": true, "relax": false}
 	geo_ok = geo_ok and ConceptRules.action_availability("mitzvah", 0) == {"business": false, "study": false, "relax": true}
 	geo_ok = geo_ok and ConceptRules.action_roll_outcome("business", 4, 0) == [1725, 0, 6, true]
-	geo_ok = geo_ok and ConceptRules.action_roll_outcome("business", 3, 0) == [-575, 0, -12, false]
+	geo_ok = geo_ok and ConceptRules.action_roll_outcome("business", 3, 0) == [-575, 0, -6, false]
 	geo_ok = geo_ok and ConceptRules.action_roll_outcome("relax", 6, 1200) == [-625, 0, 25, true]
-	geo_ok = geo_ok and ConceptRules.action_roll_outcome("relax", 1, 1200) == [-1200, 0, -5, false]
+	geo_ok = geo_ok and ConceptRules.action_roll_outcome("relax", 1, 1200) == [-1200, 0, 2, false]
 	geo_ok = geo_ok and _detect_question_language("How is the tithe calculated?") == "en"
 	geo_ok = geo_ok and _translate_rules_question("How is the tithe calculated?", "ru").contains("десятина")
 	geo_ok = geo_ok and _translate_rules_question("איך מחשבים מעשר?", "en").contains("tithe")
@@ -18894,7 +18909,7 @@ func _run_bot_self_test() -> void:
 	if players.has(conn_actor):
 		players[conn_actor]["professions"] = ["водитель"]
 		players[conn_actor]["profession_lap"] = int(players[conn_actor].get("laps", 0))
-		conn_ok = conn_ok and _profession_lap_active(conn_actor) and _study_gain_for(conn_actor, "enterprise", 15) == 2 and _study_joy_for(conn_actor) == -5
+		conn_ok = conn_ok and _profession_lap_active(conn_actor) and _study_gain_for(conn_actor, "enterprise", 15) == 2 and _study_joy_for(conn_actor) == -3
 		players[conn_actor]["professions"] = []
 		players[conn_actor]["profession_lap"] = -1
 	if not conn_ok: print("BOT_TEST_BLOCK_FAIL connections_professions_study")
