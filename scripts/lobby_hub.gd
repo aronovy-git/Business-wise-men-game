@@ -1,5 +1,7 @@
 class_name LobbyHub
 extends Control
+
+const UiLayoutScript := preload("res://scripts/ui_layout.gd")
 ## Lobby redesign (Cards + Hub): theme tokens, header, mode cards,
 ## two-column host/join hub. Existing main.gd controls stay hidden and
 ## authoritative for network/save/settings logic; this layer only
@@ -98,15 +100,12 @@ func setup(p_main: Node) -> void:
 	bg.color = pal_bg
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
-	margin_container = MarginContainer.new()
+	margin_container = UiLayoutScript.safe_margin(Vector4(18, 10, 18, 10))
 	var margin := margin_container
-	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	margin.clip_contents = true
-	for side in ["left", "right"]:
-		margin.add_theme_constant_override("margin_" + side, 18)
-	margin.add_theme_constant_override("margin_top", 10)
-	margin.add_theme_constant_override("margin_bottom", 10)
 	add_child(margin)
+	# One contrast Theme for every state; explicit button/field styles
+	# below refine it, no control falls back to grey-on-grey defaults.
+	theme = UiLayoutScript.contrast_theme(pal_text, pal_card2, pal_gold, pal_muted, pal_card)
 	var root := VBoxContainer.new()
 	root_container = root
 	root.clip_contents = true
@@ -134,12 +133,7 @@ func setup(p_main: Node) -> void:
 	show_screen("home")
 
 func apply_safe_area(insets: Vector4) -> void:
-	if margin_container == null:
-		return
-	margin_container.add_theme_constant_override("margin_left", int(18.0 + insets.x))
-	margin_container.add_theme_constant_override("margin_right", int(18.0 + insets.z))
-	margin_container.add_theme_constant_override("margin_top", int(10.0 + insets.y))
-	margin_container.add_theme_constant_override("margin_bottom", int(10.0 + insets.w))
+	UiLayoutScript.apply_safe_margins(margin_container, insets, Vector4(18, 10, 18, 10))
 
 func _tr(key: String) -> String:
 	return str(main.call("_tr", key))
@@ -259,18 +253,20 @@ func _line_edit(text: String = "", placeholder: String = "", font_size: int = 18
 	edit.add_theme_color_override("clear_button_color", field_text)
 	return edit
 
-func _card() -> VBoxContainer:
+func _card() -> Dictionary:
+	# Header-Body-Footer shell: title fixed, settings scroll, the
+	# primary action stays pinned in the footer at any aspect ratio.
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", _style(pal_card, pal_gold_frame, 1, 12))
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel.size_flags_stretch_ratio = 1.0
 	panel.custom_minimum_size = Vector2.ZERO
 	panel.clip_contents = true
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 10)
-	panel.add_child(box)
-	box.set_meta("panel", panel)
-	return box
+	var parts := UiLayoutScript.shell(10)
+	panel.add_child(parts["root"])
+	parts["panel"] = panel
+	return parts
 
 func _build_header() -> Control:
 	var row := HBoxContainer.new()
@@ -352,7 +348,7 @@ func _make_profile_selector() -> VBoxContainer:
 	manual.button_pressed = bool(main.get("profile_manual"))
 	manual.custom_minimum_size = Vector2(0, 38)
 	manual.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	manual.clip_text = true
+	manual.clip_text = false
 	manual.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	manual.add_theme_font_size_override("font_size", 17)
 	manual.add_theme_color_override("font_color", pal_text)
@@ -366,10 +362,11 @@ func _make_profile_selector() -> VBoxContainer:
 	option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	option.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	option.custom_minimum_size = Vector2(0, 46)
-	option.clip_text = true
+	option.clip_text = false
+	option.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	option.add_theme_font_size_override("font_size", 16)
 	for i in CharacterProfiles.count():
-		option.add_item(str(main.call("_profile_summary_text", i)))
+		option.add_item(str(main.call("_profile_name_text", i)))
 	option.selected = int(main.get("my_profile_index"))
 	option.disabled = not bool(main.get("profile_manual"))
 	option.item_selected.connect(func(index: int) -> void:
@@ -387,43 +384,16 @@ func _make_profile_selector() -> VBoxContainer:
 		show_screen(screen))
 	row.add_child(reroll)
 	box.add_child(row)
-	# Preview every character before choosing: skills/inclinations and
-	# assets are visible in a scrollable card list; tapping a card is
-	# a manual choice. Collapsed by default to keep the lobby compact.
-	var preview_toggle := _button(_tr("profile_preview_all"), "profile")
-	preview_toggle.toggle_mode = true
-	preview_toggle.custom_minimum_size = Vector2(0, 44)
-	box.add_child(preview_toggle)
-	var preview_scroll := ScrollContainer.new()
-	preview_scroll.custom_minimum_size = Vector2(0, 220)
-	preview_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	preview_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	preview_scroll.visible = false
-	var preview_list := VBoxContainer.new()
-	preview_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	preview_list.add_theme_constant_override("separation", 8)
-	preview_scroll.add_child(preview_list)
-	var preview_hint := _label(_tr("profile_preview_hint"), 15, pal_muted)
-	preview_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	preview_list.add_child(preview_hint)
-	for i in CharacterProfiles.count():
-		var card := _button(str(main.call("_profile_preview_text", i)), "profile")
-		card.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		card.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		card.clip_text = false
-		card.custom_minimum_size = Vector2(0, 92)
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_font_size_override("font_size", 15)
-		if i == int(main.get("my_profile_index")):
-			card.modulate = Color(1.15, 1.1, 0.85)
-		var profile_index := i
-		card.pressed.connect(func() -> void:
-			main.call("_select_profile", profile_index, true)
-			show_screen(screen))
-		preview_list.add_child(card)
-	box.add_child(preview_scroll)
-	preview_toggle.toggled.connect(func(enabled: bool) -> void:
-		preview_scroll.visible = enabled)
+	var summary := _label(str(main.call("_profile_summary_text", int(main.get("my_profile_index")))), 15, pal_muted)
+	summary.name = "ProfileSummary"
+	box.add_child(summary)
+	# Full preview is a modal on ModalLayer (main), never an inline
+	# list spilling over the lobby columns.
+	var preview_button := _button(_tr("profile_preview_all"), "profile")
+	preview_button.name = "CharacterPreviewButton"
+	preview_button.custom_minimum_size = Vector2(0, 44)
+	preview_button.pressed.connect(func() -> void: main.call("_open_character_preview_overlay"))
+	box.add_child(preview_button)
 	# Invisible background NPCs: count only, no tokens/cards/turns.
 	var npc_row := HBoxContainer.new()
 	npc_row.name = "NpcBackgroundRow"
@@ -507,12 +477,12 @@ func _build_home() -> void:
 	body.add_child(row)
 	# Solo card
 	var solo := _card()
-	row.add_child(solo.get_meta("panel"))
-	solo.add_child(_icon("solo", 48.0))
-	solo.add_child(_label(_tr("lobby_solo"), 24))
-	solo.add_child(_label(_tr("lobby_solo_desc"), 16, pal_muted))
-	solo.add_child(_make_profile_selector())
-	solo.add_child(_make_confession_selector())
+	row.add_child(solo["panel"])
+	solo["header"].add_child(_icon("solo", 48.0))
+	solo["header"].add_child(_label(_tr("lobby_solo"), 24))
+	solo["header"].add_child(_label(_tr("lobby_solo_desc"), 16, pal_muted))
+	solo["body"].add_child(_make_profile_selector())
+	solo["body"].add_child(_make_confession_selector())
 	var stepper := HBoxContainer.new()
 	stepper.alignment = BoxContainer.ALIGNMENT_CENTER
 	stepper.add_theme_constant_override("separation", 12)
@@ -528,44 +498,35 @@ func _build_home() -> void:
 	plus.custom_minimum_size = Vector2(52, 48)
 	plus.pressed.connect(func() -> void: _set_solo_bots(solo_bots + 1))
 	stepper.add_child(plus)
-	solo.add_child(stepper)
-	var spacer := Control.new()
-	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	solo.add_child(spacer)
+	solo["body"].add_child(stepper)
 	var play := _button(_tr("lobby_play"), "play", true, false, "соло играть solo play יחיד שחק")
 	play.custom_minimum_size = Vector2(0, 58)
 	play.pressed.connect(_on_solo_pressed)
-	solo.add_child(play)
+	solo["footer"].add_child(play)
 	# Create room card
 	var create := _card()
-	row.add_child(create.get_meta("panel"))
-	create.add_child(_icon("host_wifi", 48.0))
-	create.add_child(_label(_tr("lobby_create_room"), 24))
-	create.add_child(_label(_tr("lobby_create_desc"), 16, pal_muted))
+	row.add_child(create["panel"])
+	create["header"].add_child(_icon("host_wifi", 48.0))
+	create["header"].add_child(_label(_tr("lobby_create_room"), 24))
+	create["header"].add_child(_label(_tr("lobby_create_desc"), 16, pal_muted))
 	room_name_edit = _line_edit(_tr("lobby_room_of") % _player_name())
-	create.add_child(room_name_edit)
-	var spacer2 := Control.new()
-	spacer2.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	create.add_child(spacer2)
+	create["body"].add_child(room_name_edit)
 	var create_b := _button(_tr("lobby_create"), "host_wifi", true, false, "создать комнату create room צור חדר")
 	create_b.custom_minimum_size = Vector2(0, 58)
 	create_b.pressed.connect(func() -> void: show_screen("host"))
-	create.add_child(create_b)
+	create["footer"].add_child(create_b)
 	# Join card
 	var join := _card()
-	row.add_child(join.get_meta("panel"))
-	join.add_child(_icon("join_plug", 48.0))
-	join.add_child(_label(_tr("lobby_join_game"), 24))
-	join.add_child(_label(_tr("lobby_join_desc"), 16, pal_muted))
+	row.add_child(join["panel"])
+	join["header"].add_child(_icon("join_plug", 48.0))
+	join["header"].add_child(_label(_tr("lobby_join_game"), 24))
+	join["header"].add_child(_label(_tr("lobby_join_desc"), 16, pal_muted))
 	join_ip_edit = _line_edit("", "192.168.1.45")
-	join.add_child(join_ip_edit)
-	var spacer3 := Control.new()
-	spacer3.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	join.add_child(spacer3)
+	join["body"].add_child(join_ip_edit)
 	var join_b := _button(_tr("lobby_connect"), "join_plug", true, false, "войти подключиться join connect הצטרף התחבר")
 	join_b.custom_minimum_size = Vector2(0, 58)
 	join_b.pressed.connect(_on_join_card_pressed)
-	join.add_child(join_b)
+	join["footer"].add_child(join_b)
 
 func _set_solo_bots(value: int) -> void:
 	solo_bots = clampi(value, 1, 7)
@@ -589,10 +550,10 @@ func _on_join_card_pressed() -> void:
 		edit.text = ip
 	main.call("_on_join_pressed")
 
-func _hero_column() -> VBoxContainer:
+func _hero_column() -> Dictionary:
 	var col := _card()
-	col.get_meta("panel").size_flags_stretch_ratio = 0.4
-	col.add_child(_label(_tr("lobby_your_hero"), 22))
+	col["panel"].size_flags_stretch_ratio = 0.4
+	col["header"].add_child(_label(_tr("lobby_your_hero"), 22))
 	hero_name_edit = _line_edit(_player_name(), "", 19)
 	hero_name_edit.max_length = 16
 	hero_name_edit.custom_minimum_size = Vector2(0, 52)
@@ -603,17 +564,17 @@ func _hero_column() -> VBoxContainer:
 		main.call("_remember_name", t)
 		main.call("_refresh_developer_tools")
 		_refresh_profile_chip())
-	col.add_child(hero_name_edit)
-	col.add_child(_make_profile_selector())
-	col.add_child(_make_confession_selector())
-	col.add_child(_label(_tr("lobby_ai_difficulty"), 17, pal_muted))
+	col["body"].add_child(hero_name_edit)
+	col["body"].add_child(_make_profile_selector())
+	col["body"].add_child(_make_confession_selector())
+	col["body"].add_child(_label(_tr("lobby_ai_difficulty"), 17, pal_muted))
 	difficulty_option = OptionButton.new()
 	for key in ["lobby_diff_easy", "lobby_diff_medium", "lobby_diff_hard"]:
 		difficulty_option.add_item(_tr(key))
 	difficulty_option.selected = 1
 	difficulty_option.custom_minimum_size = Vector2(0, 50)
 	difficulty_option.add_theme_font_size_override("font_size", 18)
-	col.add_child(difficulty_option)
+	col["body"].add_child(difficulty_option)
 	_refresh_role_buttons()
 	return col
 
@@ -674,22 +635,22 @@ func _build_hub(host_mode: bool) -> void:
 	row.clip_contents = true
 	body.add_child(row)
 	var hero := _hero_column()
-	row.add_child(hero.get_meta("panel"))
+	row.add_child(hero["panel"])
 	var right := _card()
-	right.get_meta("panel").size_flags_stretch_ratio = 0.6
-	row.add_child(right.get_meta("panel"))
+	right["panel"].size_flags_stretch_ratio = 0.6
+	row.add_child(right["panel"])
 	if host_mode:
-		right.add_child(_label(_tr("lobby_participants"), 22))
+		right["header"].add_child(_label(_tr("lobby_participants"), 22))
 		participants_box = VBoxContainer.new()
 		participants_box.add_theme_constant_override("separation", 6)
-		participants_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		right.add_child(participants_box)
+		participants_box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		right["body"].add_child(participants_box)
 		_refresh_participants()
 		var host_network := _accordion()
-		right.add_child(host_network.get_meta("panel"))
+		right["body"].add_child(host_network.get_meta("panel"))
 		var party_actions := HBoxContainer.new()
 		party_actions.add_theme_constant_override("separation", 10)
-		right.add_child(party_actions)
+		right["footer"].add_child(party_actions)
 		var start := _button(_tr("lobby_start_party"), "play", true, false, "начать партию start party התחל משחק")
 		start.custom_minimum_size = Vector2(0, 60)
 		start.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -702,26 +663,26 @@ func _build_hub(host_mode: bool) -> void:
 		party_actions.add_child(cancel_button)
 		_refresh_cancel_button()
 	else:
-		right.add_child(_label(_tr("lobby_available_games"), 22))
+		right["header"].add_child(_label(_tr("lobby_available_games"), 22))
 		var join_network := _accordion()
-		right.add_child(join_network.get_meta("panel"))
+		right["body"].add_child(join_network.get_meta("panel"))
 		lan_box = VBoxContainer.new()
 		lan_box.name = "LanGamesBox"
 		lan_box.add_theme_constant_override("separation", 6)
-		lan_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		lan_box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		lan_box.clip_contents = true
-		right.add_child(lan_box)
+		right["body"].add_child(lan_box)
 		_lan_signature = "__unset__"
 		_refresh_lan()
 		var ip_row := HBoxContainer.new()
 		ip_row.add_theme_constant_override("separation", 8)
 		join_ip_edit = _line_edit("", "192.168.1.45")
 		ip_row.add_child(join_ip_edit)
-		right.add_child(ip_row)
+		right["footer"].add_child(ip_row)
 		var connect := _button(_tr("lobby_connect_upper"), "join_plug", true, false, "подключиться connect התחבר")
 		connect.custom_minimum_size = Vector2(0, 60)
 		connect.pressed.connect(_on_join_card_pressed)
-		right.add_child(connect)
+		right["footer"].add_child(connect)
 
 func _refresh_cancel_button() -> void:
 	if cancel_button == null or not is_instance_valid(cancel_button):

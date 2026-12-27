@@ -20,6 +20,7 @@ const LapEventManager := preload("res://scripts/lap_event_manager.gd")
 const AdaptiveTabRow := preload("res://scripts/adaptive_tab_row.gd")
 const VoiceCommandControllerScript := preload("res://scripts/voice_command_controller.gd")
 const LobbyHubScript := preload("res://scripts/lobby_hub.gd")
+const UiLayoutScript := preload("res://scripts/ui_layout.gd")
 const StartupDiagnosticsScript := preload("res://scripts/startup_diagnostics.gd")
 const JsonConfig := preload("res://scripts/json_config.gd")
 const VersionUtils := preload("res://scripts/version_utils.gd")
@@ -28,8 +29,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "5.0.12"
-const GAME_VERSION_CODE := 67
+const GAME_VERSION := "5.0.13"
+const GAME_VERSION_CODE := 68
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
 # external-config priority at startup. Advisor/log export fall back
@@ -615,6 +616,8 @@ var popup_pie: OwnershipPie
 var popup_legend_box: VBoxContainer
 var donate_overlay: Control
 var consultation_overlay: Control
+var character_overlay: Control = null
+var character_cards_box: VBoxContainer = null
 var consultation_body: RichTextLabel
 var consultation_button: Button
 var consultation_cache_text: String = ""
@@ -1913,6 +1916,11 @@ func _reroll_profile() -> void:
 	_apply_my_profile(true)
 	_save_settings()
 	_refresh_ui()
+
+func _profile_name_text(index: int) -> String:
+	var profile := CharacterProfiles.by_index(index)
+	return _tr("profile_" + str(profile.get("id", "")))
+
 
 func _profile_summary_text(index: int) -> String:
 	var profile := CharacterProfiles.by_index(index)
@@ -3248,7 +3256,7 @@ func _make_adaptive_tab_row(min_height: float = 48.0):
 
 
 func _all_overlays() -> Array:
-	return [popup_overlay, settings_overlay, logs_overlay, question_overlay, lap_event_overlay, trade_overlay, donate_overlay, consultation_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, journal_overlay, turn_card_overlay, cards_overlay, save_overlay, exit_overlay, update_overlay]
+	return [popup_overlay, character_overlay, settings_overlay, logs_overlay, question_overlay, lap_event_overlay, trade_overlay, donate_overlay, consultation_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, journal_overlay, turn_card_overlay, cards_overlay, save_overlay, exit_overlay, update_overlay]
 
 func _apply_theme() -> void:
 	_sync_icon_palette()
@@ -3261,6 +3269,8 @@ func _apply_theme() -> void:
 	if bg_rect == null:
 		return
 	bg_rect.color = _theme_colour("bg")
+	var disabled := _disabled_colours()
+	theme = UiLayoutScript.contrast_theme(_contrast_safe(_theme_colour("text"), _theme_colour("panel")), _theme_colour("panel"), _theme_colour("accent"), disabled[1], disabled[0])
 	if lobby_hub != null and is_instance_valid(lobby_hub) and lobby_hub.has_method("apply_palette"):
 		lobby_hub.call("apply_palette")
 	themed_labels = themed_labels.filter(func(l): return is_instance_valid(l))
@@ -3313,12 +3323,11 @@ func _apply_theme() -> void:
 	if board_bg != null:
 		board_bg.add_theme_stylebox_override("panel", _panel_style(_theme_colour("bg"), _theme_colour("accent"), 2, 6))
 	for overlay in _all_overlays():
-		if overlay != null and overlay.get_child_count() > 1:
-			var panel := overlay.get_child(1) as Panel
-			if panel != null:
-				var panel_bg := _theme_colour("panel")
-				panel_bg.a = float(_theme_dict().get("panel_alpha", 1.0))
-				panel.add_theme_stylebox_override("panel", _panel_style(panel_bg, _theme_colour("border"), 1 if theme_name == "neo" else 2, _theme_radius(16)))
+		var panel := _overlay_panel(overlay)
+		if panel != null:
+			var panel_bg := _theme_colour("panel")
+			panel_bg.a = float(_theme_dict().get("panel_alpha", 1.0))
+			panel.add_theme_stylebox_override("panel", _panel_style(panel_bg, _theme_colour("border"), 1 if theme_name == "neo" else 2, _theme_radius(16), 0.0, 0.0, 0.0, 0.0))
 	_apply_skin_chrome()
 	if centre_card_plate != null:
 		centre_card_plate.add_theme_stylebox_override("panel", _centre_panel_card_style(_theme_colour("tile"), _theme_colour("accent2")))
@@ -3401,22 +3410,20 @@ func _apply_safe_area() -> void:
 		game_margin.add_theme_constant_override("margin_top", int(safe_insets.y))
 		game_margin.add_theme_constant_override("margin_bottom", int(safe_insets.w))
 	for overlay in _all_overlays():
-		if overlay != null and overlay.get_child_count() > 1:
-			var panel := overlay.get_child(1) as Panel
-			if panel != null and panel.has_meta("relative_stats"):
-				_layout_stats_overlay()
-			elif panel != null and panel.has_meta("panel_fraction"):
-				var fraction: Vector2 = panel.get_meta("panel_fraction")
-				var relative_size := Vector2(rect.size.x * fraction.x, rect.size.y * fraction.y)
-				panel.size = relative_size
-				panel.custom_minimum_size = Vector2.ZERO
-				panel.position = rect.position + (rect.size - relative_size) * 0.5
-			elif panel != null and panel.has_meta("panel_size"):
-				var wanted: Vector2 = panel.get_meta("panel_size")
-				var clamped := Vector2(minf(wanted.x, rect.size.x - 24.0), minf(wanted.y, rect.size.y - 24.0))
-				panel.size = clamped
-				panel.custom_minimum_size = clamped
-				panel.position = rect.position + (rect.size - clamped) * 0.5
+		var panel := _overlay_panel(overlay)
+		if panel == null:
+			continue
+		var margin := overlay.get_node_or_null("ModalSafeMargin") as MarginContainer
+		UiLayoutScript.apply_safe_margins(margin, safe_insets, Vector4(12, 12, 12, 12))
+		if panel.has_meta("relative_stats"):
+			_layout_stats_overlay()
+		elif panel.has_meta("panel_fraction"):
+			var fraction: Vector2 = panel.get_meta("panel_fraction")
+			panel.custom_minimum_size = Vector2(rect.size.x * fraction.x, rect.size.y * fraction.y)
+		elif panel.has_meta("panel_size"):
+			var wanted: Vector2 = panel.get_meta("panel_size")
+			var max_size := Vector2(rect.size.x * UiLayoutScript.MODAL_MAX_FRACTION.x, rect.size.y * UiLayoutScript.MODAL_MAX_FRACTION.y)
+			panel.custom_minimum_size = Vector2(minf(wanted.x, max_size.x), minf(wanted.y, max_size.y))
 
 
 # ------------------------------------------------------------------ построение UI
@@ -3571,18 +3578,24 @@ func _build_tooltip_overlay() -> void:
 	tooltip_overlay.visible = false
 	_ensure_canvas_layers()
 	modal_layer.add_child(tooltip_overlay)
+	var margin := UiLayoutScript.safe_margin(Vector4(24, 18, 24, 18))
+	margin.name = "TooltipSafeMargin"
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tooltip_overlay.add_child(margin)
+	var centre := CenterContainer.new()
+	centre.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_child(centre)
 	var plate := PanelContainer.new()
 	plate.add_theme_stylebox_override("panel", _panel_style(_theme_colour("centre"), _theme_colour("accent"), 2, 12))
-	plate.position = Vector2(340, 18)
-	plate.size = Vector2(600, 64)
-	plate.custom_minimum_size = Vector2(600, 64)
+	plate.custom_minimum_size = Vector2(320, 0)
+	plate.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	plate.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tooltip_overlay.add_child(plate)
+	centre.add_child(plate)
 	tooltip_label = _make_label("", 19)
 	tooltip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tooltip_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	plate.add_child(tooltip_label)
-
 
 func _icon_caption(kind: String, caption: String, tooltip: String = "", icon_px: float = 32.0, font_size: int = 17) -> HBoxContainer:
 	# Иконка + маленькое сокращённое пояснение; детали — в тултипе.
@@ -3686,7 +3699,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if is_press:
 		_hide_tooltip()  # п.41: любое новое нажатие прячет плашку
-		_popup_swipe_active = popup_overlay != null and popup_overlay.visible and popup_kind in ["tile", "player"] and (popup_overlay.get_child(1) as Control).get_global_rect().has_point(press_pos)
+		_popup_swipe_active = popup_overlay != null and popup_overlay.visible and popup_kind in ["tile", "player"] and _overlay_panel(popup_overlay).get_global_rect().has_point(press_pos)
 		_popup_swipe_done = false
 		_popup_swipe_start = press_pos
 		_drag_scroll = null
@@ -4015,22 +4028,22 @@ func _ensure_canvas_layers() -> void:
 	if board_layer == null or not is_instance_valid(board_layer):
 		board_layer = CanvasLayer.new()
 		board_layer.name = "BoardLayer"
-		board_layer.layer = 1
+		board_layer.layer = UiLayoutScript.LAYER_BASE
 		add_child(board_layer)
 	if modal_layer == null or not is_instance_valid(modal_layer):
 		modal_layer = CanvasLayer.new()
 		modal_layer.name = "ModalLayer"
-		modal_layer.layer = 10
+		modal_layer.layer = UiLayoutScript.LAYER_MODAL
 		add_child(modal_layer)
 	if developer_layer == null or not is_instance_valid(developer_layer):
 		developer_layer = CanvasLayer.new()
 		developer_layer.name = "DeveloperLayer"
-		developer_layer.layer = 5
+		developer_layer.layer = UiLayoutScript.LAYER_DEVELOPER
 		add_child(developer_layer)
 	if advisor_layer == null or not is_instance_valid(advisor_layer):
 		advisor_layer = CanvasLayer.new()
 		advisor_layer.name = "AdvisorLayer"
-		advisor_layer.layer = 20
+		advisor_layer.layer = UiLayoutScript.LAYER_ADVISOR
 		add_child(advisor_layer)
 
 
@@ -4072,7 +4085,7 @@ func _build_ui() -> void:
 	# (~50% ширины), цветная шапка с ×, разделы тёмными плашками с
 	# золотыми заголовками, внизу [<] [Закрыть] [>], поле видно вокруг.
 	popup_overlay = _build_overlay(Vector2(VIEW_W * 0.78, VIEW_H * 0.68), true)
-	(popup_overlay.get_child(1) as Panel).set_meta("panel_fraction", Vector2(0.78, 0.68))
+	_overlay_panel(popup_overlay).set_meta("panel_fraction", Vector2(0.78, 0.68))
 	var popup_vbox := _overlay_vbox(popup_overlay)
 	popup_header_panel = PanelContainer.new()
 	popup_vbox.add_child(popup_header_panel)
@@ -4166,6 +4179,7 @@ func _build_ui() -> void:
 	popup_next_button.pressed.connect(func(): _popup_page(1))
 	popup_nav.add_child(popup_next_button)
 
+	_build_character_overlay()
 	_build_settings_overlay()
 	_build_question_overlay()
 	_build_lap_event_overlay()
@@ -4190,7 +4204,7 @@ func _build_ui() -> void:
 	_energy_dim.visible = false
 	var energy_layer := CanvasLayer.new()
 	energy_layer.name = "EnergyLayer"
-	energy_layer.layer = 12
+	energy_layer.layer = UiLayoutScript.LAYER_ENERGY
 	add_child(energy_layer)
 	energy_layer.add_child(_energy_dim)
 	_apply_safe_area()
@@ -5085,12 +5099,17 @@ func _build_game() -> void:
 	# modal layer 10) anchored bottom-left, so action-panel rebuilds and
 	# tile cards can never hide or cover them.
 	_ensure_canvas_layers()
-	test_row.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	test_row.offset_left = 12
-	test_row.offset_top = -58
-	test_row.offset_right = 620
-	test_row.offset_bottom = -12
-	developer_layer.add_child(test_row)
+	test_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	test_row.size_flags_vertical = Control.SIZE_SHRINK_END
+	var debug_margin := UiLayoutScript.safe_margin(Vector4(12, 12, 12, 12))
+	debug_margin.name = "DeveloperSafeMargin"
+	debug_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	developer_layer.add_child(debug_margin)
+	var debug_box := VBoxContainer.new()
+	debug_box.alignment = BoxContainer.ALIGNMENT_END
+	debug_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	debug_margin.add_child(debug_box)
+	debug_box.add_child(test_row)
 	var quick_row := HBoxContainer.new()
 	quick_row.name = "QuickActionsRow"
 	quick_row.add_theme_constant_override("separation", 10)
@@ -5175,7 +5194,7 @@ func _build_game() -> void:
 	test_visual_toggle.name = "TestVisualizationToggle"
 	test_visual_toggle.toggle_mode = true
 	test_visual_toggle.button_pressed = test_visualization_enabled
-	test_visual_toggle.custom_minimum_size = Vector2(168, 44)
+	test_visual_toggle.custom_minimum_size = Vector2(238, 44)
 	test_visual_toggle.clip_text = true
 	test_visual_toggle.mouse_filter = Control.MOUSE_FILTER_STOP
 	test_visual_toggle.focus_mode = Control.FOCUS_ALL
@@ -5185,7 +5204,7 @@ func _build_game() -> void:
 		_refresh_test_controls())
 	test_row.add_child(test_visual_toggle)
 	test_status_label = _make_label("", 16)
-	test_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	test_status_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	test_status_label.custom_minimum_size = Vector2(0, 44)
 	test_status_label.autowrap_mode = TextServer.AUTOWRAP_OFF  # v4.5.1: не по одной букве в столбик
 	test_status_label.clip_text = true
@@ -5194,7 +5213,7 @@ func _build_game() -> void:
 	test_row.add_child(test_status_label)
 	test_stop_button = _make_button(_tr("short_stop"), 18, false, "stop", _tr("tip_stop"))
 	test_stop_button.custom_minimum_size = Vector2(0, 44)
-	test_stop_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	test_stop_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	test_stop_button.clip_text = true
 	test_stop_button.visible = false
 	test_stop_button.pressed.connect(_on_test_stop_pressed)
@@ -5423,40 +5442,52 @@ func _build_board() -> void:
 			label.offset_top = 15.0
 			label.offset_bottom = -1.0
 
+func _overlay_panel(overlay: Control) -> PanelContainer:
+	if overlay == null:
+		return null
+	return overlay.get_node_or_null("ModalSafeMargin/ModalCenter/ModalPanel") as PanelContainer
+
+
 func _build_overlay(panel_size: Vector2, dismissible: bool = true, parent_layer: CanvasLayer = null) -> Control:
-	# Окно всегда целиком внутри экрана (отступы >= 16 px), содержимое
-	# прокручивается через _overlay_scroll, заголовок и кнопки закрытия
-	# закреплены вне прокрутки. Информационные окна (dismissible) также
-	# закрываются нажатием на затемнённую область вне окна; обязательные
-	# решения (вопрос/десятина/испытание/навык/контракт) живут в центральной
-	# панели и нажатием вне окна не отменяются.
+	# Container modal shell: dim (STOP) -> safe-area MarginContainer ->
+	# CenterContainer -> PanelContainer (<=90% safe area) -> shell.
+	# No absolute panel position/size; long content scrolls in Body,
+	# Header/Footer added by callers stay pinned outside the scroll.
 	var overlay := Control.new()
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	overlay.visible = false
-	overlay.set_meta("exclusive", true)  # как Popup.exclusive: в тесте только ручное закрытие
+	overlay.set_meta("exclusive", true)
 	_ensure_canvas_layers()
 	(parent_layer if parent_layer != null else modal_layer).add_child(overlay)
 	var dim := ColorRect.new()
-	dim.color = Color(0, 0, 0, 0.65)  # v4.2: модальное окно отделено от поля
+	dim.name = "ModalDim"
+	dim.color = Color(0, 0, 0, 0.65)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	if dismissible:
 		dim.gui_input.connect(_on_overlay_dim_input.bind(overlay))
 	overlay.add_child(dim)
+	var margin := UiLayoutScript.safe_margin(Vector4(12, 12, 12, 12))
+	margin.name = "ModalSafeMargin"
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(margin)
+	var centre := CenterContainer.new()
+	centre.name = "ModalCenter"
+	centre.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_child(centre)
 	var rect := _safe_rect()
-	var clamped := Vector2(minf(panel_size.x, rect.size.x - 24.0), minf(panel_size.y, rect.size.y - 24.0))
-	var panel := Panel.new()
+	var max_size := Vector2(rect.size.x * UiLayoutScript.MODAL_MAX_FRACTION.x, rect.size.y * UiLayoutScript.MODAL_MAX_FRACTION.y)
+	var panel := PanelContainer.new()
+	panel.name = "ModalPanel"
 	panel.set_meta("panel_size", panel_size)
-	panel.size = clamped
-	# Содержимое не должно расширять окно за экран: размер фиксирован,
-	# длинное содержимое прокручивается внутри (п.22).
-	panel.custom_minimum_size = Vector2.ZERO
-	panel.position = rect.position + (rect.size - clamped) * 0.5
+	panel.custom_minimum_size = Vector2(minf(panel_size.x, max_size.x), minf(panel_size.y, max_size.y))
+	panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	panel.clip_contents = true
-	overlay.add_child(panel)
+	centre.add_child(panel)
+	_apply_safe_area()
 	return overlay
-
 
 func _close_overlay(overlay: Control) -> void:
 	_logger().debug("UI", "window manual close test=%s" % str(test_run_active))
@@ -5521,35 +5552,76 @@ func _overlay_header(overlay: Control, parent: VBoxContainer, title_text: String
 	return title
 
 
-func _overlay_scroll(parent: VBoxContainer, content_width: float = 0.0) -> VBoxContainer:
-	# Прокручиваемая область содержимого окна (вертикально, пальцем).
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+func _overlay_scroll(parent: VBoxContainer, _content_width: float = 0.0) -> VBoxContainer:
+	# Body of the shell. Legacy fixed content widths are intentionally
+	# ignored: they squeezed narrow/20:9 screens and clipped text.
+	var scroll := UiLayoutScript.scroll_body("OverlayBodyScroll")
 	_register_touch_scroll(scroll)
 	parent.add_child(scroll)
 	var box := VBoxContainer.new()
+	box.name = "OverlayBody"
 	box.add_theme_constant_override("separation", 10)
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	if content_width > 0.0:
-		box.custom_minimum_size = Vector2(content_width, 0)
+	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.custom_minimum_size = Vector2.ZERO
 	scroll.add_child(box)
 	return box
 
 
 func _overlay_vbox(overlay: Control) -> VBoxContainer:
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
-	var panel := overlay.get_child(1) as Panel
-	panel.add_child(vbox)
-	vbox.set_anchors_preset(Control.PRESET_FULL_RECT)
-	vbox.offset_left = 14
-	vbox.offset_top = 12
-	vbox.offset_right = -14
-	vbox.offset_bottom = -12
-	return vbox
+	# Modal shell root. Callers add, in order: Header controls,
+	# _overlay_scroll() Body (SIZE_EXPAND_FILL), Footer actions.
+	# The root itself is the Header-Body-Footer VBox; no empty shell
+	# placeholders may consume space above the real header.
+	var margin := UiLayoutScript.safe_margin(Vector4(14, 12, 14, 12))
+	margin.name = "ModalContentMargin"
+	_overlay_panel(overlay).add_child(margin)
+	var root := VBoxContainer.new()
+	root.name = "HeaderBodyFooterShell"
+	root.add_theme_constant_override("separation", 12)
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.custom_minimum_size = Vector2.ZERO
+	root.clip_contents = true
+	margin.add_child(root)
+	return root
 
+func _build_character_overlay() -> void:
+	character_overlay = _build_overlay(Vector2(1040, 640), true)
+	character_overlay.name = "CharacterPreviewOverlay"
+	var outer := _overlay_vbox(character_overlay)
+	_overlay_header(character_overlay, outer, _tr("profile_preview_all"), 28, "profile")
+	character_cards_box = _overlay_scroll(outer)
+	var close_button := _make_button(_tr("short_close"), 20, true, "close", _tr("tip_close"))
+	close_button.name = "CharacterPreviewClose"
+	close_button.pressed.connect(func(): character_overlay.visible = false)
+	outer.add_child(close_button)
+
+
+func _open_character_preview_overlay() -> void:
+	if character_overlay == null or character_cards_box == null:
+		return
+	for child in character_cards_box.get_children():
+		child.queue_free()
+	character_cards_box.add_child(_make_label(_tr("profile_preview_hint"), 16))
+	for i in CharacterProfiles.count():
+		var lines := _profile_preview_text(i).split("\n")
+		var card := UiLayoutScript.item_card(_panel_style(_theme_colour("secondary"), _theme_colour("accent") if i == my_profile_index else _theme_colour("border"), 2 if i == my_profile_index else 1, 12), _profile_name_text(i), lines.slice(1), _contrast_safe(_theme_colour("text"), _theme_colour("secondary")), _contrast_safe(_theme_colour("text"), _theme_colour("secondary")))
+		card.name = "CharacterCard%d" % i
+		var choose := _make_button(_profile_name_text(i), 16, i == my_profile_index, "profile", _tr("profile_preview_hint"))
+		choose.name = "CharacterChoose%d" % i
+		choose.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var profile_index := i
+		choose.pressed.connect(func():
+			_select_profile(profile_index, true)
+			character_overlay.visible = false
+			if lobby_hub != null and lobby_hub.has_method("show_screen"):
+				lobby_hub.call("show_screen", str(lobby_hub.get("screen"))))
+		(card.get_child(0) as VBoxContainer).add_child(choose)
+		character_cards_box.add_child(card)
+	_apply_safe_area()
+	character_overlay.visible = true
+	_raise_overlay(character_overlay)
 
 func _refresh_match_logs_list() -> void:
 	if match_logs_box == null:
@@ -6070,32 +6142,26 @@ func _move_test_row_to_logs() -> void:
 		if test_row_ref.get_parent() != null:
 			test_row_ref.get_parent().remove_child(test_row_ref)
 		logs_test_slot.add_child(test_row_ref)
-	test_row_ref.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	test_row_ref.offset_left = 0
-	test_row_ref.offset_top = 0
-	test_row_ref.offset_right = 0
-	test_row_ref.offset_bottom = 0
 	test_row_ref.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	test_row_ref.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	test_row_ref.visible = is_developer_mode()
 
 
 func _move_test_row_to_board() -> void:
-	# During a run the controls return to the board (DeveloperLayer,
-	# bottom-left) so status and Stop stay reachable while it plays.
+	# During a run the controls return to DeveloperLayer inside the
+	# safe-area margin, bottom-left, below every modal.
 	if test_row_ref == null:
 		return
 	_ensure_canvas_layers()
-	if test_row_ref.get_parent() != developer_layer:
+	var debug_box := developer_layer.get_node_or_null("DeveloperSafeMargin") as MarginContainer
+	var target: Node = debug_box.get_child(0) if debug_box != null and debug_box.get_child_count() > 0 else developer_layer
+	if test_row_ref.get_parent() != target:
 		if test_row_ref.get_parent() != null:
 			test_row_ref.get_parent().remove_child(test_row_ref)
-		developer_layer.add_child(test_row_ref)
-	test_row_ref.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	test_row_ref.offset_left = 12
-	test_row_ref.offset_top = -58
-	test_row_ref.offset_right = 620
-	test_row_ref.offset_bottom = -12
+		target.add_child(test_row_ref)
+	test_row_ref.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	test_row_ref.size_flags_vertical = Control.SIZE_SHRINK_END
 	test_row_ref.visible = is_developer_mode()
-
 
 func _open_logs_overlay() -> void:
 	if not is_developer_mode():
@@ -7046,30 +7112,15 @@ func _answer_rules_question(question: String) -> void:
 
 
 func _layout_stats_overlay(rect_override: Rect2 = Rect2()) -> void:
-	if stats_overlay == null or stats_overlay.get_child_count() < 2:
+	var panel := _overlay_panel(stats_overlay)
+	if panel == null:
 		return
 	var rect := rect_override if rect_override.size.x > 0.0 else _safe_rect()
-	var panel := stats_overlay.get_child(1) as Panel
-	# Относительно safe area: 84% x 86%, anchors .08/.92 и .07/.93.
-	panel.anchor_left = 0.08
-	panel.anchor_right = 0.92
-	panel.anchor_top = 0.07
-	panel.anchor_bottom = 0.93
-	panel.offset_left = rect.position.x + rect.size.x * 0.0
-	panel.offset_right = rect.position.x - (VIEW_W - rect.size.x - rect.position.x)
-	panel.offset_top = rect.position.y
-	panel.offset_bottom = rect.position.y - (VIEW_H - rect.size.y - rect.position.y)
-	# Точная геометрия по safe-rect (anchors выше задают пропорцию).
-	panel.position = rect.position + Vector2(rect.size.x * 0.08, rect.size.y * 0.07)
-	panel.size = Vector2(rect.size.x * 0.84, rect.size.y * 0.86)
-	panel.custom_minimum_size = Vector2.ZERO
-	if stats_outer != null:
-		stats_outer.offset_left = panel.size.x * 0.03
-		stats_outer.offset_right = -panel.size.x * 0.03
-		stats_outer.offset_top = panel.size.y * 0.025
-		stats_outer.offset_bottom = -panel.size.y * 0.025
-		stats_outer.add_theme_constant_override("separation", int(panel.size.y * 0.01))
-	var inner_h := panel.size.y * 0.95
+	# 88% x 88% of safe area via container minimum size; CenterContainer
+	# owns position, so no anchors/offsets are hand-computed here.
+	panel.set_meta("panel_fraction", Vector2(0.88, 0.88))
+	panel.custom_minimum_size = Vector2(rect.size.x * 0.88, rect.size.y * 0.88)
+	var inner_h := panel.custom_minimum_size.y * 0.95
 	var header_h := inner_h * 0.10
 	if stats_title_label != null:
 		stats_title_label.add_theme_font_size_override("font_size", maxi(12, int(header_h * 0.45)))
@@ -7077,15 +7128,14 @@ func _layout_stats_overlay(rect_override: Rect2 = Rect2()) -> void:
 		var side := header_h * 0.70
 		stats_close_x.custom_minimum_size = Vector2(side, side)
 	if stats_tabs_box != null:
-		stats_tabs_box.add_theme_constant_override("separation", int(panel.size.x * 0.008))
+		stats_tabs_box.add_theme_constant_override("separation", int(panel.custom_minimum_size.x * 0.008))
 	stats_row_height = inner_h * 0.68 * 0.13
 	if stats_close_button != null:
 		stats_close_button.custom_minimum_size = Vector2(0, inner_h * 0.11 * 0.75)
 
-
 func _build_stats_overlay() -> void:
 	stats_overlay = _build_overlay(Vector2(940, 660), true)
-	var panel := stats_overlay.get_child(1) as Panel
+	var panel := _overlay_panel(stats_overlay)
 	panel.set_meta("relative_stats", true)
 	stats_outer = _overlay_vbox(stats_overlay)
 	var outer := stats_outer
@@ -7093,11 +7143,10 @@ func _build_stats_overlay() -> void:
 	# Header без дублирующей иконки: центрированный заголовок,
 	# ромб-разделитель и квадратный close справа.
 	stats_header_box = VBoxContainer.new()
-	stats_header_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stats_header_box.size_flags_stretch_ratio = 0.10
+	stats_header_box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	outer.add_child(stats_header_box)
 	var header_row := HBoxContainer.new()
-	header_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	header_row.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	stats_header_box.add_child(header_row)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -7122,8 +7171,7 @@ func _build_stats_overlay() -> void:
 	stats_tabs_row = _make_adaptive_tab_row(48)
 	stats_tabs_box = stats_tabs_row.box
 	stats_tabs_box.add_theme_constant_override("separation", 4)
-	stats_tabs_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stats_tabs_row.size_flags_stretch_ratio = 0.11
+	stats_tabs_row.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	outer.add_child(stats_tabs_row)
 	var vbox := _overlay_scroll(outer)
 	stats_content_scroll = vbox.get_parent() as ScrollContainer
@@ -7140,8 +7188,7 @@ func _build_stats_overlay() -> void:
 	stats_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(stats_body)
 	stats_bottom_box = HBoxContainer.new()
-	stats_bottom_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stats_bottom_box.size_flags_stretch_ratio = 0.11
+	stats_bottom_box.size_flags_vertical = Control.SIZE_SHRINK_END
 	outer.add_child(stats_bottom_box)
 	for ratio in [0.325, 0.35, 0.325]:
 		if ratio == 0.35:
@@ -8489,7 +8536,7 @@ func _build_ability_overlay() -> void:
 	ability_title_label = _overlay_header(ability_overlay, outer, "", 28, "points")
 	ability_box = _overlay_scroll(outer)
 	ability_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ability_box.custom_minimum_size = Vector2(796, 0)
+	ability_box.custom_minimum_size = Vector2.ZERO
 	var ability_scroll := ability_box.get_parent() as ScrollContainer
 	if ability_scroll != null:
 		ability_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -17398,7 +17445,7 @@ func _run_bot_self_test() -> void:
 	paging_ok = paging_ok and popup_tile_index == 0
 	# Горизонтальный свайп листает, вертикальный — нет (прокрутка).
 	await get_tree().process_frame
-	var swipe_point := (popup_overlay.get_child(1) as Control).get_global_rect().get_center()
+	var swipe_point := _overlay_panel(popup_overlay).get_global_rect().get_center()
 	var swipe_press := InputEventScreenTouch.new()
 	swipe_press.pressed = true
 	swipe_press.position = swipe_point
@@ -18022,8 +18069,8 @@ func _run_bot_self_test() -> void:
 	_select_role(0)
 	ux_ok = ux_ok and join_overlay != null and join_ip_edit != null and manual_ip_button != null
 	_show_tile_popup(15)
-	var popup_panel := popup_overlay.get_child(1) as Panel
-	ux_ok = ux_ok and popup_overlay.visible and popup_panel.size.x <= VIEW_W * 0.80 and popup_panel.size.y <= VIEW_H * 0.70 and popup_panel.position.y > 0.0
+	var popup_panel := _overlay_panel(popup_overlay)
+	ux_ok = ux_ok and popup_overlay.visible and popup_panel.custom_minimum_size.x <= VIEW_W * 0.80 and popup_panel.custom_minimum_size.y <= VIEW_H * 0.70
 	ux_ok = ux_ok and popup_sections_box.get_child_count() >= 2
 	ux_ok = ux_ok and popup_prev_button.visible and popup_next_button.visible
 	popup_overlay.visible = false
@@ -18064,11 +18111,11 @@ func _run_bot_self_test() -> void:
 	_show_tooltip_plate(_tr("tip_shares"))
 	v118_ok = v118_ok and tooltip_overlay.visible and tooltip_label.text != ""
 	tooltip_overlay.visible = false
-	for overlay in [settings_overlay, question_overlay, trade_overlay, donate_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, popup_overlay]:
-		var panel := overlay.get_child(1) as Panel
-		v118_ok = v118_ok and panel.size.x <= VIEW_W * 0.86 and panel.size.y <= VIEW_H * 0.95
-		v118_ok = v118_ok and panel.position.x >= -1.0 and panel.position.y >= -1.0
-		if panel.size.x > VIEW_W * 0.86 or panel.size.y > VIEW_H * 0.95 or panel.position.x < -1.0 or panel.position.y < -1.0: print("BOT_TEST_DIAG v118 panel=", panel.size, " pos=", panel.position, " overlay=", overlay)
+	for overlay in [settings_overlay, question_overlay, trade_overlay, donate_overlay, rules_overlay, stats_overlay, buy_overlay, ability_overlay, chart_overlay, join_overlay, popup_overlay, character_overlay]:
+		var panel := _overlay_panel(overlay)
+		v118_ok = v118_ok and panel != null and panel.custom_minimum_size.x <= VIEW_W * 0.90 and panel.custom_minimum_size.y <= VIEW_H * 0.90
+		v118_ok = v118_ok and overlay.get_node_or_null("ModalSafeMargin/ModalCenter") != null
+		if panel == null or panel.custom_minimum_size.x > VIEW_W * 0.90 or panel.custom_minimum_size.y > VIEW_H * 0.90: print("BOT_TEST_DIAG v118 panel=", panel.custom_minimum_size if panel != null else Vector2.ZERO, " overlay=", overlay)
 	_open_ability_overlay()
 	v118_ok = v118_ok and ability_overlay.visible and ability_box.get_child_count() >= 3
 	ability_overlay.visible = false
@@ -19693,10 +19740,9 @@ func _run_bot_self_test() -> void:
 	modal_ok = modal_ok and adapt_ok
 	for aspect_rect in [Rect2(0, 0, 1280, 720), Rect2(0, 0, 1600, 720), Rect2(0, 0, 960, 720)]:
 		_layout_stats_overlay(aspect_rect)
-		var stats_panel := stats_overlay.get_child(1) as Panel
-		modal_ok = modal_ok and absf(stats_panel.size.x / aspect_rect.size.x - 0.84) < 0.01 and absf(stats_panel.size.y / aspect_rect.size.y - 0.86) < 0.01
-		modal_ok = modal_ok and absf(stats_panel.anchor_left - 0.08) < 0.001 and absf(stats_panel.anchor_right - 0.92) < 0.001
-		modal_ok = modal_ok and absf(stats_panel.anchor_top - 0.07) < 0.001 and absf(stats_panel.anchor_bottom - 0.93) < 0.001
+		var stats_panel := _overlay_panel(stats_overlay)
+		modal_ok = modal_ok and absf(stats_panel.custom_minimum_size.x / aspect_rect.size.x - 0.88) < 0.01 and absf(stats_panel.custom_minimum_size.y / aspect_rect.size.y - 0.88) < 0.01
+		modal_ok = modal_ok and stats_overlay.get_node_or_null("ModalSafeMargin/ModalCenter/ModalPanel/ModalContentMargin/HeaderBodyFooterShell") != null
 	_layout_stats_overlay()
 	stats_overlay.visible = false
 	var skin_ok := true
@@ -19717,6 +19763,20 @@ func _run_bot_self_test() -> void:
 	if not modal_ok: print("BOT_TEST_BLOCK_FAIL modal_layer_stats_tabs layers=", board_layer.layer if board_layer != null else -99, "/", modal_layer.layer if modal_layer != null else -99, " tabs=", stats_tabs_box.get_child_count() if stats_tabs_box != null else -1, " y=", first_tab_y)
 	ok = ok and modal_ok
 	checks.append("fix_modal_layer_stats_tabs_one_row+adaptive_tab_rows+board_skins")
+	# Issue #77: systemic container architecture.
+	var ui_layout_ok := board_layer.layer == UiLayoutScript.LAYER_BASE and modal_layer.layer == UiLayoutScript.LAYER_MODAL and advisor_layer.layer == UiLayoutScript.LAYER_ADVISOR
+	_open_character_preview_overlay()
+	await get_tree().process_frame
+	ui_layout_ok = ui_layout_ok and character_overlay.visible and character_overlay.get_parent() == modal_layer and character_cards_box.get_child_count() >= CharacterProfiles.count()
+	ui_layout_ok = ui_layout_ok and character_cards_box.get_node_or_null("CharacterCard0") != null
+	character_overlay.visible = false
+	var shell_probe := UiLayoutScript.shell()
+	ui_layout_ok = ui_layout_ok and (shell_probe["body_scroll"] as ScrollContainer).horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED
+	ui_layout_ok = ui_layout_ok and (shell_probe["body_scroll"] as ScrollContainer).vertical_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO
+	(shell_probe["root"] as Control).queue_free()
+	if not ui_layout_ok: print("BOT_TEST_BLOCK_FAIL ui_layout_containers layers=", board_layer.layer, "/", modal_layer.layer, "/", advisor_layer.layer, " cards=", character_cards_box.get_child_count() if character_cards_box != null else -1)
+	ok = ok and ui_layout_ok
+	checks.append("ui_layout_containers_header_body_footer")
 	var board_theme_ok := _board_themes().size() == 4 and _heading_font() != null and ResourceLoader.exists("res://assets/ui_ref/dice_pair.svg")
 	var classic_parchment := _board_palette("bg_parchment")
 	_apply_board_theme("night_sapphire")
@@ -19739,7 +19799,7 @@ func _run_bot_self_test() -> void:
 	var android_ui_ok := not dice_label.visible and not dice_face_a.visible and not dice_face_b.visible
 	android_ui_ok = android_ui_ok and trade_banner.z_as_relative == false and trade_banner.z_index > 25
 	android_ui_ok = android_ui_ok and centre_board_hub.z_index > 25
-	android_ui_ok = android_ui_ok and test_row_ref.get_parent() == developer_layer and developer_layer.layer == 5
+	android_ui_ok = android_ui_ok and developer_layer.is_ancestor_of(test_row_ref) and developer_layer.layer == UiLayoutScript.LAYER_DEVELOPER
 	var result_button := _make_central_dice_result()
 	var result_ok := bool(result_button.get_meta("dice_result", false)) and result_button.custom_minimum_size == Vector2(104, 104) and result_button.get_child_count() >= 3
 	android_ui_ok = android_ui_ok and result_ok
@@ -19971,7 +20031,7 @@ func _run_bot_self_test() -> void:
 	if name_edit != null:
 		name_edit.text = saved_dev_name
 	_move_test_row_to_board()
-	bundle_ok = bundle_ok and test_row_ref.get_parent() == developer_layer
+	bundle_ok = bundle_ok and developer_layer.is_ancestor_of(test_row_ref)
 	var saved_theme_name := theme_name
 	for theme_id in _theme_order():
 		theme_name = str(theme_id)
@@ -20583,6 +20643,11 @@ func _run_screenshot() -> void:
 	await RenderingServer.frame_post_draw
 	var lobby_img := get_viewport().get_texture().get_image()
 	lobby_img.save_png("user://screenshot-lobby.png")
+	_open_character_preview_overlay()
+	await get_tree().create_timer(0.3).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("user://screenshot-characters.png")
+	character_overlay.visible = false
 	for tab_i in lobby_tabs.get_tab_count():
 		lobby_tabs.current_tab = tab_i
 		await get_tree().create_timer(0.15).timeout
