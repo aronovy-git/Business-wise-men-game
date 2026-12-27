@@ -33,8 +33,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "6.0.1"
-const GAME_VERSION_CODE := 73
+const GAME_VERSION := "6.0.2"
+const GAME_VERSION_CODE := 74
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
 # external-config priority at startup. Log export still copies the
@@ -213,6 +213,7 @@ var test_run_steps: int = 0
 var test_run_start_laps: Dictionary = {}
 var test_run_included: Dictionary = {}
 var test_run_target_laps: int = 1  # выбранное число кругов тестового прогона
+var _test_run_no_progress: int = 0  # consecutive visual/fast steps without state change
 var test_selected_laps: int = 1  # селектор числа кругов, по умолчанию 1
 var test_visualization_enabled: bool = true  # toggle: анимация/задержки или быстрый прогон
 var _log_lap_override: int = 0
@@ -1188,7 +1189,7 @@ func _energy_set_fps(fps: int, dim_alpha: float) -> void:
 
 
 func _update_energy_mode() -> void:
-	if test_mode != "" or sim_fast:
+	if test_mode != "" or sim_fast or test_run_active:
 		_energy_set_fps(60, 0.0)
 		return
 	if not _energy_focused:
@@ -3914,9 +3915,16 @@ func _hide_blocking_overlays(force: bool = false) -> void:
 		return
 	# Полноэкранные окна перехватывают нажатия на поле. При старте/остановке
 	# тестового прогона прячем их все, чтобы клетки снова нажимались.
-	for overlay in [popup_overlay, settings_overlay, logs_overlay, question_overlay, trade_overlay, donate_overlay, consultation_overlay, ability_overlay, chart_overlay, journal_overlay, turn_card_overlay, buy_overlay, rules_overlay, stats_overlay, save_overlay, cards_overlay]:
-		if overlay != null:
+	var hidden_overlays: Array[String] = []
+	for overlay in _all_overlays():
+		if overlay != null and is_instance_valid(overlay):
+			if overlay.visible:
+				hidden_overlays.append(str(overlay.name))
 			overlay.visible = false
+	if tooltip_overlay != null and is_instance_valid(tooltip_overlay):
+		tooltip_overlay.visible = false
+	if not hidden_overlays.is_empty():
+		_logger().debug("UI", "blocking overlays hidden: %s" % ",".join(hidden_overlays))
 	# После остановки теста следующее нажатие на клетку — новое, а не
 	# дубликат касания до остановки.
 	_last_tile_tap_index = -1
@@ -5602,6 +5610,7 @@ func _build_overlay(panel_size: Vector2, dismissible: bool = true, parent_layer:
 	# Header/Footer added by callers stay pinned outside the scroll.
 	var overlay := Control.new()
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.visible = false
 	overlay.set_meta("exclusive", true)
 	_ensure_canvas_layers()
@@ -11079,8 +11088,8 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 	_sync_end_turn_button(my_id, current_id)
 	var my_money := int(players[my_id].get("money", 0)) if players.has(my_id) else 0
 	var my_employer := int(players[my_id].get("employer", 0)) if players.has(my_id) else 0
-	var action_sig := "%s|%d|%d|%s|%s|%d|%d|%s|%.2f|%.2f|%s|%s|%s|%s" % [phase, my_id, current_id, str(has_rolled) + str(last_dice), str(pending), my_money, my_employer, theme_name, contrast, brightness, str(test_run_active), board_theme, str(_ability_action_available(my_id)), _skills_text(my_id) + str(trade_offers) + str(satirical_mode) + str(_cards_of(my_id)) + str(int(players[my_id].get("points", 0)) if players.has(my_id) else 0)]
-	if action_sig == _action_signature:
+	var action_sig := "%s|%s|%s|%d|%d|%s|%s|%d|%d|%s|%.2f|%.2f|%s|%s|%s|%s" % [phase, language, str(player_order), my_id, current_id, str(has_rolled) + str(last_dice), str(pending), my_money, my_employer, theme_name, contrast, brightness, str(test_run_active), board_theme, str(_ability_action_available(my_id)), _skills_text(my_id) + str(trade_offers) + str(satirical_mode) + str(_cards_of(my_id)) + str(int(players[my_id].get("points", 0)) if players.has(my_id) else 0)]
+	if action_sig == _action_signature and action_box.get_child_count() > 0:
 		return
 	_action_signature = action_sig
 	suppress_themed_register = true
@@ -13421,6 +13430,19 @@ func _begin_game() -> void:
 		players[peer_id]["peak_shares"] = 0
 		displayed_pos[peer_id] = 0
 		anim_queues[peer_id] = []
+	# A new match must never inherit a stale modal, bot/test runner or
+	# cached action-button signature from the lobby/previous match:
+	# those made every button look dead at the start of 6.0.1 play.
+	bot_generation += 1
+	bot_turn_running = false
+	if not sim_fast and test_mode == "":
+		suppress_bot_auto = false
+	sim_stop_requested = false
+	_test_run_no_progress = 0
+	_action_signature = ""
+	_players_signature = ""
+	_hide_blocking_overlays(true)
+	_energy_wake()
 	phase = "playing"
 	current_index = 0
 	has_rolled = false
@@ -16079,9 +16101,12 @@ func _on_test_run_pressed(target_laps: int = 0) -> void:
 		target_laps = clampi(test_selected_laps, 1, 100)
 	_logger().info("UI", "test run pressed laps=%d visual=%s dev=%s" % [target_laps, str(test_visualization_enabled), str(is_developer_mode())])
 	if not is_developer_mode():
+		_logger().warn("UI", "test run ignored: developer mode is off")
 		return
 	if _can_start_test_run():
 		_start_test_run(true, target_laps)
+	else:
+		_logger().warn("UI", "test run ignored: phase=%s active=%s bot_game=%s host=%s players=%d" % [phase, str(test_run_active), str(is_bot_game), str(is_host), player_order.size()])
 
 
 func _on_test_stop_pressed() -> void:
@@ -16108,21 +16133,29 @@ func _start_test_run(run_async: bool, target_laps: int = 1) -> void:
 		return
 	test_run_active = true
 	sim_stop_requested = false
+	_test_run_no_progress = 0
 	test_run_target_laps = maxi(target_laps, 1)
 	test_run_steps = 0
 	test_run_generation += 1
 	bot_generation += 1
 	bot_turn_running = false
+	_energy_wake()
+	_logger().info("TEST", "start generation=%d laps=%d visual=%s current=%d pending=%s has_rolled=%s" % [test_run_generation, test_run_target_laps, str(test_visualization_enabled), _current_player_id(), str(pending.get("kind", "")), str(has_rolled)])
 	_move_test_row_to_board()
 	_hide_blocking_overlays(true)  # явный старт теста пользователем
 	_log_key("test_started", [test_run_target_laps])
 	_queue_narration("narr_test_start", [], true, true)
 	_broadcast_state()
+	_logger().info("TEST", "start broadcast done generation=%d async=%s" % [test_run_generation, str(run_async)])
 	if run_async:
-		_run_test_driver(test_run_generation)
+		# Defer out of the button signal: the pressed button lives in
+		# the logs modal/test row that start-up hides and reparents.
+		call_deferred("_run_test_driver", test_run_generation)
 
 
 func _run_test_driver(generation: int) -> void:
+	_logger().info("TEST", "driver entered generation=%d active=%s phase=%s visual=%s fps=%d" % [generation, str(test_run_active), phase, str(test_visualization_enabled), Engine.max_fps])
+	await get_tree().process_frame
 	while test_run_active and generation == test_run_generation and phase == "playing":
 		if test_visualization_enabled:
 			await get_tree().create_timer(TEST_RUN_STEP_DELAY).timeout
@@ -16130,6 +16163,7 @@ func _run_test_driver(generation: int) -> void:
 				break
 			if _test_run_step_and_check():
 				break
+			await get_tree().process_frame
 		else:
 			# Fast run: time-sliced batches (~250 ms), then yield a
 			# frame so the UI and Stop stay responsive.
@@ -16155,6 +16189,37 @@ func _test_run_all_done() -> bool:
 	return true
 
 
+func _test_state_signature() -> String:
+	var parts: Array[String] = [phase, str(_current_player_id()), str(pending), str(has_rolled), str(last_dice), str(trade_offers.size()), str(log_lines.size())]
+	for peer_id_variant in player_order:
+		var peer_id := int(peer_id_variant)
+		if players.has(peer_id):
+			parts.append("%d:%d:%d:%d:%s" % [peer_id, int(players[peer_id].get("position", -1)), int(players[peer_id].get("laps", -1)), int(players[peer_id].get("money", 0)), str(players[peer_id].get("left", false))])
+	return "|".join(parts)
+
+
+func _test_run_no_progress_fallback() -> void:
+	var actor := _pending_actor()
+	if actor <= 0 or not players.has(actor):
+		actor = _current_player_id()
+	_logger().warn("TEST", "no-progress fallback step=%d actor=%d current=%d pending=%s has_rolled=%s" % [test_run_steps, actor, _current_player_id(), str(pending), str(has_rolled)])
+	if not pending.is_empty() and actor > 0 and players.has(actor):
+		pending = {}
+		_after_action(actor)
+	if phase == "playing" and pending.is_empty():
+		var current_id := _current_player_id()
+		if current_id > 0 and players.has(current_id):
+			has_rolled = true
+			_host_end_turn(current_id)
+			if phase == "playing" and _current_player_id() == current_id:
+				_finalize_turn_card()
+				_advance_turn()
+				has_rolled = false
+				pending = {}
+				_start_turn_card(_current_player_id())
+	_broadcast_state()
+
+
 func _test_run_step_and_check() -> bool:
 	# Один случайный шаг + проверка завершения. True, если прогон окончен.
 	if not test_run_active:
@@ -16163,8 +16228,17 @@ func _test_run_step_and_check() -> bool:
 		test_run_active = false
 		test_run_generation += 1
 		return true
+	var before_signature := _test_state_signature()
+	_logger().info("TEST", "step begin n=%d current=%d pending=%s has_rolled=%s" % [test_run_steps + 1, _current_player_id(), str(pending.get("kind", "")), str(has_rolled)])
 	_perform_random_step()
 	test_run_steps += 1
+	if phase == "playing" and _test_state_signature() == before_signature:
+		_test_run_no_progress += 1
+		_logger().warn("TEST", "step no progress n=%d count=%d current=%d pending=%s has_rolled=%s" % [test_run_steps, _test_run_no_progress, _current_player_id(), str(pending), str(has_rolled)])
+		_test_run_no_progress_fallback()
+	else:
+		_test_run_no_progress = 0
+	_logger().info("TEST", "step end n=%d current=%d pending=%s has_rolled=%s" % [test_run_steps, _current_player_id(), str(pending.get("kind", "")), str(has_rolled)])
 	if phase != "playing":
 		return true  # _finish_game уже остановил тест и записал это в журнал
 	if _test_run_all_done() and pending.is_empty() and not has_rolled:
@@ -16179,6 +16253,7 @@ func _test_run_step_and_check() -> bool:
 func _finish_test_run(message_key: String, message_args: Array = []) -> void:
 	if not test_run_active:
 		return
+	_logger().info("TEST", "finish reason=%s steps=%d current=%d pending=%s" % [message_key, test_run_steps, _current_player_id(), str(pending.get("kind", ""))])
 	test_run_active = false
 	test_run_generation += 1
 	# Никакое полноэкранное окно не должно остаться поверх поля после теста:
@@ -16208,6 +16283,11 @@ func _perform_random_step() -> void:
 			_host_trade_response(recipient, randi_range(0, 1) == 0, int(offer.get("id", -1)))
 			return
 	var kind := str(pending.get("kind", ""))
+	if kind != "" and bool(players[actor].get("left", false)):
+		_logger().warn("TEST", "pending actor left; clearing pending kind=%s actor=%d" % [kind, actor])
+		pending = {}
+		_after_action(actor)
+		return
 	if kind == "" and bool(players[actor].get("left", false)):
 		# Отключившийся игрок не должен вешать прогон.
 		has_rolled = false
@@ -16279,6 +16359,10 @@ func _perform_random_step() -> void:
 					_host_roll(actor)
 			else:
 				_host_end_turn(actor)
+		_:
+			_logger().warn("TEST", "unknown pending kind=%s actor=%d; clearing" % [kind, actor])
+			pending = {}
+			_after_action(actor)
 
 
 func _random_donate(actor: int) -> bool:
@@ -20559,7 +20643,7 @@ func _run_bot_self_test() -> void:
 	checks.append("salary8500_profiles_bankruptcy_spiritual")
 	# 6.0.1 regressions: proportional joy, passive morale, bot burnout,
 	# log Next delay and extracted rule classes/facade.
-	var v601_ok := GAME_VERSION == "6.0.1" and GAME_VERSION_CODE == 73
+	var v601_ok := GAME_VERSION in ["6.0.1", "6.0.2"] and GAME_VERSION_CODE >= 73
 	v601_ok = v601_ok and RulesFacade.total_wealth(500, 200, 1000) == 1000
 	v601_ok = v601_ok and RulesFacade.joy_from_wealth_gain_exact(100, 1000) > 1.0
 	v601_ok = v601_ok and RulesFacade.joy_from_wealth_gain_exact(100, 1000000) < 0.01
@@ -20572,6 +20656,44 @@ func _run_bot_self_test() -> void:
 	if not v601_ok: print("BOT_TEST_BLOCK_FAIL v601_rules_hud_bot_log")
 	ok = ok and v601_ok
 	checks.append("v601_rules_hud_bot_log_joy_morale")
+	# 6.0.2: stale modal/action cache must not deaden a new game, and
+	# the async visual test driver must actually advance/log steps.
+	var v602_ok := GAME_VERSION == "6.0.2" and GAME_VERSION_CODE == 74
+	var saved_dev_name_602 := name_edit.text if name_edit != null else ""
+	if name_edit != null:
+		name_edit.text = "YURA"
+	for stale_overlay in _all_overlays():
+		if stale_overlay != null:
+			stale_overlay.visible = true
+	_action_signature = "stale"
+	bot_turn_running = true
+	_on_bot_pressed()
+	await get_tree().process_frame
+	var any_overlay_visible := false
+	for overlay_602 in _all_overlays():
+		any_overlay_visible = any_overlay_visible or (overlay_602 != null and overlay_602.visible)
+	var roll_button_602: Button = null
+	for node_602 in action_box.find_children("*", "Button", true, false):
+		var candidate_602 := node_602 as Button
+		if candidate_602 != null and bool(candidate_602.get_meta("square_dice", false)):
+			roll_button_602 = candidate_602
+	v602_ok = v602_ok and phase == "playing" and not any_overlay_visible and not bot_turn_running
+	v602_ok = v602_ok and roll_button_602 != null and not roll_button_602.disabled and roll_button_602.mouse_filter == Control.MOUSE_FILTER_STOP
+	test_visualization_enabled = true
+	_on_test_run_pressed(1)
+	var visual_wait_msec := 0
+	while test_run_active and test_run_steps == 0 and visual_wait_msec < 3000:
+		await get_tree().create_timer(0.1).timeout
+		visual_wait_msec += 100
+	v602_ok = v602_ok and test_run_steps > 0
+	_on_test_stop_pressed()
+	await get_tree().process_frame
+	v602_ok = v602_ok and not test_run_active
+	if name_edit != null:
+		name_edit.text = saved_dev_name_602
+	if not v602_ok: print("BOT_TEST_BLOCK_FAIL v602_visual_test_input overlays=", any_overlay_visible, " roll=", roll_button_602 != null, " steps=", test_run_steps)
+	ok = ok and v602_ok
+	checks.append("v602_visual_test_input")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
