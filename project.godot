@@ -54,4 +54,4 @@ general/text_to_speech=true
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/speech_recognizer/plugin.cfg")
+enabled=PackedStringArray()
