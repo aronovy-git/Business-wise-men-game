@@ -329,6 +329,60 @@ func _make_profile_selector() -> VBoxContainer:
 		show_screen(screen))
 	row.add_child(reroll)
 	box.add_child(row)
+	# Preview every character before choosing: skills/inclinations and
+	# assets are visible in a scrollable card list; tapping a card is
+	# a manual choice. Collapsed by default to keep the lobby compact.
+	var preview_toggle := _button(_tr("profile_preview_all"), "profile")
+	preview_toggle.toggle_mode = true
+	preview_toggle.custom_minimum_size = Vector2(0, 48)
+	box.add_child(preview_toggle)
+	var preview_scroll := ScrollContainer.new()
+	preview_scroll.custom_minimum_size = Vector2(0, 220)
+	preview_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	preview_scroll.visible = false
+	var preview_list := VBoxContainer.new()
+	preview_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview_list.add_theme_constant_override("separation", 8)
+	preview_scroll.add_child(preview_list)
+	preview_list.add_child(_label(_tr("profile_preview_hint"), 15, pal_muted))
+	for i in CharacterProfiles.count():
+		var card := _button(str(main.call("_profile_preview_text", i)), "profile")
+		card.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		card.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		card.clip_text = false
+		card.custom_minimum_size = Vector2(0, 92)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_font_size_override("font_size", 15)
+		if i == int(main.get("my_profile_index")):
+			card.modulate = Color(1.15, 1.1, 0.85)
+		var profile_index := i
+		card.pressed.connect(func() -> void:
+			main.call("_select_profile", profile_index, true)
+			show_screen(screen))
+		preview_list.add_child(card)
+	box.add_child(preview_scroll)
+	preview_toggle.toggled.connect(func(enabled: bool) -> void:
+		preview_scroll.visible = enabled)
+	# Invisible background NPCs: count only, no tokens/cards/turns.
+	var npc_row := HBoxContainer.new()
+	npc_row.add_theme_constant_override("separation", 8)
+	var npc_label := _label(_tr("npc_background"), 16, pal_text)
+	npc_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	npc_label.tooltip_text = _tr("npc_background_hint")
+	npc_row.add_child(npc_label)
+	var npc_spin := SpinBox.new()
+	npc_spin.min_value = 0
+	npc_spin.max_value = 200
+	npc_spin.step = 1
+	npc_spin.value = int(main.call("_npc_count"))
+	npc_spin.custom_minimum_size = Vector2(110, 48)
+	npc_spin.tooltip_text = _tr("npc_background_hint")
+	npc_spin.value_changed.connect(func(value: float) -> void:
+		main.call("_set_npc_background_count", int(value)))
+	npc_row.add_child(npc_spin)
+	box.add_child(npc_row)
+	box.add_child(_label(_tr("npc_background_hint"), 14, pal_muted))
 	return box
 
 func _make_confession_selector() -> VBoxContainer:

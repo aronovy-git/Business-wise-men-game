@@ -28,8 +28,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "5.0.6"
-const GAME_VERSION_CODE := 61
+const GAME_VERSION := "5.0.7"
+const GAME_VERSION_CODE := 62
 const CENTRE_PANEL_LINES := 4  # fixed height of centre info/mini-log panels
 const CENTRE_PANELS_MAX_WIDTH := 600.0
 const CENTRE_PANELS_WIDTH_FRACTION := 0.72  # of the inner board area
@@ -54,6 +54,7 @@ const SIDE_W := 176.0  # п.9: клетки ещё крупнее за счёт 
 const TOP_H := 104.0    # высота верхнего/нижнего ряда клеток
 const BANK_EMPLOYER := -1
 const MUNICIPALITY := -2
+const NPC_EMPLOYER := -3  # invisible background NPC service pool
 const CONTRACT_PENALTY := 80
 const TITHE_POINTS_GAIN := 1
 const TITHE_POINTS_LOSS := 1
@@ -288,6 +289,18 @@ var my_role: String = "sage"
 var my_confession: String = "judaism"
 var my_profile_index: int = 0
 var profile_manual: bool = false
+var npc_background_count: int = 24  # invisible NPCs: demand + services, calculations only
+var npc_count_user_set: bool = false
+var npc_calc_running: bool = false
+var npc_calc_generation: int = 0
+var npc_calc_cursor: int = 0
+var npc_calc_count: int = -1
+var npc_calc_weight_sum: float = 0.0
+var npc_calc_spending_sum: int = 0
+var npc_calc_service_counts: Dictionary = {}
+var npc_calc_result: Dictionary = {}
+var npc_calc_slices: int = 0
+var npc_calc_last_slice_ms: int = 0
 
 # --- настройки внешнего вида (user://settings.cfg) ---
 var language: String = "ru"  # ru | he | en, локальная настройка устройства
@@ -878,8 +891,14 @@ func _load_balance_config() -> void:
 				for key in flat2.keys():
 					balance_config[key] = flat2[key]
 				balance_config_source = path
+	_apply_npc_config_default()
 	event_chance = _cfg_float("event_chance", EVENT_CHANCE)
 	profession_event_chance = _cfg_float("profession_event_chance", PROFESSION_EVENT_CHANCE)
+
+
+func _apply_npc_config_default() -> void:
+	if not npc_count_user_set and balance_config.has("npc_background_count"):
+		npc_background_count = clampi(int(balance_config.get("npc_background_count", npc_background_count)), 0, 200)
 
 
 func _cfg_float(key: String, fallback: float) -> float:
@@ -1297,6 +1316,8 @@ func _load_settings() -> void:
 	saved_role = I18n.normalize_role(str(cfg.get_value("character", "role", my_role)))
 	saved_confession = I18n.normalize_path(str(cfg.get_value("character", "confession", my_confession)))
 	profile_manual = bool(cfg.get_value("character", "profile_manual", false))
+	npc_count_user_set = cfg.has_section_key("character", "npc_background_count")
+	npc_background_count = clampi(int(cfg.get_value("character", "npc_background_count", npc_background_count)), 0, 200)
 	my_profile_index = clampi(int(cfg.get_value("character", "profile_index", my_profile_index)), 0, CharacterProfiles.count() - 1)
 	if not profile_manual:
 		my_profile_index = CharacterProfiles.random_index()
@@ -1343,6 +1364,7 @@ func _save_settings() -> void:
 	cfg.set_value("character", "confession", saved_confession)
 	cfg.set_value("character", "profile_manual", profile_manual)
 	cfg.set_value("character", "profile_index", my_profile_index)
+	cfg.set_value("character", "npc_background_count", npc_background_count)
 	cfg.set_value("identity", "token", identity_token)
 	cfg.save("user://settings.cfg")
 
@@ -1866,6 +1888,151 @@ func _profile_summary_text(index: int) -> String:
 	for ability in CharacterProfiles.inclinations(profile):
 		inclination_names.append(I18n.skill_name(str(ability), language, str(profile.get("path", "judaism"))))
 	return (_tr("profile_summary") % [_tr("profile_" + str(profile.get("id", ""))), _tr("archetype_" + str(profile.get("archetype", "sage"))), int(profile.get("wisdom", 0)), int(profile.get("cash", 0)), CharacterProfiles.lap_income(profile, ConceptRules.BASE_SALARY)]) + " · " + _tr("profile_inclinations") % ", ".join(inclination_names)
+
+
+func _profile_preview_text(index: int) -> String:
+	var profile := CharacterProfiles.by_index(index)
+	var inclination_names: Array[String] = []
+	for ability in CharacterProfiles.inclinations(profile):
+		inclination_names.append(I18n.skill_name(str(ability), language, str(profile.get("path", "judaism"))))
+	var assets: Array = profile.get("assets", [])
+	var asset_line := ""
+	if assets.is_empty():
+		asset_line = _tr("profile_preview_no_assets") % ConceptRules.BASE_SALARY
+	else:
+		var each: Array[String] = []
+		for asset_variant in assets:
+			var asset: Dictionary = asset_variant
+			each.append("+%d/%d ₪" % [int(asset.get("income", 0)), int(asset.get("value", 0))])
+		asset_line = _tr("profile_preview_assets") % [assets.size(), CharacterProfiles.asset_income(profile), CharacterProfiles.asset_value(profile), ", ".join(each)]
+	return _profile_summary_text(index) + "\n" + asset_line + "\n" + _tr("profile_preview_skills") % ", ".join(inclination_names)
+
+
+func _npc_count() -> int:
+	return clampi(npc_background_count, 0, 200)
+
+
+func _set_npc_background_count(value: int) -> void:
+	npc_background_count = clampi(value, 0, 200)
+	_reset_npc_calc()
+	npc_count_user_set = true
+	_save_settings()
+	_logger().info("SETTINGS", "npc_background_count=%d" % npc_background_count)
+
+
+func _npc_demand_bonus_for(asset_income: int) -> int:
+	var n := _npc_count()
+	if n <= 0:
+		return 0
+	# Diminishing demand: 24 NPCs ~= +8.1%, 200 ~= +20% of asset
+	# income plus a quarter-salary base, capped so NPCs enrich but
+	# do not replace play. Invisible: no tokens, cards or turns.
+	var factor := 0.25 * float(n) / float(n + 50)
+	var base := float(maxi(asset_income, 0)) + float(ConceptRules.BASE_SALARY) * 0.25
+	var weight := 1.0
+	if int(npc_calc_result.get("count", -1)) == n:
+		weight = clampf(float(npc_calc_result.get("avg_weight", 1.0)), 0.7, 1.3)
+	return mini(int(round(base * factor * weight)), 4000)
+
+
+func _reset_npc_calc() -> void:
+	npc_calc_generation += 1
+	npc_calc_running = false
+	npc_calc_cursor = 0
+	npc_calc_count = -1
+	npc_calc_weight_sum = 0.0
+	npc_calc_spending_sum = 0
+	npc_calc_service_counts = {}
+	npc_calc_result = {}
+	npc_calc_slices = 0
+	npc_calc_last_slice_ms = 0
+
+
+func _npc_decision_active() -> bool:
+	if sim_fast or phase != "playing" or pending.is_empty():
+		return false
+	if not (is_host or is_bot_game):
+		return false
+	var actor := _pending_actor()
+	if actor <= 0 or not players.has(actor) or bool(players[actor].get("is_bot", false)):
+		return false
+	return str(pending.get("kind", "")) in ["action", "action_roll", "buy_shares", "buy_counter", "question", "tithe", "trial", "lap_event", "contract_employer", "contract_duration", "contract_consent", "contract_end_offer"]
+
+
+func _npc_service_available(required: String) -> bool:
+	var n := _npc_count()
+	if n <= 0:
+		return false
+	if int(npc_calc_result.get("count", -1)) == n:
+		var counts: Dictionary = npc_calc_result.get("service_counts", {})
+		return int(counts.get(required, 0)) > 0
+	# Before the async pool is ready, deterministic rotation coverage:
+	# NPC i covers ability i mod 17, so availability is exact, not random.
+	var abilities: Array = []
+	abilities.append_array(SKILLS)
+	abilities.append_array(PROFESSIONS)
+	var index := abilities.find(required)
+	return index >= 0 and index < n
+
+
+func _maybe_start_npc_calc() -> void:
+	if npc_calc_running or _npc_count() <= 0 or not _npc_decision_active():
+		return
+	if int(npc_calc_result.get("count", -1)) == _npc_count():
+		return
+	if npc_calc_count != _npc_count():
+		_reset_npc_calc()
+		npc_calc_count = _npc_count()
+	npc_calc_running = true
+	npc_calc_generation += 1
+	call_deferred("_run_npc_calc_async", npc_calc_generation)
+
+
+func _run_npc_calc_async(generation: int) -> void:
+	# Background NPC pool is calculated only while a human is deciding,
+	# in short slices (<=4 ms and <=24 NPCs, then a frame yield), so
+	# input/UI never freeze. Partial work resumes at the next decision.
+	var abilities: Array = []
+	abilities.append_array(SKILLS)
+	abilities.append_array(PROFESSIONS)
+	while generation == npc_calc_generation and npc_calc_cursor < _npc_count():
+		if not _npc_decision_active():
+			break
+		var slice_started := Time.get_ticks_msec()
+		var in_slice := 0
+		while npc_calc_cursor < _npc_count() and in_slice < 24 and Time.get_ticks_msec() - slice_started < 4:
+			var i := npc_calc_cursor
+			var hash_value := int(abs(sin(float(i + 1) * 12.9898) * 43758.5453) * 1000.0) % 1000
+			var weight := 0.7 + float(hash_value) / 1000.0 * 0.6
+			npc_calc_weight_sum += weight
+			npc_calc_spending_sum += int(round(8500.0 * weight * 0.35))
+			var ability := str(abilities[i % abilities.size()])
+			npc_calc_service_counts[ability] = int(npc_calc_service_counts.get(ability, 0)) + 1
+			npc_calc_cursor += 1
+			in_slice += 1
+		npc_calc_slices += 1
+		npc_calc_last_slice_ms = int(Time.get_ticks_msec() - slice_started)
+		if npc_calc_cursor < _npc_count():
+			await get_tree().process_frame
+	if generation != npc_calc_generation:
+		return
+	npc_calc_running = false
+	if npc_calc_cursor >= _npc_count() and _npc_count() > 0:
+		npc_calc_result = {"count": _npc_count(), "avg_weight": npc_calc_weight_sum / float(_npc_count()), "spending": npc_calc_spending_sum, "service_counts": npc_calc_service_counts.duplicate(true), "slices": npc_calc_slices}
+		if not sim_fast:
+			_logger().info("ECONOMY", "npc async calc ready count=%d slices=%d avg_weight=%.3f spending=%d" % [_npc_count(), npc_calc_slices, float(npc_calc_result.get("avg_weight", 1.0)), npc_calc_spending_sum])
+
+
+func _pay_npc_demand(peer_id: int) -> int:
+	var bonus := _npc_demand_bonus_for(_asset_income_of(peer_id))
+	if bonus <= 0:
+		return 0
+	_add_money(peer_id, bonus, "money_npc_demand_in")
+	_log_key("npc_demand_income", [_npc_count(), {"player": peer_id}, bonus])
+	if not sim_fast:
+		_logger().info("ECONOMY", "player=%d npc_demand=%d npc_count=%d reason money_npc_demand_in" % [peer_id, bonus, _npc_count()])
+	stats["npc_demand_total"] = int(stats.get("npc_demand_total", 0)) + bonus
+	return bonus
 
 
 func _inclinations_of(peer_id: int) -> Array:
@@ -10123,6 +10290,8 @@ func _employer_display_name(employer_id: int) -> String:
 		return _tr("municipality")
 	if employer_id == BANK_EMPLOYER:
 		return _tr("bank")
+	if employer_id == NPC_EMPLOYER:
+		return _tr("npc_background_name")
 	return _display_name(employer_id)
 
 
@@ -12157,6 +12326,7 @@ func sync_state(state: Dictionary) -> void:
 func _broadcast_state() -> void:
 	if is_host or is_bot_game:
 		_update_choice_queues()
+		_maybe_start_npc_calc()
 	if sim_fast:
 		return
 	if is_host and _network_active() and not is_bot_game:
@@ -12266,6 +12436,8 @@ func _log_arg_text(arg: Variant, lang: String, bbcode: bool = false) -> String:
 				return I18n.t("municipality", lang)
 			if employer_id == BANK_EMPLOYER:
 				return I18n.t("bank", lang)
+			if employer_id == NPC_EMPLOYER:
+				return I18n.t("npc_background_name", lang)
 			return _log_arg_text({"player": employer_id}, lang, bbcode)
 		if dict.has("role"):
 			return I18n.t("archetype_" + I18n.normalize_role(str(dict["role"])), lang)
@@ -13187,6 +13359,7 @@ func _host_roll(peer_id: int) -> void:
 			_logger().info("ECONOMY", "player=%d salary=%d reason money_start_in lap=%d" % [peer_id, start_bonus, int(players[peer_id]["laps"])])
 		_pay_asset_income(peer_id)
 		_pay_dividends(peer_id)
+		_pay_npc_demand(peer_id)
 		_maybe_bankruptcy_crisis(peer_id)
 		_settle_negative_balance_at_start(peer_id)
 		if int(players[peer_id].get("employer", 0)) != 0:
@@ -13385,6 +13558,8 @@ func _penalty_recipient(payer: int, required: String) -> Dictionary:
 		if players.has(other) and not bool(players[other].get("left", false)) and required in _professions_of(other):
 			holders.append(other)
 	if holders.is_empty():
+		if _npc_service_available(required):
+			return {"recipient": NPC_EMPLOYER, "reason": "npc", "holders": holders}
 		return {"recipient": BANK_EMPLOYER, "reason": "bank", "holders": holders}
 	if holders.size() == 1 and int(holders[0]) == payer:
 		return {"recipient": payer, "reason": "self", "holders": holders}
@@ -13513,8 +13688,12 @@ func _pay_service_holder(payer: int, tile_index: int, required: String, pay: int
 		recipient = owner
 		reason = "owner"
 	elif holders.is_empty():
-		recipient = BANK_EMPLOYER
-		reason = "bank"
+		if _npc_service_available(required):
+			recipient = NPC_EMPLOYER
+			reason = "npc"
+		else:
+			recipient = BANK_EMPLOYER
+			reason = "bank"
 	elif holders.size() == 1 and int(holders[0]) == payer:
 		recipient = payer
 		reason = "self"
@@ -13571,11 +13750,16 @@ func _pay_service_holder(payer: int, tile_index: int, required: String, pay: int
 	stats["event_owner_share_total"] = int(stats.get("event_owner_share_total", 0)) + (owner_amount if owner > 0 and owner != payer else 0)
 	stats["event_performer_share_total"] = int(stats.get("event_performer_share_total", 0)) + (performer_amount if recipient > 0 and recipient != payer else 0)
 	stats["event_bank_share_total"] = int(stats.get("event_bank_share_total", 0)) + bank_amount
+	if recipient == NPC_EMPLOYER and performer_amount > 0:
+		stats["npc_service_total"] = int(stats.get("npc_service_total", 0)) + performer_amount
+		stats["npc_service_count"] = int(stats.get("npc_service_count", 0)) + 1
+		if not sim_fast:
+			_logger().info("ECONOMY", "npc service required=%s amount=%d npc_count=%d" % [required, performer_amount, _npc_count()])
 	var split_suffix: Dictionary = {"template": "", "args": []}
 	if not (owner > 0 and owner == recipient):
 		split_suffix = {"template": "event_split_suffix", "args": [
 			{"player": owner} if owner > 0 else {"employer": MUNICIPALITY}, owner_amount,
-			{"player": recipient} if recipient > 0 else {"employer": MUNICIPALITY}, performer_amount]}
+			{"player": recipient} if recipient > 0 else {"employer": recipient if recipient == NPC_EMPLOYER else MUNICIPALITY}, performer_amount]}
 	return {"recipient": recipient, "reason": reason, "holders": holders, "pay": actual_pay,
 		"level": _ability_level(recipient, required) if recipient > 0 else 1,
 		"owner": owner, "owner_amount": owner_amount, "performer_amount": performer_amount,
@@ -13617,7 +13801,7 @@ func _resolve_mitzvah_event(peer_id: int, tile_index: int, resume_action: bool =
 		_add_points(peer_id, holder_points, "performer")
 		text_key = "event_self"
 		text_args = [event_arg, {"tile": tile_index}, {"ability": skill}, event_points, contract_suffix]
-	elif recipient == BANK_EMPLOYER:
+	elif recipient == BANK_EMPLOYER or recipient == NPC_EMPLOYER:
 		stats["event_payments"] = int(stats["event_payments"]) + pay
 		stats["event_to_players"] = int(stats["event_to_players"]) + int(payment.get("to_players", 0))
 		text_key = "event_bank"
@@ -13670,7 +13854,7 @@ func _resolve_profession_event(peer_id: int, tile_index: int, resume_business: b
 		_add_points(peer_id, holder_points, "performer")
 		text_key = "service_self"
 		text_args = [{"service_event": tile_index, "confession": _confession_of(peer_id)}, {"tile": tile_index}, {"ability": profession}, service_points, contract_suffix]
-	elif recipient == BANK_EMPLOYER:
+	elif recipient == BANK_EMPLOYER or recipient == NPC_EMPLOYER:
 		stats["profession_payments"] = int(stats.get("profession_payments", 0)) + pay
 		stats["profession_to_players"] = int(stats.get("profession_to_players", 0)) + int(payment.get("to_players", 0))
 		text_key = "service_bank"
@@ -19534,6 +19718,28 @@ func _run_bot_self_test() -> void:
 		marker.close()
 	var unpack2 := _unpack_config_package(ProjectSettings.globalize_path(cfg_tmp))
 	profiles_ok = profiles_ok and int(unpack1.get("copied", 0)) > 0 and int(unpack2.get("copied", 0)) == 0 and FileAccess.get_file_as_string(marker_path).contains("marker")
+	for preview_index in CharacterProfiles.count():
+		var preview_text := _profile_preview_text(preview_index)
+		profiles_ok = profiles_ok and preview_text.contains(_tr("profile_preview_skills").split("%s")[0]) and (preview_text.contains(_tr("profile_preview_assets").split("%d")[0]) or preview_text.contains(_tr("profile_preview_no_assets").split("%d")[0]))
+	npc_background_count = 24
+	_reset_npc_calc()
+	profiles_ok = profiles_ok and _npc_demand_bonus_for(17000) > 1000 and _npc_service_available("CEO") and _npc_service_available("учитель")
+	var npc_payment := _pay_service_holder(1, 15, "CEO", 100)
+	profiles_ok = profiles_ok and int(npc_payment.get("recipient", 0)) == NPC_EMPLOYER and str(npc_payment.get("reason", "")) == "npc"
+	var saved_phase_npc := phase
+	var saved_pending_npc := pending.duplicate(true)
+	var saved_bot_game_npc := is_bot_game
+	phase = "playing"
+	is_bot_game = true
+	players[1]["is_bot"] = false
+	pending = {"kind": "action", "actor": 1, "tile": 15}
+	_maybe_start_npc_calc()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	profiles_ok = profiles_ok and npc_calc_slices >= 1 and (npc_calc_cursor > 0 or not npc_calc_result.is_empty()) and npc_calc_last_slice_ms <= 50
+	pending = saved_pending_npc
+	phase = saved_phase_npc
+	is_bot_game = saved_bot_game_npc
 	if not profiles_ok: print("BOT_TEST_BLOCK_FAIL salary8500_profiles_bankruptcy_spiritual")
 	ok = ok and profiles_ok
 	checks.append("salary8500_profiles_bankruptcy_spiritual")

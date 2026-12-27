@@ -4,6 +4,7 @@
   "pass_start_bonus_min": 8500,
   "pass_start_bonus_max": 8500,
   "pass_start_bonus": 8500,
+  "npc_background_count": 24,
   "penalty_tile_min": 1320,
   "penalty_tile_max": 2530,
   "penalty_tile_scale": 1.0,
