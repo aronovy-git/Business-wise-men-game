@@ -1975,29 +1975,45 @@ func _telemetry_ndjson(level: int) -> String:
 	var schema := {
 		"s": "mudrets.telemetry", "v": 1, "app": GAME_VERSION,
 		"code": GAME_VERSION_CODE, "phase": phase, "level": level,
-		"fields": {"q": "seq", "t": "time", "l": "level", "c": "category",
+		"delta": "t/l/c/lap carry forward, emitted only on change", "fields": {"q": "seq", "t": "time", "l": "level", "c": "category",
 			"m": "message", "j": "journal", "lap": "lap", "k": "key", "a": "args"},
 	}
 	lines.append(JSON.stringify(schema))
 	var seq := 0
+	var prev_time := ""
+	var prev_level := -1
+	var prev_category := ""
 	for entry_variant in _logger().entries:
 		var entry: Dictionary = entry_variant
 		if int(entry.get("level", 0)) < level:
 			continue
 		seq += 1
-		lines.append(JSON.stringify({
-			"q": seq, "t": str(entry.get("timestamp", "")),
-			"l": int(entry.get("level", 0)), "c": str(entry.get("tag", "APP")),
-			"m": str(entry.get("message", "")),
-		}))
+		# Delta encoding: t/l/c are emitted only when they change;
+		# the schema line above defines this carry-forward rule.
+		var event := {"q": seq, "m": str(entry.get("message", ""))}
+		if str(entry.get("timestamp", "")) != prev_time:
+			prev_time = str(entry.get("timestamp", ""))
+			event["t"] = prev_time
+		if int(entry.get("level", 0)) != prev_level:
+			prev_level = int(entry.get("level", 0))
+			event["l"] = prev_level
+		if str(entry.get("tag", "APP")) != prev_category:
+			prev_category = str(entry.get("tag", "APP"))
+			event["c"] = prev_category
+		lines.append(JSON.stringify(event))
+	var prev_lap := -1
 	for entry_variant in log_lines:
 		var entry: Dictionary = entry_variant
 		seq += 1
-		lines.append(JSON.stringify({
-			"q": seq, "j": 1, "lap": int(entry.get("lap", 1)),
-			"k": str(entry.get("key", "")), "a": entry.get("args", []),
+		var journal_event := {
+			"q": seq, "j": 1, "k": str(entry.get("key", "")),
+			"a": entry.get("args", []),
 			"m": _render_log_entry(entry, language, false),
-		}))
+		}
+		if int(entry.get("lap", 1)) != prev_lap:
+			prev_lap = int(entry.get("lap", 1))
+			journal_event["lap"] = prev_lap
+		lines.append(JSON.stringify(journal_event))
 	return _mask_codes_in_text(str(_logger().mask_sensitive("\n".join(lines))))
 
 
