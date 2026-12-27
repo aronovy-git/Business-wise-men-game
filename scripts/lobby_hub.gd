@@ -165,6 +165,9 @@ func _label(text: String, size: int = 17, color: Color = pal_text) -> Label:
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", color)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(0, 0)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	return l
 
 func _icon(kind: String, px: float = 30.0) -> Control:
@@ -176,6 +179,7 @@ func _button(text: String, kind: String = "", cta: bool = false, exit_style: boo
 	var b := Button.new()
 	b.text = text
 	b.clip_text = true
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	b.custom_minimum_size = Vector2(0, 50)
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	b.add_theme_font_size_override("font_size", 18)
@@ -247,7 +251,8 @@ func _build_header() -> Control:
 	header_spacer.custom_minimum_size = Vector2(0, 1)
 	row.add_child(header_spacer)
 	profile_chip = _button("", "profile", false, false, "профиль profile פרופיל")
-	profile_chip.custom_minimum_size = Vector2(285, 48)
+	profile_chip.custom_minimum_size = Vector2(340, 52)
+	profile_chip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	profile_chip.size_flags_horizontal = Control.SIZE_SHRINK_END
 	profile_chip.clip_text = true
 	profile_chip.pressed.connect(func() -> void: show_screen("host"))
@@ -291,7 +296,9 @@ func _refresh_profile_chip() -> void:
 	var confession_keys := ["confession_judaism_desc", "confession_islam_desc", "confession_christianity_desc", "confession_atheism_desc"]
 	var confessions := ["judaism", "islam", "christianity", "science"]
 	var confession_index := maxi(confessions.find(str(main.get("my_confession"))), 0)
-	profile_chip.text = "%s · %s · %s" % [_player_name(), role, _tr(str(confession_keys[confession_index])).split(" — ")[0]]
+	var profile_name := str(main.call("_my_character_profile_name"))
+	profile_chip.text = "%s · %s · %s · %s" % [_player_name(), profile_name, role, _tr(str(confession_keys[confession_index])).split(" — ")[0]]
+	profile_chip.tooltip_text = profile_chip.text
 
 
 func _make_profile_selector() -> VBoxContainer:
@@ -300,7 +307,10 @@ func _make_profile_selector() -> VBoxContainer:
 	var manual := CheckBox.new()
 	manual.text = _tr("profile_manual")
 	manual.button_pressed = bool(main.get("profile_manual"))
-	manual.custom_minimum_size = Vector2(0, 44)
+	manual.custom_minimum_size = Vector2(0, 38)
+	manual.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	manual.clip_text = true
+	manual.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	manual.add_theme_font_size_override("font_size", 17)
 	manual.add_theme_color_override("font_color", pal_text)
 	manual.toggled.connect(func(enabled: bool) -> void:
@@ -311,7 +321,9 @@ func _make_profile_selector() -> VBoxContainer:
 	row.add_theme_constant_override("separation", 8)
 	var option := OptionButton.new()
 	option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	option.custom_minimum_size = Vector2(0, 50)
+	option.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	option.custom_minimum_size = Vector2(0, 46)
+	option.clip_text = true
 	option.add_theme_font_size_override("font_size", 16)
 	for i in CharacterProfiles.count():
 		option.add_item(str(main.call("_profile_summary_text", i)))
@@ -322,7 +334,10 @@ func _make_profile_selector() -> VBoxContainer:
 		show_screen(screen))
 	row.add_child(option)
 	var reroll := _button(_tr("profile_reroll"), "dice")
-	reroll.custom_minimum_size = Vector2(150, 50)
+	reroll.custom_minimum_size = Vector2(176, 46)
+	reroll.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	reroll.autowrap_mode = TextServer.AUTOWRAP_OFF
+	reroll.add_theme_font_size_override("font_size", 16)
 	reroll.disabled = bool(main.get("profile_manual"))
 	reroll.pressed.connect(func() -> void:
 		main.call("_reroll_profile")
@@ -334,7 +349,7 @@ func _make_profile_selector() -> VBoxContainer:
 	# a manual choice. Collapsed by default to keep the lobby compact.
 	var preview_toggle := _button(_tr("profile_preview_all"), "profile")
 	preview_toggle.toggle_mode = true
-	preview_toggle.custom_minimum_size = Vector2(0, 48)
+	preview_toggle.custom_minimum_size = Vector2(0, 44)
 	box.add_child(preview_toggle)
 	var preview_scroll := ScrollContainer.new()
 	preview_scroll.custom_minimum_size = Vector2(0, 220)
@@ -345,7 +360,9 @@ func _make_profile_selector() -> VBoxContainer:
 	preview_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	preview_list.add_theme_constant_override("separation", 8)
 	preview_scroll.add_child(preview_list)
-	preview_list.add_child(_label(_tr("profile_preview_hint"), 15, pal_muted))
+	var preview_hint := _label(_tr("profile_preview_hint"), 15, pal_muted)
+	preview_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview_list.add_child(preview_hint)
 	for i in CharacterProfiles.count():
 		var card := _button(str(main.call("_profile_preview_text", i)), "profile")
 		card.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -366,9 +383,17 @@ func _make_profile_selector() -> VBoxContainer:
 		preview_scroll.visible = enabled)
 	# Invisible background NPCs: count only, no tokens/cards/turns.
 	var npc_row := HBoxContainer.new()
+	npc_row.name = "NpcBackgroundRow"
 	npc_row.add_theme_constant_override("separation", 8)
+	npc_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	npc_row.custom_minimum_size = Vector2(0, 44)
 	var npc_label := _label(_tr("npc_background"), 16, pal_text)
+	npc_label.name = "NpcBackgroundLabel"
 	npc_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	npc_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	npc_label.custom_minimum_size = Vector2(0, 0)
+	npc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	npc_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	npc_label.tooltip_text = _tr("npc_background_hint")
 	npc_row.add_child(npc_label)
 	var npc_spin := SpinBox.new()
@@ -376,13 +401,21 @@ func _make_profile_selector() -> VBoxContainer:
 	npc_spin.max_value = 200
 	npc_spin.step = 1
 	npc_spin.value = int(main.call("_npc_count"))
-	npc_spin.custom_minimum_size = Vector2(110, 48)
+	npc_spin.custom_minimum_size = Vector2(110, 44)
+	npc_spin.size_flags_horizontal = Control.SIZE_SHRINK_END
+	npc_spin.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	npc_spin.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	npc_spin.tooltip_text = _tr("npc_background_hint")
 	npc_spin.value_changed.connect(func(value: float) -> void:
 		main.call("_set_npc_background_count", int(value)))
 	npc_row.add_child(npc_spin)
 	box.add_child(npc_row)
-	box.add_child(_label(_tr("npc_background_hint"), 14, pal_muted))
+	var npc_hint := _label(_tr("npc_background_hint"), 13, pal_muted)
+	npc_hint.name = "NpcBackgroundHint"
+	npc_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	npc_hint.custom_minimum_size = Vector2(0, 0)
+	npc_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_child(npc_hint)
 	return box
 
 func _make_confession_selector() -> VBoxContainer:
@@ -394,7 +427,7 @@ func _make_confession_selector() -> VBoxContainer:
 		confession_option.add_item(_tr(key))
 	var confessions := ["judaism", "islam", "christianity", "science"]
 	confession_option.selected = maxi(confessions.find(str(main.get("my_confession"))), 0)
-	confession_option.custom_minimum_size = Vector2(0, 50)
+	confession_option.custom_minimum_size = Vector2(0, 46)
 	confession_option.add_theme_font_size_override("font_size", 17)
 	confession_option.item_selected.connect(func(index: int) -> void:
 		main.call("_select_confession", index)
@@ -432,7 +465,7 @@ func _build_home() -> void:
 	# Solo card
 	var solo := _card()
 	row.add_child(solo.get_meta("panel"))
-	solo.add_child(_icon("solo", 72.0))
+	solo.add_child(_icon("solo", 48.0))
 	solo.add_child(_label(_tr("lobby_solo"), 24))
 	solo.add_child(_label(_tr("lobby_solo_desc"), 16, pal_muted))
 	solo.add_child(_make_profile_selector())
@@ -463,7 +496,7 @@ func _build_home() -> void:
 	# Create room card
 	var create := _card()
 	row.add_child(create.get_meta("panel"))
-	create.add_child(_icon("host_wifi", 72.0))
+	create.add_child(_icon("host_wifi", 48.0))
 	create.add_child(_label(_tr("lobby_create_room"), 24))
 	create.add_child(_label(_tr("lobby_create_desc"), 16, pal_muted))
 	room_name_edit = LineEdit.new()
@@ -481,7 +514,7 @@ func _build_home() -> void:
 	# Join card
 	var join := _card()
 	row.add_child(join.get_meta("panel"))
-	join.add_child(_icon("join_plug", 72.0))
+	join.add_child(_icon("join_plug", 48.0))
 	join.add_child(_label(_tr("lobby_join_game"), 24))
 	join.add_child(_label(_tr("lobby_join_desc"), 16, pal_muted))
 	join_ip_edit = LineEdit.new()

@@ -28,8 +28,14 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "5.0.9"
-const GAME_VERSION_CODE := 64
+const GAME_VERSION := "5.0.11"
+const GAME_VERSION_CODE := 66
+# Crash-isolation safe build: no injected Android plugin/provider,
+# no storage/microphone permissions, no Downloads config unpack or
+# external-config priority at startup. Advisor/log export fall back
+# to clipboard + local user:// files only.
+const ANDROID_PLUGIN_ENABLED := false
+const EXTERNAL_CONFIG_ENABLED := false
 const CENTRE_PANEL_LINES := 4  # fixed height of centre info/mini-log panels
 const CENTRE_PANELS_MAX_WIDTH := 600.0
 const CENTRE_PANELS_WIDTH_FRACTION := 0.72  # of the inner board area
@@ -259,6 +265,7 @@ var stats_tabs_row = null  # AdaptiveTabRow: прокрутка+стрелки �
 var board_layer: CanvasLayer = null  # v4.5.4: поле/лобби, layer=1
 var modal_layer: CanvasLayer = null  # v4.5.4: все модальные окна, layer=10
 var developer_layer: CanvasLayer = null  # YURA test buttons, layer=5 below modals
+var advisor_layer: CanvasLayer = null  # Советник AI, layer=20 above modals/energy
 var stats_tab_buttons: Array[Button] = []
 var stats_outer: VBoxContainer = null
 var stats_header_box: VBoxContainer = null
@@ -768,8 +775,10 @@ func _config_package_dir() -> String:
 
 
 func _unpack_config_package(target_dir: String = "") -> Dictionary:
-	# Copy bundled configs to Downloads package config. Existing files
-	# are NEVER overwritten: user edits survive updates/re-unpack.
+	# Safe build: never touch Downloads. Explicit target_dir remains
+	# available only to local regression tests.
+	if target_dir == "" and not EXTERNAL_CONFIG_ENABLED:
+		return {"dir": "", "copied": 0, "skipped": 0, "failed": 0}
 	var dir_path := target_dir if target_dir != "" else _config_package_dir()
 	var copied := 0
 	var skipped := 0
@@ -810,6 +819,8 @@ func _refresh_config_package_mtimes(dir_path: String = "") -> void:
 
 
 func _config_package_changed() -> bool:
+	if not EXTERNAL_CONFIG_ENABLED:
+		return false
 	var base := _config_package_dir()
 	for rel in CONFIG_PACKAGE_FILES:
 		var path := base.path_join(rel)
@@ -833,8 +844,7 @@ func _hot_reload_config_package(reason: String) -> void:
 func _on_unpack_config_pressed() -> void:
 	# Permissions first (Android storage), then unpack without
 	# overwriting, then hot-reload so edits apply immediately.
-	if OS.get_name() == "Android":
-		OS.request_permissions()
+	# Safe build: no permission request and no Downloads access.
 	var result := _unpack_config_package()
 	_hot_reload_config_package("button")
 	var msg := _tr("config_unpack_status") % [str(result.get("dir", "")), int(result.get("copied", 0)), int(result.get("skipped", 0)), int(result.get("failed", 0))]
@@ -875,8 +885,8 @@ func _load_balance_config() -> void:
 			balance_config_source = path
 	# Downloads config package has priority over user:// and bundled
 	# res:// (cmdline --balance-config still wins for tests/tools).
-	var package_dir := _config_package_dir()
-	for rel in ["game_model.json", "balance_config.json"]:
+	var package_dir := _config_package_dir() if EXTERNAL_CONFIG_ENABLED else ""
+	for rel in (["game_model.json", "balance_config.json"] if EXTERNAL_CONFIG_ENABLED else []):
 		var ext_path := package_dir.path_join(rel)
 		if not FileAccess.file_exists(ext_path):
 			continue
@@ -1076,9 +1086,10 @@ func _ready() -> void:
 	_startup_diagnostics().mark_stage("main_ready_start")
 	tiles = BoardData.get_tiles()
 	_load_settings()
-	if OS.get_name() == "Android" and test_mode == "":
-		_unpack_config_package()  # no overwrite; edits survive
-	else:
+	# Safe build startup: bundled/user:// configs only; no Downloads I/O.
+	if EXTERNAL_CONFIG_ENABLED and OS.get_name() == "Android" and test_mode == "":
+		_unpack_config_package()
+	elif EXTERNAL_CONFIG_ENABLED:
 		_refresh_config_package_mtimes()
 	_load_developers_config()
 	_load_balance_config()
@@ -1856,6 +1867,16 @@ func _set_character_save_mode(save_mode: bool) -> void:
 func _my_profile() -> Dictionary:
 	return CharacterProfiles.by_index(my_profile_index)
 
+
+func _character_profile_name(peer_id: int) -> String:
+	if players.has(peer_id):
+		return _tr("profile_" + str(players[peer_id].get("profile_id", "lubavitch_son")))
+	return _tr("profile_" + str(_my_profile().get("id", "lubavitch_son")))
+
+
+func _my_character_profile_name() -> String:
+	return _tr("profile_" + str(_my_profile().get("id", "lubavitch_son")))
+
 func _apply_my_profile(sync_path: bool = true) -> void:
 	var profile := _my_profile()
 	my_role = str(profile.get("archetype", "sage"))
@@ -2257,8 +2278,8 @@ func _load_developers_config() -> void:
 				if item is Dictionary:
 					developers.append({"name": str(item.get("name", "")), "phone": str(item.get("phone", ""))})
 		developer_selected = int(cfg.get_value("developers", "selected", 0))
-	var ext_dev_path := _config_package_dir().path_join("config/developers.json")
-	if FileAccess.file_exists(ext_dev_path):
+	var ext_dev_path := _config_package_dir().path_join("config/developers.json") if EXTERNAL_CONFIG_ENABLED else ""
+	if ext_dev_path != "" and FileAccess.file_exists(ext_dev_path):
 		var parsed_ext: Variant = JSON.parse_string(FileAccess.get_file_as_string(ext_dev_path))
 		if parsed_ext is Array and not (parsed_ext as Array).is_empty():
 			developers.clear()
@@ -2360,7 +2381,7 @@ func _share_log_file(file_path: String) -> bool:
 	# No system share sheet, no chunks, no ZIP.
 	var absolute_path := ProjectSettings.globalize_path(file_path)
 	var phone := _selected_developer_phone()
-	if Engine.has_singleton("SpeechRecognizerPlugin"):
+	if ANDROID_PLUGIN_ENABLED and Engine.has_singleton("SpeechRecognizerPlugin"):
 		var plugin: Object = Engine.get_singleton("SpeechRecognizerPlugin")
 		if plugin != null and plugin.has_method("shareFile"):
 			var shared: bool = bool(plugin.call("shareFile", absolute_path, "text/plain", _tr("log_send_whatsapp"), "Mudrets i Biznesmen log (%s)" % GAME_VERSION, phone))
@@ -2370,7 +2391,7 @@ func _share_log_file(file_path: String) -> bool:
 				return true
 	# Fallback (template export without the plugin, desktop): copy the
 	# same single file to Downloads and open WhatsApp for manual attach.
-	var downloads_path := _copy_log_to_downloads(file_path)
+	var downloads_path := _copy_log_to_downloads(file_path) if EXTERNAL_CONFIG_ENABLED else ""
 	var visible_path := downloads_path if downloads_path != "" else absolute_path
 	DisplayServer.clipboard_set("%s\n%s" % [file_path.get_file(), visible_path])
 	_set_status(_tr("log_file_downloads") % visible_path)
@@ -2599,6 +2620,7 @@ func _on_language_selected(index: int) -> void:
 	board_layer = null
 	modal_layer = null
 	developer_layer = null
+	advisor_layer = null
 	logs_overlay = null
 	logs_top_button = null
 	logs_test_slot = null
@@ -4001,12 +4023,18 @@ func _ensure_canvas_layers() -> void:
 		developer_layer.name = "DeveloperLayer"
 		developer_layer.layer = 5
 		add_child(developer_layer)
+	if advisor_layer == null or not is_instance_valid(advisor_layer):
+		advisor_layer = CanvasLayer.new()
+		advisor_layer.name = "AdvisorLayer"
+		advisor_layer.layer = 20
+		add_child(advisor_layer)
 
 
 func _raise_overlay(overlay: Control) -> void:
 	_ensure_canvas_layers()
-	if overlay != null and overlay.get_parent() == modal_layer:
-		modal_layer.move_child(overlay, modal_layer.get_child_count() - 1)
+	if overlay != null and overlay.get_parent() in [modal_layer, advisor_layer]:
+		var parent_layer := overlay.get_parent() as CanvasLayer
+		parent_layer.move_child(overlay, parent_layer.get_child_count() - 1)
 
 
 func _build_ui() -> void:
@@ -4906,13 +4934,13 @@ func _build_game() -> void:
 	controls_row.add_child(controls_leave_button)
 	voice_mic_button = _make_button("", 16, false, "mic", _tr("voice_commands"))
 	voice_mic_button.custom_minimum_size = Vector2(48, 48)
-	voice_mic_button.visible = voice_commands_enabled and Engine.has_singleton("SpeechRecognizerPlugin")
+	voice_mic_button.visible = voice_commands_enabled and ANDROID_PLUGIN_ENABLED and Engine.has_singleton("SpeechRecognizerPlugin")
 	voice_mic_button.pressed.connect(_on_voice_command_pressed)
 	hud_right_menu.add_child(voice_mic_button)
 	voice_status_label = _make_label("", 13)
 	voice_status_label.custom_minimum_size = Vector2(110, 44)
 	voice_status_label.clip_text = true
-	voice_status_label.visible = voice_commands_enabled and Engine.has_singleton("SpeechRecognizerPlugin")
+	voice_status_label.visible = voice_commands_enabled and ANDROID_PLUGIN_ENABLED and Engine.has_singleton("SpeechRecognizerPlugin")
 	hud_right_menu.add_child(voice_status_label)
 	_top_tabs_ready = true
 	if not top_hud.resized.is_connected(_sync_top_tabs):
@@ -5391,7 +5419,7 @@ func _build_board() -> void:
 			label.offset_top = 15.0
 			label.offset_bottom = -1.0
 
-func _build_overlay(panel_size: Vector2, dismissible: bool = true) -> Control:
+func _build_overlay(panel_size: Vector2, dismissible: bool = true, parent_layer: CanvasLayer = null) -> Control:
 	# Окно всегда целиком внутри экрана (отступы >= 16 px), содержимое
 	# прокручивается через _overlay_scroll, заголовок и кнопки закрытия
 	# закреплены вне прокрутки. Информационные окна (dismissible) также
@@ -5403,7 +5431,7 @@ func _build_overlay(panel_size: Vector2, dismissible: bool = true) -> Control:
 	overlay.visible = false
 	overlay.set_meta("exclusive", true)  # как Popup.exclusive: в тесте только ручное закрытие
 	_ensure_canvas_layers()
-	modal_layer.add_child(overlay)
+	(parent_layer if parent_layer != null else modal_layer).add_child(overlay)
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.65)  # v4.2: модальное окно отделено от поля
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -5741,8 +5769,8 @@ func _build_settings_overlay() -> void:
 	voice_commands_check.toggled.connect(func(enabled: bool):
 		voice_commands_enabled = enabled
 		_save_settings()
-		if voice_mic_button != null: voice_mic_button.visible = enabled and Engine.has_singleton("SpeechRecognizerPlugin")
-		if voice_status_label != null: voice_status_label.visible = enabled and Engine.has_singleton("SpeechRecognizerPlugin"))
+		if voice_mic_button != null: voice_mic_button.visible = enabled and ANDROID_PLUGIN_ENABLED and Engine.has_singleton("SpeechRecognizerPlugin")
+		if voice_status_label != null: voice_status_label.visible = enabled and ANDROID_PLUGIN_ENABLED and Engine.has_singleton("SpeechRecognizerPlugin"))
 	themed_buttons.append(voice_commands_check)
 	vbox.add_child(voice_commands_check)
 	var narration_rate_row := HBoxContainer.new()
@@ -6360,13 +6388,19 @@ func _on_donate_confirm_pressed() -> void:
 
 
 func _build_consultation_overlay() -> void:
-	consultation_overlay = _build_overlay(Vector2(860, 680), true)
+	_ensure_canvas_layers()
+	consultation_overlay = _build_overlay(Vector2(860, 680), true, advisor_layer)
+	consultation_overlay.name = "AdvisorOverlay"
 	var outer := _overlay_vbox(consultation_overlay)
 	_overlay_header(consultation_overlay, outer, _tr("consult_title"), 28, "angel")
 	var vbox := _overlay_scroll(outer)
 	consultation_body = _make_rich_label(19)
 	vbox.add_child(consultation_body)
 	consultation_export_status = _make_label("", 15)
+	consultation_export_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	consultation_export_status.clip_text = true
+	consultation_export_status.custom_minimum_size = Vector2(0, 0)
+	consultation_export_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	outer.add_child(consultation_export_status)
 	var export_row := HBoxContainer.new()
 	export_row.add_theme_constant_override("separation", 10)
@@ -6385,11 +6419,21 @@ func _build_consultation_overlay() -> void:
 	consultation_share_button.clip_text = true
 	consultation_share_button.pressed.connect(_on_consultation_share_pressed)
 	export_row.add_child(consultation_share_button)
-	var close := _make_button(_tr("short_close"), 21, true, "close", _tr("tip_close"))
-	close.custom_minimum_size = Vector2(0, 56)
-	close.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var close_row := HBoxContainer.new()
+	close_row.add_theme_constant_override("separation", 10)
+	outer.add_child(close_row)
+	var close_spacer := Control.new()
+	close_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	close_spacer.custom_minimum_size = Vector2(0, 1)
+	close_row.add_child(close_spacer)
+	var close := _make_button(_tr("short_close"), 19, true, "close", _tr("tip_close"))
+	close.name = "AdvisorCloseButton"
+	close.custom_minimum_size = Vector2(168, 48)
+	close.size_flags_horizontal = Control.SIZE_SHRINK_END
+	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	close.clip_text = true
 	close.pressed.connect(func(): consultation_overlay.visible = false)
-	outer.add_child(close)
+	close_row.add_child(close)
 
 
 
@@ -6423,7 +6467,7 @@ func _on_consultation_share_pressed() -> void:
 	# consumes a new consultation: it reuses this lap's cached text.
 	AdvisorExporter.copy_to_clipboard(text)
 	var shared := false
-	if OS.get_name() == "Android" and Engine.has_singleton("SpeechRecognizerPlugin"):
+	if OS.get_name() == "Android" and ANDROID_PLUGIN_ENABLED and Engine.has_singleton("SpeechRecognizerPlugin"):
 		var plugin: Object = Engine.get_singleton("SpeechRecognizerPlugin")
 		if plugin != null and plugin.has_method("shareText"):
 			shared = bool(plugin.call("shareText", _tr("consult_title"), text))
@@ -6537,6 +6581,9 @@ func _consultation_text(peer_id: int) -> String:
 
 func _show_consultation_text(text: String) -> void:
 	_set_parameter_text(consultation_body, text)
+	_ensure_canvas_layers()
+	if consultation_overlay.get_parent() != advisor_layer:
+		consultation_overlay.reparent(advisor_layer)
 	consultation_overlay.visible = true
 	_raise_overlay(consultation_overlay)
 
@@ -6719,7 +6766,7 @@ func _connect_speech_plugin() -> bool:
 	# Lazy + safe on PC/missing plugin: only on mic/rules voice tap.
 	if speech_plugin != null:
 		return true
-	if not Engine.has_singleton("SpeechRecognizerPlugin"):
+	if not ANDROID_PLUGIN_ENABLED or not Engine.has_singleton("SpeechRecognizerPlugin"):
 		return false
 	speech_plugin = Engine.get_singleton("SpeechRecognizerPlugin")
 	if speech_plugin == null:
@@ -8213,7 +8260,9 @@ func _open_chart_overlay() -> void:
 		chip.color = colour
 		chip.custom_minimum_size = Vector2(30, 34)
 		head.add_child(chip)
-		var name_button := _make_button("%d. %s" % [i + 1, str(entry["name"])], 21, false, "person", _tr("tip_long_press"))
+		var name_button := _make_button("%d. %s · %s" % [i + 1, str(entry["name"]), _character_profile_name(int(entry["id"]))], 19, false, "person", "%s · %s" % [str(entry["name"]), _character_profile_name(int(entry["id"]))])
+		name_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		name_button.clip_text = true
 		name_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var pid := int(entry["id"])
@@ -10463,17 +10512,21 @@ func _rebuild_player_buttons(my_id: int, current_id: int) -> void:
 		var is_current := peer_id == current_id and phase == "playing"
 		var is_selected := peer_id == _centre_selected_id
 		var you := _tr("you_suffix") if peer_id == my_id else ""
-		var tab := _make_button(("▶ " if is_current else "") + _display_name(peer_id), 16, is_current, "", _tr("tip_centre_current") if is_current else _tr("tip_centre_shadow"))
+		var profile_name := _character_profile_name(peer_id)
+		var tab := _make_button(("▶ " if is_current else "") + _display_name(peer_id) + "\n" + profile_name, 14, is_current, "", "%s · %s\n%s" % [_display_name(peer_id), profile_name, _tr("tip_centre_current") if is_current else _tr("tip_centre_shadow")])
+		tab.set_meta("profile_name", profile_name)
 		tab.name = "PlayerTab_%d" % peer_id
 		tab.set_meta("peer_id", peer_id)
 		tab.toggle_mode = true
 		tab.set_pressed_no_signal(is_selected)
-		tab.custom_minimum_size = Vector2(84, 44)  # читаемый минимум, дальше прокрутка
+		tab.custom_minimum_size = Vector2(128, 52)  # имя + персонаж в две строки, дальше прокрутка
+		tab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		tab.visible = true
 		tab.disabled = false
 		tab.mouse_filter = Control.MOUSE_FILTER_STOP  # имя игрока — полноценная кнопка
 		tab.focus_mode = Control.FOCUS_ALL
 		tab.clip_text = true
+		tab.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var colour := _player_colour(int(players[peer_id].get("colour_index", 0)))
 		tab.add_theme_color_override("font_color", _contrast_safe(colour.darkened(0.25), _theme_colour("centre")))
@@ -10499,8 +10552,8 @@ func _rebuild_player_buttons(my_id: int, current_id: int) -> void:
 		var cards_text := _active_cards_text(peer_id)
 		if cards_text != "":
 			skills_line += "\n" + _tr("cards_active_line") % cards_text
-		var info := _make_button("%s%s — %s · %s\n%d %s · %s %d · %s %d\n%d %s (×%.1f) · %s %d/%d%s%s%s" % [
-			_display_name(peer_id), you, _role_name(str(player.get("role", "sage"))), _confession_name(_confession_of(peer_id)),
+		var info := _make_button("%s%s — %s · %s · %s\n%d %s · %s %d · %s %d\n%d %s (×%.1f) · %s %d/%d%s%s%s" % [
+			_display_name(peer_id), you, _character_profile_name(peer_id), _role_name(str(player.get("role", "sage"))), _confession_name(_confession_of(peer_id)),
 			int(player.get("money", 0)), _tr("coins"), _tr("shares_word"), _share_value(peer_id), _tr("capital_word"), _capital_of(peer_id),
 			int(player.get("points", 0)), _tr("points_short"), _player_coefficient(peer_id), _tr("lap_word"),
 			int(player.get("laps", 0)), total_laps, skip_text, contract + skills_line, left_text], 18, false, "person", _tr("tip_long_press"))
@@ -10511,7 +10564,8 @@ func _rebuild_player_buttons(my_id: int, current_id: int) -> void:
 		info.custom_minimum_size = Vector2(150, 190 + 26 * extra_lines)
 		info.add_theme_font_size_override("font_size", 16)
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_set_tooltip(info, "%s · %s · %s" % [_tr("tip_money"), _tr("tip_shares"), _tr("tip_points")])
+		info.set_meta("profile_name", _character_profile_name(peer_id))
+		_set_tooltip(info, "%s · %s\n%s · %s · %s" % [_display_name(peer_id), _character_profile_name(peer_id), _tr("tip_money"), _tr("tip_shares"), _tr("tip_points")])
 		info.pressed.connect(_show_player_popup.bind(peer_id))
 		players_box.add_child(info)
 	suppress_themed_register = false
@@ -11579,6 +11633,7 @@ func _show_player_popup(peer_id: int) -> void:
 	var position := int(player.get("position", 0))
 	var tile_name := _tile_name(position) if position >= 0 and position < tiles.size() else "?"
 	var lines: Array[String] = []
+	lines.append(_tr("profile_assets_line") % [_character_profile_name(peer_id), _role_name(str(player.get("role", "sage"))), _assets_of(peer_id).size(), _asset_income_of(peer_id), _asset_value_of(peer_id)])
 	match popup_tab:
 		"skills":
 			lines.append("■ " + _tr("tab_skills"))
@@ -11622,7 +11677,6 @@ func _show_player_popup(peer_id: int) -> void:
 			lines.append(_tr("popup_relative") % [_relative_rank(peer_id), maxi(int(rel_stats.get("count", 1)), 1), int(round(float(rel_stats.get("mean", 0.0)))), _player_moral_rating(peer_id)])
 			var active_cards := _active_cards_text(peer_id)
 			lines.append(_tr("cards_active_line") % active_cards if active_cards != "" else _tr("cards_none"))
-			lines.append(_tr("profile_assets_line") % [_tr("profile_" + str(player.get("profile_id", "lubavitch_son"))), _role_name(str(player.get("role", "sage"))), _assets_of(peer_id).size(), _asset_income_of(peer_id), _asset_value_of(peer_id)])
 			lines.append(_tr("popup_money") % int(player.get("money", 0)))
 			lines.append(_tr("popup_shares_value") % [_share_value(peer_id), _capital_of(peer_id)])
 			lines.append(_tr("popup_lap") % [int(player.get("laps", 0)), total_laps])
@@ -11638,7 +11692,7 @@ func _show_player_popup(peer_id: int) -> void:
 				lines.append(_tr("popup_is_bot"))
 			if bool(player.get("left", false)):
 				lines.append(_tr("popup_left"))
-	_show_popup(_display_name(peer_id), "\n".join(lines))
+	_show_popup("%s · %s" % [_display_name(peer_id), _character_profile_name(peer_id)], "\n".join(lines))
 	_rebuild_popup_tabs(["resources", "skills", "shares", "log"])
 	if popup_tab == "shares":
 		_show_portfolio_pie(peer_id)
@@ -20000,6 +20054,15 @@ func _run_bot_self_test() -> void:
 	consultation_cache_lap = int(players[1].get("laps", 0))
 	var export_text := _consultation_export_text()
 	profiles_ok = profiles_ok and export_text.length() <= AdvisorExporter.MAX_CHARS and consultation_copy_button != null and consultation_share_button != null
+	var advisor_close := consultation_overlay.find_child("AdvisorCloseButton", true, false) as Button
+	_show_player_popup(1)
+	var hud_profile_ok := popup_title.text.contains(_character_profile_name(1))
+	for tab_child in players_tabs.get_children():
+		var tab_button := tab_child as Button
+		if tab_button != null and int(tab_button.get_meta("peer_id", -1)) == 1:
+			hud_profile_ok = hud_profile_ok and tab_button.text.contains(_character_profile_name(1)) and str(tab_button.get_meta("profile_name", "")) == _character_profile_name(1)
+	profiles_ok = profiles_ok and hud_profile_ok
+	profiles_ok = profiles_ok and advisor_layer != null and advisor_layer.layer == 20 and consultation_overlay.get_parent() == advisor_layer and advisor_close != null and advisor_close.custom_minimum_size.x <= 180.0 and advisor_close.size_flags_horizontal == Control.SIZE_SHRINK_END
 	consultation_cache_text = ""
 	consultation_cache_lap = -999
 	if not profiles_ok: print("BOT_TEST_BLOCK_FAIL salary8500_profiles_bankruptcy_spiritual")
@@ -20742,6 +20805,14 @@ func _run_screenshot() -> void:
 	await get_tree().create_timer(0.3).timeout
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png("user://screenshot-player-card.png")
+	# Advisor must stay visible above the player card (layer 20 > modal 10).
+	consultation_cache_lap = int(players[1].get("laps", 0))
+	consultation_cache_text = _consultation_text(1)
+	_show_consultation_text(consultation_cache_text)
+	await get_tree().create_timer(0.3).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("user://screenshot-advisor.png")
+	consultation_overlay.visible = false
 	popup_overlay.visible = false
 	pending = {"kind": "question", "actor": 1, "tile": 15, "q_index": 0, "confession": _confession_of(1)}
 	_action_signature = ""
