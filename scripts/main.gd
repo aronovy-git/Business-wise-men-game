@@ -28,8 +28,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "4.7.6"
-const GAME_VERSION_CODE := 51
+const GAME_VERSION := "4.7.7"
+const GAME_VERSION_CODE := 52
 # п.47: адрес маленького файла последней версии (JSON или текст вида
 # "1.24 https://.../wifi-board-game-debug.apk"). Пусто = проверка
 # выключена и игра работает полностью офлайн; родитель при каждой
@@ -156,7 +156,7 @@ const THEMES := {
 	# настоящее размытие фона в Compatibility renderer недоступно.
 	"neo": {"name": "Нео-Монополия", "bg": "#121619", "panel": "#1B2226", "centre": "#121619", "tile": "#232B30", "text": "#E6EDF3", "accent": "#2EA043", "accent2": "#D4A72C", "accent_pressed": "#1B8A5A", "border": "#2A3441", "secondary": "#30363D", "tile_business": "#388BFD", "tile_mitzvah": "#1B8A5A", "tile_penalty": "#D9531E", "tile_start": "#2EA043", "radius": 8, "panel_alpha": 1.0},
 	# v4.2: Восточная миниатюра и пергамент.
-	"parchment": {"name": "Пергамент", "bg": "#2B2118", "panel": "#F5EEDB", "centre": "#EFE3C8", "tile": "#F8F1DE", "text": "#2C221E", "bg_text": "#F5EEDB", "accent": "#4A6B53", "accent2": "#B8860B", "accent_pressed": "#38523F", "border": "#B8860B", "secondary": "#E7DCC0", "tile_business": "#B8860B", "tile_mitzvah": "#4A6B53", "tile_penalty": "#A65A3E", "tile_start": "#4A6B53", "radius": 10, "panel_alpha": 1.0},
+	"parchment": {"name": "Пергамент", "bg": "#E8DCC0", "panel": "#F5EEDB", "centre": "#EFE3C8", "tile": "#F8F1DE", "text": "#2C221E", "accent": "#4A6B53", "accent2": "#B8860B", "accent_pressed": "#38523F", "border": "#B8860B", "secondary": "#E7DCC0", "tile_business": "#B8860B", "tile_mitzvah": "#4A6B53", "tile_penalty": "#A65A3E", "tile_start": "#4A6B53", "radius": 10, "panel_alpha": 1.0},
 }
 const THEME_ORDER := ["neo", "parchment", "classic", "blue", "dark", "light", "colorblind"]
 
@@ -517,6 +517,7 @@ var trade_cash_label: Label
 var trade_summary_label: Label
 var test_status_label: Label
 var action_title: Label
+var action_warning_label: Label
 var action_box: VBoxContainer
 var fixed_action_row: HBoxContainer = null  # постоянный каркас Бизнес/Учёба/Удовольствие: создаётся один раз, никогда не прячется/не пересоздаётся
 var fixed_action_buttons: Dictionary = {}  # choice -> Button (тот же пул на всю партию)
@@ -1332,8 +1333,21 @@ func _tts_clean(text: String) -> String:
 	return out.strip_edges()
 
 
+func _tts_majority_tiles(player_id: int) -> Array:
+	var owned: Array = []
+	for i in tiles.size():
+		if str(tiles[i].get("type", "")) == "enterprise" and _majority_owner(i) == player_id:
+			owned.append(i)
+	return owned
+
+
 func _tts_new_turn(player_id: int) -> void:
-	_tts_turn = {"player": player_id, "tile": -1, "spent": 0, "gained": 0, "wisdom": 0, "highlights": []}
+	# Snapshot at turn start: flush narrates only critical changes
+	# (money/joy/morality/majority/leader), qualitatively, no dry numbers.
+	var p: Dictionary = players.get(player_id, {})
+	_tts_turn = {"player": player_id, "tile": -1, "spent": 0, "gained": 0, "wisdom": 0, "highlights": [],
+		"money0": int(p.get("money", 0)), "joy0": int(p.get("joy", 0)), "points0": int(p.get("points", 0)),
+		"majority0": _tts_majority_tiles(player_id)}
 
 
 func _tts_highlight(text: String) -> void:
@@ -1366,18 +1380,41 @@ func _tts_flush_turn() -> String:
 	var parts: Array[String] = []
 	for hl in turn.get("highlights", []):
 		parts.append(str(hl))
-	var spent := int(turn.get("spent", 0))
-	var gained := int(turn.get("gained", 0))
-	var wisdom := int(turn.get("wisdom", 0))
-	if spent > 5:
-		parts.append(_tts_tr("tts_spent") % spent)
-	if gained > 5:
-		parts.append(_tts_tr("tts_gained") % gained)
-	if wisdom != 0:
-		parts.append(_tts_tr("tts_wisdom") % wisdom)
+	var player_now: Dictionary = players.get(int(turn.get("player", -1)), {})
+	if not player_now.is_empty() and turn.has("money0"):
+		var money_delta := int(player_now.get("money", 0)) - int(turn.get("money0", 0))
+		var joy_now := int(player_now.get("joy", 0))
+		var joy_delta := joy_now - int(turn.get("joy0", 0))
+		var points_now := int(player_now.get("points", 0))
+		var points_delta := points_now - int(turn.get("points0", 0))
+		if int(player_now.get("money", 0)) < 3000 and money_delta < 0:
+			parts.append(_tts_tr("tts_money_low"))
+		elif money_delta >= 1000:
+			parts.append(_tts_tr("tts_money_up"))
+		elif money_delta <= -1000:
+			parts.append(_tts_tr("tts_money_down"))
+		if joy_now <= 0 and int(turn.get("joy0", 0)) > 0:
+			parts.append(_tts_tr("tts_joy_crash"))
+		elif joy_delta >= 10:
+			parts.append(_tts_tr("tts_joy_up"))
+		elif joy_delta <= -10:
+			parts.append(_tts_tr("tts_joy_down"))
+		if points_now >= 50 and int(turn.get("points0", 0)) < 50:
+			parts.append(_tts_tr("tts_shield_full"))
+		elif points_delta >= 3:
+			parts.append(_tts_tr("tts_morality_up"))
+		elif points_delta <= -3:
+			parts.append(_tts_tr("tts_morality_down"))
+		var majority_now := _tts_majority_tiles(int(turn.get("player", -1)))
+		for tile_i in majority_now:
+			if tile_i not in turn.get("majority0", []):
+				parts.append(_tts_tr("tts_majority_gained") % _tile_name(int(tile_i)))
+		for tile_i in turn.get("majority0", []):
+			if tile_i not in majority_now:
+				parts.append(_tts_tr("tts_majority_lost") % _tile_name(int(tile_i)))
 	var leader := _tts_leader_id()
 	if leader > 0 and _tts_last_leader > 0 and leader != _tts_last_leader:
-		parts.append(_tts_tr("tts_leader") % _display_name(leader))
+		parts.append(_tts_tr("tts_leader_self") if leader == int(turn.get("player", -1)) else _tts_tr("tts_leader") % _display_name(leader))
 	if leader > 0:
 		_tts_last_leader = leader
 	if parts.is_empty():
@@ -1451,7 +1488,7 @@ func _tts_absorb_event(event: Dictionary) -> void:
 			_tts_turn["spent"] = int(_tts_turn.get("spent", 0)) + int(args[1])
 			_tts_turn["wisdom"] = int(_tts_turn.get("wisdom", 0)) + int(args[2])
 			if int(args[1]) >= 100:
-				_tts_highlight(_tts_tr("tts_donate") % int(args[1]))
+				_tts_highlight(_tts_tr("tts_donate"))
 		"narr_skill_gained", "narr_profession_gained", "narr_ability_promoted":
 			_tts_highlight(_tts_tr("tts_ability") % str(_narration_arg_text(args[1])))
 		"narr_card_bought_detail":
@@ -1477,7 +1514,7 @@ func _tts_example_phrases() -> Array[String]:
 		{"player": 1, "spent": 171, "gained": 0, "wisdom": 6, "highlights": [_tts_tr("tts_disaster") % _tile_name(13)]},
 		{"player": 1, "spent": 0, "gained": 120, "wisdom": 0, "highlights": [_tts_tr("tts_double")]},
 		{"player": 1, "spent": 200, "gained": 0, "wisdom": 0, "highlights": [_tts_tr("tts_shares") % _tile_name(1)]},
-		{"player": 1, "spent": 150, "gained": 0, "wisdom": 5, "highlights": [_tts_tr("tts_donate") % 150]},
+		{"player": 1, "spent": 150, "gained": 0, "wisdom": 5, "highlights": [_tts_tr("tts_donate")]},
 		{"player": 1, "spent": 29, "gained": 0, "wisdom": 6, "highlights": [_tts_tr("tts_coeff_high")]},
 	]
 	for sample in samples:
@@ -1901,7 +1938,33 @@ func _all_themes() -> Dictionary:
 
 func _theme_dict() -> Dictionary:
 	var all := _all_themes()
-	return all.get(theme_name, all["neo"])
+	return _normalize_theme_fields(all.get(theme_name, all["neo"]))
+
+
+func _normalize_theme_fields(theme: Dictionary) -> Dictionary:
+	# Theme fields only in matching combinations: dark fields with dark
+	# (bg/panel/centre/tile/secondary all dark, light text) or light with
+	# light (all light, dark text). A mismatched field (e.g. light panel
+	# on dark bg from a custom/random theme) is re-derived from bg.
+	var result := theme.duplicate(true)
+	if not result.has("bg"):
+		return result
+	var bg := Color.html(str(result["bg"]))
+	var dark := _relative_luminance(bg) < 0.18
+	for key in ["panel", "centre", "tile", "secondary"]:
+		if not result.has(key):
+			continue
+		var field := Color.html(str(result[key]))
+		var field_dark := _relative_luminance(field) < 0.18
+		if field_dark != dark:
+			var fixed := bg.lightened(0.10) if dark else bg.lightened(0.06)
+			result[key] = "#" + fixed.to_html(false)
+	if result.has("text"):
+		var text := Color.html(str(result["text"]))
+		if (_relative_luminance(text) < 0.18) == dark:
+			result["text"] = "#F8FAFC" if dark else "#1F2937"
+	result.erase("bg_text")
+	return result
 
 
 func _theme_order() -> Array:
@@ -1937,7 +2000,7 @@ func _generate_random_theme() -> Dictionary:
 		"centre": "#" + centre.to_html(false), "tile": "#" + tile.to_html(false), "text": "#" + text.to_html(false),
 		"accent": "#" + accent.to_html(false), "accent2": "#" + Color.from_hsv(fmod(accent_hue + 0.5, 1.0), 0.7, 0.8).to_html(false),
 		"accent_pressed": "#" + accent.darkened(0.25).to_html(false), "border": "#" + accent.lightened(0.15).to_html(false),
-		"secondary": "#" + panel.lightened(0.08).to_html(false),
+		"secondary": "#" + (panel.lightened(0.08) if dark else panel.darkened(0.05)).to_html(false),
 		"tile_business": "#" + Color.from_hsv(fmod(hue + 0.12, 1.0), 0.75, 0.8).to_html(false),
 		"tile_mitzvah": "#" + accent.to_html(false),
 		"tile_penalty": "#" + Color.from_hsv(0.02, 0.65, 0.72).to_html(false),
@@ -2121,18 +2184,18 @@ func _style_button(button: Button) -> void:
 		primary = true
 		accent = _skin_colour(str(button.get_meta("accent_colour")))
 	if bool(button.get_meta("primary_yellow", false)):
-		var yellow := _adjust(Color.html("#f2b33d"))
+		var yellow := _theme_colour("accent2")
 		button.add_theme_stylebox_override("normal", _panel_style(yellow, yellow.darkened(0.25), 2, 12, margin_left, margin_right, 10.0, 10.0))
 		button.add_theme_stylebox_override("hover", _panel_style(yellow.lightened(0.08), yellow.darkened(0.25), 2, 12, margin_left, margin_right, 10.0, 10.0))
 		button.add_theme_stylebox_override("pressed", _panel_style(yellow.darkened(0.10), yellow.darkened(0.3), 2, 12, margin_left, margin_right, 10.0, 10.0))
 		button.add_theme_stylebox_override("disabled", _panel_style(yellow.darkened(0.35), yellow.darkened(0.4), 1, 12, margin_left, margin_right, 10.0, 10.0))
-		button.add_theme_color_override("font_color", Color.html("#201604"))
-		button.add_theme_color_override("font_hover_color", Color.html("#201604"))
-		button.add_theme_color_override("font_pressed_color", Color.html("#201604"))
+		button.add_theme_color_override("font_color", _readable_on(yellow))
+		button.add_theme_color_override("font_hover_color", _readable_on(yellow))
+		button.add_theme_color_override("font_pressed_color", _readable_on(yellow))
 		button.add_theme_color_override("font_disabled_color", _readable_on(yellow.darkened(0.35)))
 		for child in button.get_children():
 			if child is TileIcon:
-				(child as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), Color.html("#201604"))
+				(child as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), _readable_on(yellow))
 		return
 	# У голубой темы акцент-рамка бледный, а фон нажатой кнопки темнее,
 	# иначе белый текст на бледно-голубом не читается.
@@ -2171,11 +2234,11 @@ func _style_button(button: Button) -> void:
 			(child as TileIcon).set_icon(str(button.get_meta("icon_kind", "points")), normal_font)
 	if bool(button.get_meta("central_action", false)):
 		# Компактные тактильные Заповедь/Бизнес: изумруд, золотая рамка, тень.
-		button.add_theme_stylebox_override("normal", _central_action_style(Color.html("#2D5A43")))
-		button.add_theme_stylebox_override("hover", _central_action_style(Color.html("#67A883")))
-		button.add_theme_stylebox_override("pressed", _central_action_style(Color.html("#14532D")))
-		button.add_theme_stylebox_override("focus", _central_action_style(Color.html("#67A883")))
-		button.add_theme_stylebox_override("disabled", _central_action_style(Color.html("#37503B")))
+		button.add_theme_stylebox_override("normal", _central_action_style(_theme_colour("accent_pressed") if _theme_dict().has("accent_pressed") else _theme_colour("accent")))
+		button.add_theme_stylebox_override("hover", _central_action_style(_theme_colour("accent").lightened(0.15)))
+		button.add_theme_stylebox_override("pressed", _central_action_style(_theme_colour("accent").darkened(0.20)))
+		button.add_theme_stylebox_override("focus", _central_action_style(_theme_colour("accent").lightened(0.15)))
+		button.add_theme_stylebox_override("disabled", _central_action_style(_theme_colour("secondary")))
 		for colour_name in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 			button.add_theme_color_override(colour_name, Color.WHITE)
 		for child in button.get_children():
@@ -2207,14 +2270,14 @@ func _style_button(button: Button) -> void:
 			button.move_child(hl, 0)
 	if bool(button.get_meta("stats_tab", false)):
 		# Компактные отступы: 6 вкладок гарантированно в один ряд.
-		var tab_bg2 := Color.html("#1E3F20") if button.button_pressed else Color.html("#EFE9D5")
-		var tab_border2 := Color.html("#D4AF37") if button.button_pressed else _theme_colour("border")
+		var tab_bg2 := _theme_colour("accent") if button.button_pressed else _theme_colour("secondary")
+		var tab_border2 := _theme_colour("accent2") if button.button_pressed else _theme_colour("border")
 		var tab_font2 := _readable_on(tab_bg2)
 		tab_font2.a = 1.0
 		button.add_theme_stylebox_override("normal", _panel_style(tab_bg2, tab_border2, 2 if button.button_pressed else 1, 8, 24.0, 4.0, 5.0, 5.0))
-		button.add_theme_stylebox_override("hover", _panel_style(tab_bg2.lightened(0.08), Color.html("#D9B86C"), 2, 8, 24.0, 4.0, 5.0, 5.0))
-		button.add_theme_stylebox_override("pressed", _panel_style(Color.html("#1E3F20"), Color.html("#D4AF37"), 2, 8, 24.0, 4.0, 5.0, 5.0))
-		button.add_theme_stylebox_override("focus", _panel_style(tab_bg2, Color.html("#D9B86C"), 3, 8, 24.0, 4.0, 5.0, 5.0))
+		button.add_theme_stylebox_override("hover", _panel_style(tab_bg2.lightened(0.08), _theme_colour("accent2"), 2, 8, 24.0, 4.0, 5.0, 5.0))
+		button.add_theme_stylebox_override("pressed", _panel_style(_theme_colour("accent"), _theme_colour("accent2"), 2, 8, 24.0, 4.0, 5.0, 5.0))
+		button.add_theme_stylebox_override("focus", _panel_style(tab_bg2, _theme_colour("accent2"), 3, 8, 24.0, 4.0, 5.0, 5.0))
 		for colour_name2 in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 			button.add_theme_color_override(colour_name2, tab_font2)
 		for child2 in button.get_children():
@@ -2225,11 +2288,11 @@ func _style_button(button: Button) -> void:
 	if bool(button.get_meta("top_tab", false)):
 		# Активный верхний таб подсвечен, но фон/текст/иконка никогда не прозрачны.
 		var tab_bg := _theme_colour("accent") if button.button_pressed else _theme_colour("secondary")
-		var tab_border := Color.html("#D9B86C") if button.button_pressed else _theme_colour("border")
+		var tab_border := _theme_colour("accent2") if button.button_pressed else _theme_colour("border")
 		button.add_theme_stylebox_override("normal", _panel_style(tab_bg, tab_border, 2 if button.button_pressed else 1, 8, margin_left, margin_right, 6.0, 6.0))
-		button.add_theme_stylebox_override("hover", _panel_style(tab_bg.lightened(0.08), Color.html("#D9B86C"), 2, 8, margin_left, margin_right, 6.0, 6.0))
-		button.add_theme_stylebox_override("pressed", _panel_style(_theme_colour("accent"), Color.html("#D9B86C"), 2, 8, margin_left, margin_right, 6.0, 6.0))
-		button.add_theme_stylebox_override("focus", _panel_style(tab_bg, Color.html("#D9B86C"), 2, 8, margin_left, margin_right, 6.0, 6.0))
+		button.add_theme_stylebox_override("hover", _panel_style(tab_bg.lightened(0.08), _theme_colour("accent2"), 2, 8, margin_left, margin_right, 6.0, 6.0))
+		button.add_theme_stylebox_override("pressed", _panel_style(_theme_colour("accent"), _theme_colour("accent2"), 2, 8, margin_left, margin_right, 6.0, 6.0))
+		button.add_theme_stylebox_override("focus", _panel_style(tab_bg, _theme_colour("accent2"), 2, 8, margin_left, margin_right, 6.0, 6.0))
 		var tab_font := _readable_on(tab_bg)
 		tab_font.a = 1.0
 		button.add_theme_stylebox_override("disabled", _panel_style(tab_bg, tab_border, 1, 8, margin_left, margin_right, 6.0, 6.0))
@@ -2439,7 +2502,9 @@ func _apply_theme() -> void:
 	_token_style_keys.clear()
 	if bg_rect == null:
 		return
-	bg_rect.color = Color.html("#121619")
+	bg_rect.color = _theme_colour("bg")
+	if lobby_hub != null and is_instance_valid(lobby_hub) and lobby_hub.has_method("apply_palette"):
+		lobby_hub.call("apply_palette")
 	themed_labels = themed_labels.filter(func(l): return is_instance_valid(l))
 	for label in themed_labels:
 		label.add_theme_color_override("font_color", _theme_colour("bg_text") if bool(label.get_meta("on_bg", false)) and _theme_dict().has("bg_text") else _theme_colour("text"))
@@ -2524,7 +2589,12 @@ func _compute_safe_insets() -> Vector4:
 		clampf((float(safe.position.y) - content_origin.y) / scale, 0.0, 120.0),
 		clampf((content_origin.x + content_size.x - safe_end.x) / scale, 0.0, 160.0),
 		clampf((content_origin.y + content_size.y - safe_end.y) / scale, 0.0, 120.0))
-	# Полноэкранный safe area (десктоп/эмулятор) — отступов нет.
+	# Android: прозрачный статус-бар может дать safe area на весь экран,
+	# но часы/иконки всё равно рисуются поверх — минимальный верхний отступ.
+	if OS.has_feature("android"):
+		insets.y = maxf(insets.y, 30.0)
+		insets.x = maxf(insets.x, 8.0)
+		insets.z = maxf(insets.z, 8.0)
 	if insets.length() < 1.0:
 		return Vector4.ZERO
 	return insets
@@ -3160,14 +3230,14 @@ func _build_ui() -> void:
 	_drag_log = false
 	bg_rect = ColorRect.new()
 	bg_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg_rect.color = Color.html("#121619")  # calm graphite; gradient overlay below
+	bg_rect.color = _theme_colour("bg")
 	var bg_gradient := TextureRect.new()
 	bg_gradient.name = "CalmBackgroundGradient"
 	bg_gradient.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg_gradient.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var grad := Gradient.new()
-	grad.set_color(0, Color.html("#121619"))
-	grad.set_color(1, Color.html("#1B2226"))
+	grad.set_color(0, _theme_colour("bg"))
+	grad.set_color(1, _theme_colour("panel"))
 	var grad_tex := GradientTexture2D.new()
 	grad_tex.gradient = grad
 	grad_tex.fill_from = Vector2(0, 0)
@@ -3804,7 +3874,7 @@ func _build_game() -> void:
 	centre_board_hub = PanelContainer.new()
 	centre_board_hub.name = "CenterBoardHub"
 	centre_board_hub.clip_contents = true
-	centre_board_hub.add_theme_stylebox_override("panel", _panel_style(Color.html("#1E2B2D"), Color.html("#8A7A4A"), 2, 14, 12.0, 12.0, 10.0, 10.0))
+	centre_board_hub.add_theme_stylebox_override("panel", _panel_style(_theme_colour("centre"), _theme_colour("border"), 2, 14, 12.0, 12.0, 10.0, 10.0))
 	centre_board_hub.z_index = 35  # хаб/журнал/предложение выше клеток периметра (z<=25)
 	board_container.add_child(centre_board_hub)  # Control parent: PanelContainer would stretch hub full-board
 	var centre_box := VBoxContainer.new()
@@ -4151,7 +4221,7 @@ func _build_game() -> void:
 	quick_row.visible = true
 	centre_box.add_child(quick_row)
 	var quick_trade := _make_button(_tr("short_trade"), 17, false, "trade", _tr("tip_trade"))
-	quick_trade.set_meta("accent_colour", "#2B5B84")
+	quick_trade.set_meta("accent_colour", "tile_business")
 	_style_button(quick_trade)
 	quick_trade.custom_minimum_size = Vector2(0, 44)
 	quick_trade.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4160,7 +4230,7 @@ func _build_game() -> void:
 	quick_trade.pressed.connect(_open_trade_overlay)
 	quick_row.add_child(quick_trade)
 	var quick_donate := _make_button(_tr("short_donate"), 17, false, "charity", _tr("tip_donate"))
-	quick_donate.set_meta("accent_colour", "#B8532A")
+	quick_donate.set_meta("accent_colour", "tile_penalty")
 	_style_button(quick_donate)
 	quick_donate.custom_minimum_size = Vector2(0, 44)
 	quick_donate.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4181,7 +4251,7 @@ func _build_game() -> void:
 	quick_cards.pressed.connect(_open_cards_overlay)
 	quick_row.add_child(quick_cards)
 	var quick_profession := _make_button(_tr("choose_profession"), 15, false, "professions", _tr("professions_word"))
-	quick_profession.set_meta("accent_colour", "#2D5A43")
+	quick_profession.set_meta("accent_colour", "accent")
 	_style_button(quick_profession)
 	quick_profession.custom_minimum_size = Vector2(0, 44)
 	quick_profession.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4229,7 +4299,7 @@ func _build_game() -> void:
 	centre_card_plate = action_plate.get_parent() as PanelContainer
 	if centre_card_plate != null:
 		centre_card_plate.remove_from_group("themed_plates")
-		centre_card_plate.add_theme_stylebox_override("panel", _skin_style(Color.html("#F4EFE6"), _skin_colour("#B89F6D"), 2, 14, Color(0, 0, 0, 0.45)))
+		centre_card_plate.add_theme_stylebox_override("panel", _skin_style(_theme_colour("tile"), _theme_colour("accent2"), 2, 14, Color(0, 0, 0, 0.45)))
 	action_plate.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	(action_plate.get_parent() as Control).size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	var centre_card_row2 := HBoxContainer.new()
@@ -4247,6 +4317,12 @@ func _build_game() -> void:
 	centre_tile_info_label.add_theme_color_override("font_color", Color.html("#231A10"))
 	themed_labels.erase(centre_tile_info_label)
 	centre_info_box.add_child(centre_tile_info_label)
+	action_warning_label = _make_label("", 16)
+	action_warning_label.add_theme_color_override("font_color", Color("#E05252"))
+	action_warning_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	action_warning_label.clip_text = false
+	action_warning_label.visible = false
+	centre_info_box.add_child(action_warning_label)
 	action_title = _make_label("", 16)
 	action_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	action_title.clip_text = false
@@ -5694,7 +5770,7 @@ func _build_stats_overlay() -> void:
 	for ratio in [0.325, 0.35, 0.325]:
 		if ratio == 0.35:
 			stats_close_button = _make_button(_tr("short_close"), 21, true, "close", _tr("tip_close"))
-			stats_close_button.set_meta("accent_colour", "#1E3F20")
+			stats_close_button.set_meta("accent_colour", "accent")
 			_style_button(stats_close_button)
 			stats_close_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			stats_close_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -6530,7 +6606,7 @@ func _refresh_centre_card(current_id: int) -> void:
 	if action_title != null and str(pending.get("kind", "")) not in ["action", "action_roll"]:
 		var detail_text := _tile_detail_text(tile_index)
 		action_title.text = _bidi(_tile_name(tile_index) + ("\n" + detail_text if detail_text != "" else ""))
-		action_title.add_theme_color_override("font_color", Color.html("#231A10"))
+		action_title.add_theme_color_override("font_color", _theme_colour("text"))
 
 
 func _build_journal_overlay() -> void:
@@ -6678,10 +6754,10 @@ func _chart_bar(value: int, max_value: int, colour: Color, stats_style: bool = f
 	bar.custom_minimum_size = Vector2(300, 24)
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color.html("#E2DCC8") if stats_style else _theme_colour("panel").darkened(0.15)
+	bg.bg_color = _theme_colour("secondary") if stats_style else _theme_colour("panel").darkened(0.15)
 	bg.set_corner_radius_all(8 if stats_style else 6)
 	var fill := StyleBoxFlat.new()
-	fill.bg_color = Color.html("#D99B26") if stats_style else colour
+	fill.bg_color = _theme_colour("accent2") if stats_style else colour
 	fill.set_corner_radius_all(8 if stats_style else 6)
 	bar.add_theme_stylebox_override("background", bg)
 	bar.add_theme_stylebox_override("fill", fill)
@@ -6791,15 +6867,9 @@ func _card_category(card_id: String, def: Dictionary) -> String:
 
 func _card_palette(category: String) -> Dictionary:
 	# Три оттенка одного базового цвета: пастельный фон, насыщенная рамка, тёмная иконка/заголовок.
-	match category:
-		"negative":
-			return {"bg": Color.html("#F6D9D4"), "frame": Color.html("#B23A2E"), "ink": Color.html("#5E1710")}
-		"spiritual":
-			return {"bg": Color.html("#DCEEDD"), "frame": Color.html("#2E7D55"), "ink": Color.html("#123B27")}
-		"business_steel":
-			return {"bg": Color.html("#D9E4EE"), "frame": Color.html("#3D648C"), "ink": Color.html("#17324D")}
-		_:
-			return {"bg": Color.html("#F0E2C4"), "frame": Color.html("#B07D2B"), "ink": Color.html("#4D3410")}
+	var frame := _theme_colour("tile_penalty") if category == "negative" else (_theme_colour("tile_mitzvah") if category == "spiritual" else (_theme_colour("tile_business") if category == "business_steel" else _theme_colour("accent2")))
+	var card_bg := _theme_colour("tile").lerp(frame, 0.18)
+	return {"bg": card_bg, "frame": frame, "ink": _readable_on(card_bg)}
 
 
 func _build_cards_overlay() -> void:
@@ -8246,6 +8316,8 @@ func _apply_board_theme(theme_id: String) -> void:
 
 
 func _skin_colour(hex: String) -> Color:
+	if not hex.begins_with("#"):
+		return _theme_colour(hex)  # palette role, e.g. accent/tile_business
 	# Исторические hex референса — роли палитры board_theme, поэтому смена
 	# темы перекрашивает фон, пергамент, рамки, кнопки и витражное свечение.
 	match hex.to_upper():
@@ -8315,7 +8387,7 @@ func _apply_skin_chrome() -> void:
 	if board_bg != null:
 		board_bg.add_theme_stylebox_override("panel", _skin_style(_skin_colour("#1B201E"), _skin_colour("#7A653A"), 2, 6))
 	if centre_board_hub != null:
-		centre_board_hub.add_theme_stylebox_override("panel", _skin_style(Color.html("#1E2B2D"), Color.html("#8A7A4A"), 2, 14))
+		centre_board_hub.add_theme_stylebox_override("panel", _skin_style(_theme_colour("centre"), _theme_colour("border"), 2, 14))
 	for panel in [action_log_panel, player_info_panel]:
 		if panel != null:
 			panel.add_theme_stylebox_override("panel", _skin_style(_skin_colour("#E8DEC3"), _skin_colour("#B89F6D"), 2, 6))
@@ -8493,7 +8565,7 @@ func _refresh_board() -> void:
 				tile_panels[i].add_theme_stylebox_override("panel", _skin_style(_skin_colour("#E8DEC3"), _skin_colour("#B89F6D"), 2, 6, Color(0, 0, 0, 0.45)))
 				tile_labels[i].add_theme_color_override("font_color", _skin_colour("#231A10"))
 				if i < tile_detail_labels.size():
-					tile_detail_labels[i].add_theme_color_override("font_color", _skin_colour("#5C492E"))
+					tile_detail_labels[i].add_theme_color_override("font_color", _theme_colour("text").lerp(_theme_colour("tile"), 0.35))
 				if i < tile_icons.size():
 					tile_icons[i].set_icon(str(tile.get("icon", "")), colours[0])
 			else:
@@ -8513,7 +8585,7 @@ func _refresh_board() -> void:
 				elif is_active or is_pending_tile or is_current_tile:
 					border = _skin_colour("#D9B86C")
 					width = 3
-				var tile_bg := Color.html("#F4EFE6") if (is_active or is_current_tile or is_pending_tile) else Color.html("#232B30")
+				var tile_bg := _theme_colour("tile").lerp(_theme_colour("accent2"), 0.28) if (is_active or is_current_tile or is_pending_tile) else _theme_colour("tile")
 				var style := _skin_style(tile_bg, border, width, 8, shadow)
 				# Этап 3D-объёма (базовый bevel): фаска, внутренняя/внешняя тень.
 				style.border_width_top = width + 1
@@ -8525,9 +8597,9 @@ func _refresh_board() -> void:
 				if i in corner_indices:
 					style.set_corner_radius_all(12)  # corner medallions, slightly larger
 				tile_panels[i].add_theme_stylebox_override("panel", style)
-				tile_labels[i].add_theme_color_override("font_color", Color.html("#231A10") if (is_active or is_current_tile) else Color.html("#C9D4D8"))
+				tile_labels[i].add_theme_color_override("font_color", _theme_colour("text"))
 				if i < tile_detail_labels.size():
-					tile_detail_labels[i].add_theme_color_override("font_color", _skin_colour("#5C492E"))
+					tile_detail_labels[i].add_theme_color_override("font_color", _theme_colour("text").lerp(_theme_colour("tile"), 0.35))
 				if i < tile_icons.size():
 					tile_icons[i].set_icon(str(tile.get("icon", "")), colours[0] if (is_active or is_current_tile) else colours[1])
 	_layout_board_tiles()
@@ -8952,7 +9024,7 @@ func _make_central_dice_result() -> Button:
 	var result := _make_button("", 15, true, "", _tr("tip_roll"))
 	result.set_meta("square_dice", true)
 	result.set_meta("dice_result", true)
-	result.set_meta("accent_colour", "#2D5A43")
+	result.set_meta("accent_colour", "accent")
 	result.custom_minimum_size = Vector2(104, 104)
 	result.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	result.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -8972,7 +9044,7 @@ func _make_central_dice_result() -> Button:
 	sum_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sum_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	sum_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sum_label.add_theme_color_override("font_color", Color.html("#F5EFE0"))
+	sum_label.add_theme_color_override("font_color", _theme_colour("text"))
 	result.add_child(sum_label)
 	return result
 
@@ -9131,10 +9203,10 @@ func _sync_fixed_action_buttons(states: Dictionary = {}) -> void:
 			continue
 		var state: Array = states.get(choice, [false, _tr("action_" + choice), _tr("tip_long_press")])
 		button.text = _bidi(str(state[1]))
-		_set_fixed_action_button(button, bool(state[0]), str(state[2]))
+		_set_fixed_action_button(button, bool(state[0]), str(state[2]), str(state[3]) if state.size() > 3 else "")
 
 
-func _set_fixed_action_button(button: Button, enabled: bool, tooltip: String) -> void:
+func _set_fixed_action_button(button: Button, enabled: bool, tooltip: String, blocked_reason: String = "") -> void:
 	# Gray out + жёсткая геометрия: кнопка всегда видима, одинаковый
 	# custom_minimum_size и size_flags у всех трёх, равные stretch_ratio —
 	# ширина определяется только рядом, а не текстом/локализацией/состоянием.
@@ -9148,10 +9220,18 @@ func _set_fixed_action_button(button: Button, enabled: bool, tooltip: String) ->
 	button.clip_text = true
 	button.autowrap_mode = TextServer.AUTOWRAP_OFF
 	button.add_theme_font_size_override("font_size", 16)
-	button.modulate = Color.WHITE if enabled else Color(0.42, 0.42, 0.42, 0.55)
+	# Potentially active on this tile but blocked by joy/morality:
+	# reddish warning tint, not gray. Tile-inapplicable stays gray.
+	var resource_blocked := not enabled and blocked_reason in ["joy", "morality"]
+	button.modulate = Color.WHITE if enabled or resource_blocked else Color(0.42, 0.42, 0.42, 0.55)
 	button.mouse_filter = Control.MOUSE_FILTER_STOP
 	button.focus_mode = Control.FOCUS_ALL if enabled else Control.FOCUS_NONE
 	_style_button(button)
+	if resource_blocked:
+		for style_name in ["normal", "disabled", "hover", "pressed", "focus"]:
+			button.add_theme_stylebox_override(style_name, _panel_style(Color("#7A2E2E"), Color("#E05252"), 2, 8))
+		button.add_theme_color_override("font_disabled_color", Color("#FFD7D7"))
+		button.add_theme_color_override("font_color", Color("#FFD7D7"))
 	_set_tooltip(button, tooltip)
 
 
@@ -9163,6 +9243,8 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		return
 	_action_signature = action_sig
 	suppress_themed_register = true
+	if action_warning_label != null:
+		action_warning_label.visible = false
 	action_box.set_meta("dice_result_shown", false)
 	for child in action_box.get_children():
 		child.queue_free()
@@ -9241,18 +9323,22 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		elif not ConceptRules.action_can_work(my_joy):
 			business_tip = _tr("joy_burnout_block")
 		# Тот же постоянный пул кнопок: меняются только текст/enabled/tooltip.
+		var joy_blocked := not ConceptRules.action_can_work(my_joy) and not waiting_roll
 		_sync_fixed_action_buttons({
-			"business": [bool(availability.get("business", false)) and not waiting_roll, _tr("action_business") + " +%s ₪" % business_money, business_tip],
-			"study": [bool(availability.get("study", false)) and not waiting_roll, _tr("action_study") + " +%d" % study_gain, _tr("tip_action_study") % study_gain if ConceptRules.action_can_work(my_joy) else _tr("joy_burnout_block")],
-			"relax": [bool(availability.get("relax", false)) and not waiting_roll, _tr("action_relax") + " +%d" % int(relax_values[1]), relax_tip if bool(availability.get("relax", false)) else _tr("action_pleasure_unavailable_penalty")],
+			"business": [bool(availability.get("business", false)) and not waiting_roll, _tr("action_business") + " +%s ₪" % business_money, business_tip, "joy" if joy_blocked and action_tile_type == "enterprise" else ""],
+			"study": [bool(availability.get("study", false)) and not waiting_roll, _tr("action_study") + " +%d" % study_gain, _tr("tip_action_study") % study_gain if ConceptRules.action_can_work(my_joy) else _tr("joy_burnout_block"), "joy" if joy_blocked else ""],
+			"relax": [bool(availability.get("relax", false)) and not waiting_roll, _tr("action_relax") + " +%d" % int(relax_values[1]), relax_tip if bool(availability.get("relax", false)) else _tr("action_pleasure_unavailable_penalty"), ""],
 		})
+		if action_warning_label != null:
+			action_warning_label.visible = joy_blocked
+			action_warning_label.text = _bidi("⚠ " + _tr("joy_burnout_block")) if joy_blocked else ""
 		action_box.set_meta("dice_result_shown", true)
 		if waiting_roll:
 			var chosen := str(pending.get("choice", "business"))
 			action_title.text = _bidi(_tr("action_roll_title") % [_tr("action_" + chosen), _tile_name(action_tile_index)])
 			var roll_btn := _make_button(_tr("action_roll_button"), 20, true, "dice_pair", _tr("tip_action_roll"))
 			roll_btn.set_meta("square_dice", true)
-			roll_btn.set_meta("accent_colour", "#2D5A43")
+			roll_btn.set_meta("accent_colour", "accent")
 			roll_btn.custom_minimum_size = Vector2(180, 64)
 			roll_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 			_style_button(roll_btn)
@@ -9370,7 +9456,7 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		var buttons: Array = []
 		var roll := _make_button("", 15, true, "dice_pair", _tr("tip_roll"))  # v4.6: иконка без подписи
 		roll.set_meta("square_dice", true)
-		roll.set_meta("accent_colour", "#2D5A43")
+		roll.set_meta("accent_colour", "accent")
 		_style_button(roll)
 		_set_tooltip(roll, _tr("tip_roll"))
 		roll.pressed.connect(_on_roll_pressed)
@@ -16971,7 +17057,7 @@ func _run_bot_self_test() -> void:
 	# v2.0 MAJOR: версия, контрпредложение, интернет-код, озвучка,
 	# золотые иконки, групповая статистика, конфессии везде.
 	var v200_ok := true
-	v200_ok = v200_ok and GAME_VERSION == "4.7.6" and GAME_VERSION_CODE == 51
+	v200_ok = v200_ok and GAME_VERSION == "4.7.7" and GAME_VERSION_CODE == 52
 	v200_ok = v200_ok and _version_compatible("4.7") and _version_compatible("4.7.9") and not _version_compatible("4.6")
 	v200_ok = v200_ok and not _version_compatible("3.0") and not _version_compatible("2.1") and not _version_compatible("4.2") and not _version_compatible("")
 	v200_ok = v200_ok and _parse_host_code("example.ddns.net:7777") == ["example.ddns.net", 7777]
@@ -17055,7 +17141,7 @@ func _run_bot_self_test() -> void:
 	if not ok and not has_meta("bot_test_first_fail"):
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
-	var v300_ok := GAME_VERSION == "4.7.6" and GAME_VERSION_CODE == 51
+	var v300_ok := GAME_VERSION == "4.7.7" and GAME_VERSION_CODE == 52
 	v300_ok = v300_ok and _is_relay_code("ABCD2345") and _is_relay_code("abcd-2345") and not _is_relay_code("ABC234") and not _is_relay_code("192.168.1.20") and not _is_relay_code("host.example:7777")
 	v300_ok = v300_ok and relay_host_button != null and _cfg_int("penalty_tile_max", 0) == 4025 and absf(_cfg_float("business_loss_cap_share_of_33pct", 0.0) - 0.2) < 0.001
 	for tile300 in tiles:
@@ -17139,7 +17225,7 @@ func _run_bot_self_test() -> void:
 	# v4.1 п.3-10: панель, пресеты, пай профессий, журнал, вкладки,
 	# приглашение, ответ вопроса, статистика саб-табами.
 	var v410_ok := true
-	v410_ok = v410_ok and GAME_VERSION == "4.7.6" and GAME_VERSION_CODE == 51
+	v410_ok = v410_ok and GAME_VERSION == "4.7.7" and GAME_VERSION_CODE == 52
 	for preset_id in ["optimistic", "random", "apocalypse"]:
 		v410_ok = v410_ok and not _read_json_dict("res://presets/%s.json" % preset_id).is_empty()
 	_on_preset_selected(1)
@@ -17225,7 +17311,7 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# v4.3 п.3-7: Мудрец/пути/tr_path, layout, ключ комнаты, журнал, YURA.
-	var v430_ok := GAME_VERSION == "4.7.6" and GAME_VERSION_CODE == 51
+	var v430_ok := GAME_VERSION == "4.7.7" and GAME_VERSION_CODE == 52
 	v430_ok = v430_ok and I18n.tr_path("path_place", "judaism", "ru") == "синагога"
 	v430_ok = v430_ok and I18n.tr_path("path_place", "science", "ru").contains("университет")
 	v430_ok = v430_ok and (I18n.tr_path("path_action_button", "science", "en") % 5).contains("Research")
@@ -17311,7 +17397,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v430_ok
 	checks.append("minor_v430_sage_layout_roomkey_logger_dev_yura")
 	# v4.4 Focus in center: TopHUD + CenterBoardHub + RightSidebar.
-	var v440_ok := GAME_VERSION == "4.7.6" and GAME_VERSION_CODE == 51
+	var v440_ok := GAME_VERSION == "4.7.7" and GAME_VERSION_CODE == 52
 	v440_ok = v440_ok and top_hud != null and absf(top_hud.size_flags_stretch_ratio - 0.08) < 0.001
 	v440_ok = v440_ok and centre_board_hub != null and board_panel.is_ancestor_of(centre_board_hub)
 	v440_ok = v440_ok and centre_board_hub.is_ancestor_of(centre_card_header)
@@ -17362,7 +17448,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v441_ok
 	checks.append("patch_v441_square_board_sidebar_fit_session_logger")
 	# v4.5 relay reliability: strict code, invite extraction, masking, timeouts.
-	var v450_ok := GAME_VERSION == "4.7.6" and GAME_VERSION_CODE == 51
+	var v450_ok := GAME_VERSION == "4.7.7" and GAME_VERSION_CODE == 52
 	v450_ok = v450_ok and RelayPeer.is_valid_room_code("ABCD2345") and not RelayPeer.is_valid_room_code("ABCD1234") and not RelayPeer.is_valid_room_code("ABCD234") and not RelayPeer.is_valid_room_code("ABCD23456")
 	v450_ok = v450_ok and _normalize_relay_code("Код комнаты: ABCD2345. Android: https://example.invalid/a.apk") == "ABCD2345"
 	v450_ok = v450_ok and RelayPeer.mask_room_code("ABCD2345") == "AB***45"
@@ -17376,7 +17462,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v450_ok
 	checks.append("minor_v450_relay_reliability")
 	# v4.5.1: одна транзакция события, passive/good_deeds, TTS, UI скриншотов.
-	var v451_ok := GAME_VERSION == "4.7.6" and GAME_VERSION_CODE == 51
+	var v451_ok := GAME_VERSION == "4.7.7" and GAME_VERSION_CODE == 52
 	var src451 := FileAccess.get_file_as_string("res://scripts/main.gd")
 	v451_ok = v451_ok and src451.count("_add_money(payer, -") == 2
 	v451_ok = v451_ok and src451.count("mitzvah" + "_events") == 0
@@ -17525,7 +17611,7 @@ func _run_bot_self_test() -> void:
 	ui_ok = ui_ok and central_probe.custom_minimum_size.x >= 118.0 and central_probe.custom_minimum_size.x <= 190.0 and central_probe.custom_minimum_size.y >= 44.0 and central_probe.custom_minimum_size.y <= 60.0
 	ui_ok = ui_ok and central_probe.size_flags_vertical != Control.SIZE_EXPAND_FILL
 	var central_style := central_probe.get_theme_stylebox("normal") as StyleBoxFlat
-	ui_ok = ui_ok and central_style != null and central_style.bg_color == Color.html("#2D5A43") and central_style.border_color == _board_palette("trim_gold_color")
+	ui_ok = ui_ok and central_style != null and central_style.bg_color == (_theme_colour("accent_pressed") if _theme_dict().has("accent_pressed") else _theme_colour("accent")) and central_style.border_color == _board_palette("trim_gold_color")
 	ui_ok = ui_ok and central_style.get_border_width(SIDE_LEFT) == 2 and central_style.get_corner_radius(CORNER_TOP_LEFT) == 8 and central_style.shadow_size == 4
 	central_probe.queue_free()
 	if not ui_ok: print("BOT_TEST_BLOCK_FAIL central_tile_tabs active=", active_rect, " passive=", passive_rect, " tabs=", top_tab_buttons.size(), " detail15=", tile_detail_labels[15].modulate.a, "/", tile_detail_labels[15].text, " detail25=", tile_detail_labels[25].modulate.a, " z=", tile_panels[15].z_index, "/", tile_panels[25].z_index, "/", token_layer.z_index, " amounts=", _tile_expand_amounts, " central=", central_probe.custom_minimum_size, "/", central_probe.size_flags_vertical, " mid=", mid_amount, " label25=", tile_labels[25].autowrap_mode, "/", tile_labels[25].text_overrun_behavior, " style=", active_tile_style.border_color, "/", active_tile_style.get_border_width(SIDE_LEFT))
