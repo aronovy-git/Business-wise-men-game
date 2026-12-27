@@ -28,8 +28,11 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "5.0.3"
-const GAME_VERSION_CODE := 58
+const GAME_VERSION := "5.0.4"
+const GAME_VERSION_CODE := 59
+const CENTRE_PANEL_LINES := 4  # fixed height of centre info/mini-log panels
+const CENTRE_PANELS_MAX_WIDTH := 600.0
+const CENTRE_PANELS_WIDTH_FRACTION := 0.72  # of the inner board area
 # п.47: адрес маленького файла последней версии (JSON или текст вида
 # "1.24 https://.../wifi-board-game-debug.apk"). Пусто = проверка
 # выключена и игра работает полностью офлайн; родитель при каждой
@@ -343,6 +346,11 @@ var hud_counter_buttons: Array = []  # right counters: collection/upgrades
 var hud_capital_label: Label = null
 var centre_card_plate: PanelContainer = null
 var centre_tile_info_label: Label = null
+var centre_content_box: VBoxContainer = null  # centred panels block, max width capped
+var centre_info_scroll: ScrollContainer = null  # turn/tile info, fixed 4 lines
+var centre_log_panel: PanelContainer = null  # mini-log card, fixed 4 lines
+var centre_log_view: RichTextLabel = null
+var _centre_log_press_pos := Vector2.INF
 var sidebar_journal_label: Label = null
 var sidebar_quick_label: Label = null
 var sidebar_professions_label: Label = null
@@ -2443,6 +2451,32 @@ func _player_colour(colour_index: int) -> Color:
 	return ColorUtils.player_colour(colour_index, theme_name, brightness, contrast)
 
 
+func _centre_four_line_height(font_size: int) -> float:
+	# Exactly CENTRE_PANEL_LINES text lines at this font size.
+	var font := get_theme_default_font()
+	var line_height := font.get_height(font_size) if font != null else float(font_size) * 1.25
+	return ceilf(line_height * float(CENTRE_PANEL_LINES))
+
+
+func _centre_panel_card_style(bg: Color, border: Color) -> StyleBoxFlat:
+	# Centre info/mini-log cards: radius 10, margins 14/10, thin frame.
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg
+	style.border_color = border
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(10)
+	style.corner_detail = 8
+	style.anti_aliasing = true
+	style.shadow_color = Color(0, 0, 0, 0.38)
+	style.shadow_size = 6
+	style.shadow_offset = Vector2(0, 2)
+	style.content_margin_left = 14.0
+	style.content_margin_right = 14.0
+	style.content_margin_top = 10.0
+	style.content_margin_bottom = 10.0
+	return style
+
+
 func _panel_style(bg: Color, border: Color, border_width: int = 1, radius: int = 8, margin_left: float = 14.0, margin_right: float = 14.0, margin_top: float = 7.0, margin_bottom: float = 7.0) -> StyleBoxFlat:
 	var cache_key := "%s|%s|%s|%d|%d|%f|%f|%f|%f" % [theme_name, bg.to_html(true), border.to_html(true), border_width, radius, margin_left, margin_right, margin_top, margin_bottom]
 	if _style_cache.has(cache_key):
@@ -2879,7 +2913,7 @@ func _apply_theme() -> void:
 		if top_hud != null:
 			top_hud.add_theme_stylebox_override("panel", _panel_style(_theme_colour("panel"), _theme_colour("border"), 1, 8))
 		if centre_board_hub != null:
-			centre_board_hub.add_theme_stylebox_override("panel", _panel_style(_theme_colour("centre"), _theme_colour("border"), 1, 8))
+			centre_board_hub.add_theme_stylebox_override("panel", _panel_style(_theme_colour("centre"), _theme_colour("border"), 1, 8, 0.0, 0.0, 0.0, 0.0))
 	if board_bg != null:
 		board_bg.add_theme_stylebox_override("panel", _panel_style(_theme_colour("bg"), _theme_colour("accent"), 2, 6))
 	for overlay in _all_overlays():
@@ -2891,7 +2925,13 @@ func _apply_theme() -> void:
 				panel.add_theme_stylebox_override("panel", _panel_style(panel_bg, _theme_colour("border"), 1 if theme_name == "neo" else 2, _theme_radius(16)))
 	_apply_skin_chrome()
 	if centre_card_plate != null:
-		centre_card_plate.add_theme_stylebox_override("panel", _skin_style(_theme_colour("tile"), _theme_colour("accent2"), 2, 14, Color(0, 0, 0, 0.45)))
+		centre_card_plate.add_theme_stylebox_override("panel", _centre_panel_card_style(_theme_colour("tile"), _theme_colour("accent2")))
+	if centre_log_panel != null:
+		var log_bg := _theme_colour("centre")
+		log_bg.a = 0.85
+		centre_log_panel.add_theme_stylebox_override("panel", _centre_panel_card_style(log_bg, _theme_colour("border")))
+	if centre_log_view != null:
+		centre_log_view.add_theme_color_override("default_color", _theme_colour("text"))
 	if centre_tile_info_label != null:
 		centre_tile_info_label.add_theme_color_override("font_color", _readable_on(_theme_colour("tile")))
 	if action_warning_label != null:
@@ -3434,8 +3474,12 @@ func _layout_board_tiles() -> void:
 		centre_board_hub.offset_right = hub_rect.position.x + hub_rect.size.x
 		centre_board_hub.offset_bottom = hub_rect.position.y + hub_rect.size.y
 		centre_board_hub.custom_minimum_size = Vector2.ZERO
-		if centre_board_hub.get_child_count() > 0:
-			(centre_board_hub.get_child(0) as Control).size = hub_rect.size
+		if centre_content_box != null:
+			# Panels block: 72% of the inner area, never wider than 600px
+			# and never wider than the hub minus the 20px margins.
+			var avail_w := maxf(hub_rect.size.x - 40.0, 0.0)
+			var block_w := minf(minf(hub_rect.size.x * CENTRE_PANELS_WIDTH_FRACTION, CENTRE_PANELS_MAX_WIDTH), avail_w)
+			centre_content_box.custom_minimum_size = Vector2(block_w, 0)
 	var corner_indices := _corner_tile_indices()
 	for i in tile_panels.size():
 		var rect := _tile_rect(i)
@@ -4246,16 +4290,33 @@ func _build_game() -> void:
 	centre_board_hub = PanelContainer.new()
 	centre_board_hub.name = "CenterBoardHub"
 	centre_board_hub.clip_contents = true
-	centre_board_hub.add_theme_stylebox_override("panel", _panel_style(_theme_colour("centre"), _theme_colour("border"), 2, 14, 12.0, 12.0, 10.0, 10.0))
+	centre_board_hub.add_theme_stylebox_override("panel", _panel_style(_theme_colour("centre"), _theme_colour("border"), 2, 14, 0.0, 0.0, 0.0, 0.0))
 	centre_board_hub.z_index = 35  # хаб/журнал/предложение выше клеток периметра (z<=25)
 	board_container.add_child(centre_board_hub)  # Control parent: PanelContainer would stretch hub full-board
+	# Centre panels block: 20px outer margins inside the tile perimeter,
+	# then a CenterContainer so the block (info card, quick row, mini-log)
+	# sits strictly in the middle at max 72% of the inner area / 600px
+	# instead of stretching wall to wall like a sheet.
+	var centre_margin := MarginContainer.new()
+	centre_margin.name = "CentrePanelsMargin"
+	centre_margin.add_theme_constant_override("margin_left", 20)
+	centre_margin.add_theme_constant_override("margin_right", 20)
+	centre_margin.add_theme_constant_override("margin_top", 20)
+	centre_margin.add_theme_constant_override("margin_bottom", 20)
+	centre_margin.clip_contents = true
+	centre_board_hub.add_child(centre_margin)
+	var centre_centre := CenterContainer.new()
+	centre_centre.name = "CentrePanelsCenter"
+	centre_centre.clip_contents = true
+	centre_margin.add_child(centre_centre)
 	var centre_box := VBoxContainer.new()
 	centre_box.name = "CenterBoardHubBox"
-	centre_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	centre_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	centre_box.add_theme_constant_override("separation", 10)
-	centre_box.alignment = BoxContainer.ALIGNMENT_BEGIN
-	centre_board_hub.add_child(centre_box)
+	centre_content_box = centre_box
+	centre_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	centre_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	centre_box.add_theme_constant_override("separation", 11)
+	centre_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	centre_centre.add_child(centre_box)
 	var sidebar_box := VBoxContainer.new()
 	sidebar_box.name = "ActionAndLogBox"
 	sidebar_box.add_theme_constant_override("separation", 5)
@@ -4571,10 +4632,41 @@ func _build_game() -> void:
 	log_line_button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	log_line_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	log_line_button.pressed.connect(_open_journal_overlay)
-	log_line_button.visible = true
+	log_line_button.visible = false  # replaced by the 4-line mini-log card below
 	log_line_button.size_flags_vertical = Control.SIZE_SHRINK_END
-	log_line_button.modulate = Color(1, 1, 1, 0.82)
-	centre_box.add_child(log_line_button)
+	# Mini-log panel: fixed height of exactly 4 text lines, internal
+	# vertical scroll with autoscroll to the latest events; the panel
+	# itself never stretches or shrinks with the text.
+	centre_log_panel = PanelContainer.new()
+	centre_log_panel.name = "CentreLogPanel"
+	centre_log_panel.clip_contents = true
+	centre_log_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	centre_log_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	centre_log_panel.custom_minimum_size = Vector2(0, _centre_four_line_height(15) + 20.0)
+	var centre_log_bg := _theme_colour("centre")
+	centre_log_bg.a = 0.85
+	centre_log_panel.add_theme_stylebox_override("panel", _centre_panel_card_style(centre_log_bg, _theme_colour("border")))
+	centre_log_panel.tooltip_text = _tr("tip_open_journal")
+	centre_box.add_child(centre_log_panel)
+	centre_log_view = RichTextLabel.new()
+	centre_log_view.name = "CentreLogView"
+	centre_log_view.bbcode_enabled = true
+	centre_log_view.fit_content = false
+	centre_log_view.scroll_active = true
+	centre_log_view.scroll_following = true
+	centre_log_view.selection_enabled = false
+	centre_log_view.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	centre_log_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	centre_log_view.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	centre_log_view.custom_minimum_size = Vector2(0, _centre_four_line_height(15))
+	centre_log_view.add_theme_font_size_override("normal_font_size", 15)
+	centre_log_view.add_theme_font_size_override("bold_font_size", 15)
+	centre_log_view.add_theme_color_override("default_color", _theme_colour("text"))
+	centre_log_view.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	centre_log_view.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	_style_wide_scrollbar(centre_log_view.get_v_scroll_bar())
+	centre_log_view.gui_input.connect(_on_centre_log_gui_input)
+	centre_log_panel.add_child(centre_log_view)
 
 	var test_row := HBoxContainer.new()
 	test_row_ref = test_row
@@ -4601,7 +4693,7 @@ func _build_game() -> void:
 	quick_row.add_theme_constant_override("separation", 10)
 	quick_row.visible = true
 	centre_box.add_child(quick_row)
-	var quick_trade := _make_button(_tr("short_trade"), 17, false, "trade", _tr("tip_trade"))
+	var quick_trade := _make_button(_tr("short_trade"), 13, false, "trade", _tr("tip_trade"))
 	quick_trade.set_meta("accent_colour", "tile_business")
 	_style_button(quick_trade)
 	quick_trade.custom_minimum_size = Vector2(0, 44)
@@ -4610,7 +4702,7 @@ func _build_game() -> void:
 	quick_trade.clip_text = true
 	quick_trade.pressed.connect(_open_trade_overlay)
 	quick_row.add_child(quick_trade)
-	var quick_donate := _make_button(_tr("short_donate"), 17, false, "charity", _tr("tip_donate"))
+	var quick_donate := _make_button(_tr("short_donate"), 13, false, "charity", _tr("tip_donate"))
 	quick_donate.set_meta("accent_colour", "tile_penalty")
 	_style_button(quick_donate)
 	quick_donate.custom_minimum_size = Vector2(0, 44)
@@ -4624,14 +4716,14 @@ func _build_game() -> void:
 	quick_row2.add_theme_constant_override("separation", 6)
 	quick_row2.visible = false
 	centre_box.add_child(quick_row2)
-	var quick_cards := _make_button(_tr("short_cards"), 17, false, "briefcase", _tr("tip_cards"))
+	var quick_cards := _make_button(_tr("short_cards"), 12, false, "briefcase", _tr("tip_cards"))
 	quick_cards.custom_minimum_size = Vector2(0, 44)
 	quick_cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	quick_cards.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	quick_cards.clip_text = true
 	quick_cards.pressed.connect(_open_cards_overlay)
 	quick_row.add_child(quick_cards)
-	var quick_profession := _make_button(_tr("choose_profession"), 15, false, "professions", _tr("professions_word"))
+	var quick_profession := _make_button(_tr("professions_word"), 13, false, "professions", _tr("choose_profession"))
 	quick_profession.set_meta("accent_colour", "accent")
 	_style_button(quick_profession)
 	quick_profession.custom_minimum_size = Vector2(0, 44)
@@ -4699,17 +4791,32 @@ func _build_game() -> void:
 	centre_card_plate = action_plate.get_parent() as PanelContainer
 	if centre_card_plate != null:
 		centre_card_plate.remove_from_group("themed_plates")
-		centre_card_plate.add_theme_stylebox_override("panel", _skin_style(_theme_colour("tile"), _theme_colour("accent2"), 2, 14, Color(0, 0, 0, 0.45)))
-	action_plate.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	(action_plate.get_parent() as Control).size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		centre_card_plate.add_theme_stylebox_override("panel", _centre_panel_card_style(_theme_colour("tile"), _theme_colour("accent2")))
+		centre_card_plate.clip_contents = true
+		centre_card_plate.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	action_plate.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var centre_card_row2 := HBoxContainer.new()
 	centre_card_row2.name = "CentreCardRow"
 	centre_card_row2.add_theme_constant_override("separation", 12)
 	action_plate.add_child(centre_card_row2)
+	# Turn/tile info: fixed height of exactly 4 text lines; longer text
+	# scrolls inside instead of stretching the card and jumping the UI.
+	centre_info_scroll = ScrollContainer.new()
+	centre_info_scroll.name = "CentreInfoScroll"
+	centre_info_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	centre_info_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	centre_info_scroll.clip_contents = true
+	centre_info_scroll.custom_minimum_size = Vector2(0, _centre_four_line_height(18))
+	centre_info_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	centre_info_scroll.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_register_touch_scroll(centre_info_scroll)
+	centre_card_row2.add_child(centre_info_scroll)
 	var centre_info_box := VBoxContainer.new()
+	centre_info_box.name = "CentreInfoBox"
 	centre_info_box.add_theme_constant_override("separation", 8)
+	centre_info_box.custom_minimum_size = Vector2(0, 0)
 	centre_info_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	centre_card_row2.add_child(centre_info_box)
+	centre_info_scroll.add_child(centre_info_box)
 	centre_tile_info_label = _make_label("", 18)
 	centre_tile_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	centre_tile_info_label.clip_text = false
@@ -4815,20 +4922,12 @@ func _build_game() -> void:
 	skin_card_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	skin_card_detail.clip_text = true
 	skin_card.add_child(skin_card_detail)
-	# Adaptive board: journal lives in the centre hub; quick rows duplicate
-	# action buttons and stay hidden so the board keeps max screen area.
-	log_line_button.custom_minimum_size = Vector2(0, 30)
 	sidebar_quick_label.visible = false
-	# Centre order: card -> secondary row -> thin journal strip at bottom.
+	# Centre order: info card -> secondary row -> 4-line mini-log card.
+	# The whole block is centred by CenterContainer; no spacers, so the
+	# panels never jump when text or phases change.
 	centre_box.move_child(quick_row, centre_box.get_child_count() - 1)
-	centre_box.move_child(log_line_button, centre_box.get_child_count() - 1)
-	var hub_spacer_top := Control.new()
-	hub_spacer_top.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	centre_box.add_child(hub_spacer_top)
-	centre_box.move_child(hub_spacer_top, 2)
-	var hub_spacer_bottom := Control.new()
-	hub_spacer_bottom.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	centre_box.add_child(hub_spacer_bottom)
+	centre_box.move_child(centre_log_panel, centre_box.get_child_count() - 1)
 	apply_board_layout(board_layout_position)
 	_apply_safe_area()
 
@@ -7186,7 +7285,7 @@ func _refresh_centre_card(current_id: int) -> void:
 		centre_tile_info_label.text = _bidi(_tile_name(tile_index) + price_text)
 	centre_card_label.add_theme_color_override("font_color", _readable_on(_theme_colour("tile")))
 	if centre_card_plate != null:
-		centre_card_plate.add_theme_stylebox_override("panel", _skin_style(_theme_colour("tile"), _theme_colour("accent2"), 2, 14, Color(0, 0, 0, 0.45)))
+		centre_card_plate.add_theme_stylebox_override("panel", _centre_panel_card_style(_theme_colour("tile"), _theme_colour("accent2")))
 	if action_warning_label != null:
 		action_warning_label.add_theme_color_override("font_color", _contrast_safe(Color.html(LogHighlight.COLOUR_LOSS), _theme_colour("tile")))
 	if action_title != null and str(pending.get("kind", "")) not in ["action", "action_roll"]:
@@ -11991,9 +12090,21 @@ func _refresh_log() -> void:
 		for i in range(log_lines.size() - 1, maxi(log_lines.size() - 4, -1), -1):
 			recent.append(_render_log_entry(log_lines[i], language, false).replace("\n", " "))
 		var line_text := _tr("tab_log") + ": " + (" · ".join(recent) if not recent.is_empty() else _tr("log_empty"))
-		# Полный текст переносится по словам внутри центральной кнопки.
 		if log_line_button.text != line_text:
 			log_line_button.text = _bidi(line_text)
+	# Mini-log card: chronological (oldest -> newest) so scroll_following
+	# keeps the latest events pinned at the bottom of the 4-line panel.
+	if centre_log_view != null:
+		var mini_lines: Array[String] = ["[b]" + _bbcode_escape(_tr("tab_log")) + "[/b]"]
+		for i in range(maxi(log_lines.size() - 12, 0), log_lines.size()):
+			mini_lines.append(_render_log_entry(log_lines[i], language, true))
+		if log_lines.is_empty():
+			mini_lines.append(_bbcode_escape(_tr("log_empty")))
+		var mini_text := "\n".join(mini_lines)
+		if centre_log_view.text != mini_text:
+			centre_log_view.layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "he" else Control.LAYOUT_DIRECTION_LTR
+			centre_log_view.text = mini_text
+			call_deferred("_scroll_centre_log_bottom")
 	var max_lap := _log_max_lap()
 	if log_follow_latest:
 		log_page = max_lap
@@ -12041,6 +12152,12 @@ func _refresh_log() -> void:
 		call_deferred("_scroll_log_to_top")
 
 
+func _scroll_centre_log_bottom() -> void:
+	if centre_log_view != null and is_instance_valid(centre_log_view):
+		var bar := centre_log_view.get_v_scroll_bar()
+		bar.value = bar.max_value
+
+
 func _restore_log_scroll(value: float) -> void:
 	if log_view != null and is_instance_valid(log_view) and not log_follow_latest:
 		log_view.get_v_scroll_bar().value = value
@@ -12072,6 +12189,25 @@ func _on_log_page_pressed(delta: int) -> void:
 		log_has_new = false
 	_log_signature = ""
 	_refresh_log()
+
+
+func _on_centre_log_gui_input(event: InputEvent) -> void:
+	# Tap (press+release without drag) opens the full journal; dragging
+	# scrolls the 4-line mini-log instead.
+	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		var mb := event as InputEventMouseButton
+		if mb.pressed:
+			_centre_log_press_pos = mb.position
+		elif _centre_log_press_pos.is_finite() and mb.position.distance_to(_centre_log_press_pos) < 12.0:
+			_centre_log_press_pos = Vector2.INF
+			_open_journal_overlay()
+	elif event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed:
+			_centre_log_press_pos = touch.position
+		elif _centre_log_press_pos.is_finite() and touch.position.distance_to(_centre_log_press_pos) < 12.0:
+			_centre_log_press_pos = Vector2.INF
+			_open_journal_overlay()
 
 
 func _on_log_gui_input(event: InputEvent) -> void:
@@ -16134,7 +16270,7 @@ func _run_bot_self_test() -> void:
 	panel_ok = panel_ok and players_tabs.get_child_count() == 4 and players_box.get_child_count() == 1
 	panel_ok = panel_ok and (not right_sidebar.visible or players_tabs.get_global_rect().position.y < players_scroll.get_global_rect().position.y)
 	panel_ok = panel_ok and main_layout != null and main_layout.get_child_count() == 1 and not right_sidebar.visible
-	panel_ok = panel_ok and log_line_button.is_visible_in_tree()
+	panel_ok = panel_ok and centre_log_panel != null and centre_log_panel.is_visible_in_tree()
 	for tile_i in tiles.size():
 		panel_ok = panel_ok and tile_panels[tile_i].mouse_filter == Control.MOUSE_FILTER_STOP
 	ok = ok and panel_ok
@@ -17249,10 +17385,15 @@ func _run_bot_self_test() -> void:
 	phase = "playing"
 	_log_key("dice_move", [{"player": 1}, 3, {"tile": 21}])
 	_refresh_log()
-	v121_ok = v121_ok and log_line_button != null and log_line_button.visible
-	v121_ok = v121_ok and log_line_button.custom_minimum_size.y <= 160.0
-	v121_ok = v121_ok and log_line_button.text.contains(_tr("tab_log"))
-	v121_ok = v121_ok and not log_line_button.text.contains("\n")
+	v121_ok = v121_ok and centre_log_panel != null and centre_log_panel.visible
+	v121_ok = v121_ok and centre_log_view != null and not centre_log_view.fit_content
+	v121_ok = v121_ok and centre_log_view.scroll_active and centre_log_view.scroll_following
+	v121_ok = v121_ok and absf(centre_log_view.custom_minimum_size.y - _centre_four_line_height(15)) < 1.0
+	v121_ok = v121_ok and absf(centre_log_panel.custom_minimum_size.y - (_centre_four_line_height(15) + 20.0)) < 1.0
+	v121_ok = v121_ok and centre_log_view.text.contains(_tr("tab_log"))
+	v121_ok = v121_ok and centre_info_scroll != null and centre_info_scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED
+	v121_ok = v121_ok and absf(centre_info_scroll.custom_minimum_size.y - _centre_four_line_height(18)) < 1.0
+	v121_ok = v121_ok and centre_content_box != null and centre_content_box.custom_minimum_size.x <= CENTRE_PANELS_MAX_WIDTH + 1.0
 	_open_journal_overlay()
 	v121_ok = v121_ok and journal_overlay.visible and log_view.is_inside_tree()
 	v121_ok = v121_ok and log_page_label.text.contains(str(_log_max_lap()))
@@ -18348,7 +18489,7 @@ func _run_bot_self_test() -> void:
 			v441_ok = v441_ok and tr441.size.x > 20.0 and tr441.size.y > 20.0 and _board_square_rect().encloses(tr441)
 		v441_ok = v441_ok and _board_square_rect().encloses(_centre_panel_rect())
 		v441_ok = v441_ok and _centre_panel_rect().size.x > 100.0 and _centre_panel_rect().size.y > 100.0
-		v441_ok = v441_ok and log_line_button.size.y <= 260.0 and not log_line_button.text.ends_with("…")
+		v441_ok = v441_ok and centre_log_panel.size.y <= 160.0 and centre_log_panel.size.y > 60.0
 		for qb441 in quick_action_buttons:
 			var q441 := qb441 as Button
 			v441_ok = v441_ok and q441.text.strip_edges() != ""
@@ -18359,7 +18500,7 @@ func _run_bot_self_test() -> void:
 	v441_ok = v441_ok and str(_logger().session_log_path()).begins_with("user://logs/game_")
 	v441_ok = v441_ok and str(_logger().get_session_log()).contains("[DEBUG] [TEST] v441 session debug")
 	v441_ok = v441_ok and str(_logger().get_session_log()).contains("version=" + GAME_VERSION)
-	if not v441_ok: print("BOT_TEST_BLOCK_FAIL v441_ok board=",board_w,"x",board_h," side=",board_side," logy=",log_line_button.size.y," loglen=",log_line_button.text.length()," centre=",_centre_panel_rect()," square=",_board_square_rect()," cols=",board_cols,"x",board_rows," quick=",quick_action_buttons.map(func(q): return (q as Button).text)," sess=",_logger().session_log_path()," ver=",str(_logger().get_session_log()).contains("version=" + GAME_VERSION))
+	if not v441_ok: print("BOT_TEST_BLOCK_FAIL v441_ok board=",board_w,"x",board_h," side=",board_side," logy=",centre_log_panel.size.y," loglen=",centre_log_view.text.length()," centre=",_centre_panel_rect()," square=",_board_square_rect()," cols=",board_cols,"x",board_rows," quick=",quick_action_buttons.map(func(q): return (q as Button).text)," sess=",_logger().session_log_path()," ver=",str(_logger().get_session_log()).contains("version=" + GAME_VERSION))
 	ok = ok and v441_ok
 	checks.append("patch_v441_square_board_sidebar_fit_session_logger")
 	# v4.5 relay reliability: strict code, invite extraction, masking, timeouts.
@@ -18730,7 +18871,7 @@ func _run_bot_self_test() -> void:
 		hud_ok = hud_ok and hud_resources_label.mouse_filter == Control.MOUSE_FILTER_IGNORE
 		hud_ok = hud_ok and players_tabs_row.size_flags_horizontal == Control.SIZE_SHRINK_BEGIN and players_tabs_row.custom_minimum_size.x >= 340.0
 		hud_ok = hud_ok and game_box.anchor_right == 1.0 and game_margin.anchor_right == 1.0 and board_container.anchor_right == 1.0
-		hud_ok = hud_ok and log_line_button.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART and not log_line_button.clip_text
+		hud_ok = hud_ok and centre_log_view.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART and not centre_log_view.fit_content
 		popup_overlay.visible = false
 		name_tab.pressed.emit()
 		await get_tree().process_frame
