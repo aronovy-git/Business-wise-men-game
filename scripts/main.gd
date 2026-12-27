@@ -28,8 +28,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "5.0.11"
-const GAME_VERSION_CODE := 66
+const GAME_VERSION := "5.0.12"
+const GAME_VERSION_CODE := 67
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
 # external-config priority at startup. Advisor/log export fall back
@@ -1096,6 +1096,8 @@ func _ready() -> void:
 	_apply_balance_config_to_tiles()
 	layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "he" else Control.LAYOUT_DIRECTION_LTR
 	_build_ui()
+	if not get_viewport().size_changed.is_connected(_apply_safe_area):
+		get_viewport().size_changed.connect(_apply_safe_area)
 	# Speech plugin is lazy: no singleton/init at startup (crash isolation).
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
@@ -1168,6 +1170,7 @@ func _notification(what: int) -> void:
 		_energy_set_fps(1, 0.35)
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_RESUMED:
 		_energy_wake()
+		_apply_safe_area()
 		if test_mode == "" and _config_package_changed():
 			_hot_reload_config_package("focus")
 
@@ -3272,8 +3275,9 @@ func _apply_theme() -> void:
 	themed_edits = themed_edits.filter(func(e): return is_instance_valid(e))
 	for edit in themed_edits:
 		edit.add_theme_stylebox_override("normal", _panel_style(_theme_colour("panel"), _theme_colour("accent"), 1, 8))
-		edit.add_theme_color_override("font_color", _theme_colour("text"))
-		edit.add_theme_color_override("font_placeholder_color", _theme_colour("text").lerp(_theme_colour("panel"), 0.5))
+		edit.add_theme_color_override("font_color", _contrast_safe(_theme_colour("text"), _theme_colour("panel")))
+		edit.add_theme_color_override("font_placeholder_color", _contrast_safe(_theme_colour("text").lerp(_theme_colour("panel"), 0.25), _theme_colour("panel")))
+		edit.add_theme_color_override("caret_color", _theme_colour("accent"))
 	for rich_label in [popup_body, popup_body_bottom, stats_body, donate_preview_label, buy_cost_label]:
 		if rich_label != null:
 			rich_label.add_theme_color_override("default_color", _theme_colour("text"))
@@ -3364,12 +3368,12 @@ func _compute_safe_insets() -> Vector4:
 	# Android: прозрачный статус-бар может дать safe area на весь экран,
 	# но часы/иконки всё равно рисуются поверх — минимальный верхний отступ.
 	if OS.has_feature("android"):
-		insets.y = maxf(insets.y, 30.0)
-		insets.x = maxf(insets.x, 16.0)
+		insets.y = maxf(insets.y, 56.0)
+		insets.x = maxf(insets.x, 24.0)
 		# Right edge: landscape navigation bar / camera cutout often
 		# reports a zero safe-area inset in immersive mode, yet the
 		# system buttons still draw over the right column.
-		insets.z = maxf(insets.z, 48.0)
+		insets.z = maxf(insets.z, 64.0)
 	if insets.length() < 1.0:
 		return Vector4.ZERO
 	return insets

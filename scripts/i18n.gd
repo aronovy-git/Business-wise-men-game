@@ -37,6 +37,7 @@ const STRINGS := {
 	"lobby_cancel_game": ["Отменить игру", "בטל משחק", "Cancel game"],
 	"lobby_start_party": ["НАЧАТЬ ПАРТИЮ", "התחל משחק", "START GAME"],
 	"lobby_available_games": ["Доступные игры в локальной сети", "משחקים זמינים ברשת המקומית", "Available local games"],
+	"lobby_searching_games": ["Поиск комнат в локальной сети…", "מחפשים חדרים ברשת המקומית…", "Searching for rooms on the local network…"],
 	"lobby_no_games": ["Комнаты пока не найдены. Введите IP вручную.", "לא נמצאו חדרים עדיין. הזינו IP ידנית.", "No rooms found yet. Enter an IP manually."],
 	"lobby_join_short": ["Войти", "הצטרף", "Join"],
 	"exit_save_quit": ["Сохранить и выйти", "שמור וצא", "Save and exit"],

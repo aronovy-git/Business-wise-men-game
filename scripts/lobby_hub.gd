@@ -175,10 +175,12 @@ func _icon(kind: String, px: float = 30.0) -> Control:
 	icon.custom_minimum_size = Vector2(px, px)
 	return icon
 
-func _button(text: String, kind: String = "", cta: bool = false, exit_style: bool = false, voice: String = "") -> Button:
+func _button(text: String, kind: String = "", cta: bool = false, exit_style: bool = false, voice: String = "", align_left: bool = false) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.clip_text = true
+	if align_left:
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	b.custom_minimum_size = Vector2(0, 50)
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -200,18 +202,62 @@ func _button(text: String, kind: String = "", cta: bool = false, exit_style: boo
 	if kind != "":
 		var icon := _icon(kind, 28.0)
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		if text == "":
-			icon.set_anchors_preset(Control.PRESET_CENTER)
-			icon.position = Vector2(-14, -14)
+		# Explicit offsets: set_anchors_preset() alone left the icon
+		# rect stretched across the button, so its glyph drew in the
+		# centre over the text instead of strictly left of it.
+		if text == "" and not align_left:
+			icon.anchor_left = 0.5
+			icon.anchor_top = 0.5
+			icon.anchor_right = 0.5
+			icon.anchor_bottom = 0.5
+			icon.offset_left = -14
+			icon.offset_top = -14
+			icon.offset_right = 14
+			icon.offset_bottom = 14
 		else:
-			icon.set_anchors_preset(Control.PRESET_CENTER_LEFT)
-			icon.position = Vector2(10, -14)
+			icon.anchor_left = 0.0
+			icon.anchor_top = 0.5
+			icon.anchor_right = 0.0
+			icon.anchor_bottom = 0.5
+			icon.offset_left = 10
+			icon.offset_top = -14
+			icon.offset_right = 38
+			icon.offset_bottom = 14
 			for style_name in ["normal", "hover", "pressed", "focus", "disabled"]:
 				var sb := b.get_theme_stylebox(style_name).duplicate() as StyleBoxFlat
 				sb.content_margin_left = 44
 				b.add_theme_stylebox_override(style_name, sb)
+		if align_left and text == "":
+			for style_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+				var sb2 := b.get_theme_stylebox(style_name).duplicate() as StyleBoxFlat
+				sb2.content_margin_left = 44
+				b.add_theme_stylebox_override(style_name, sb2)
 		b.add_child(icon)
 	return b
+
+func _line_edit(text: String = "", placeholder: String = "", font_size: int = 18) -> LineEdit:
+	# Lobby fields are not registered in main.themed_edits, so style
+	# them here with explicit high-contrast text/placeholder colours;
+	# otherwise Godot's default grey-on-grey reads as disabled.
+	var edit := LineEdit.new()
+	edit.text = text
+	edit.placeholder_text = placeholder
+	edit.custom_minimum_size = Vector2(0, 50)
+	edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	edit.add_theme_font_size_override("font_size", font_size)
+	var field_bg := pal_bg2
+	var field_text: Color = main.call("_contrast_safe", pal_text, field_bg)
+	var placeholder_colour: Color = main.call("_contrast_safe", pal_muted, field_bg)
+	edit.add_theme_stylebox_override("normal", _style(field_bg, pal_gold_frame2, 1, 9))
+	edit.add_theme_stylebox_override("focus", _style(field_bg, pal_gold, 2, 9))
+	edit.add_theme_stylebox_override("read_only", _style(pal_card, pal_gold_frame, 1, 9))
+	edit.add_theme_color_override("font_color", field_text)
+	edit.add_theme_color_override("font_placeholder_color", placeholder_colour)
+	edit.add_theme_color_override("font_selected_color", main.call("_readable_on", pal_cta))
+	edit.add_theme_color_override("selection_color", pal_cta)
+	edit.add_theme_color_override("caret_color", pal_gold)
+	edit.add_theme_color_override("clear_button_color", field_text)
+	return edit
 
 func _card() -> VBoxContainer:
 	var panel := PanelContainer.new()
@@ -250,8 +296,8 @@ func _build_header() -> Control:
 	header_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header_spacer.custom_minimum_size = Vector2(0, 1)
 	row.add_child(header_spacer)
-	profile_chip = _button("", "profile", false, false, "профиль profile פרופיל")
-	profile_chip.custom_minimum_size = Vector2(340, 52)
+	profile_chip = _button("", "profile", false, false, "профиль profile פרופיל", true)
+	profile_chip.custom_minimum_size = Vector2(180, 52)
 	profile_chip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	profile_chip.size_flags_horizontal = Control.SIZE_SHRINK_END
 	profile_chip.clip_text = true
@@ -292,12 +338,9 @@ func _player_name() -> String:
 func _refresh_profile_chip() -> void:
 	if profile_chip == null:
 		return
-	var role := _tr("archetype_" + str(main.get("my_role")))
-	var confession_keys := ["confession_judaism_desc", "confession_islam_desc", "confession_christianity_desc", "confession_atheism_desc"]
-	var confessions := ["judaism", "islam", "christianity", "science"]
-	var confession_index := maxi(confessions.find(str(main.get("my_confession"))), 0)
-	var profile_name := str(main.call("_my_character_profile_name"))
-	profile_chip.text = "%s · %s · %s · %s" % [_player_name(), profile_name, role, _tr(str(confession_keys[confession_index])).split(" — ")[0]]
+	# Top badge shows only the player name (Yuri, 2026-12-27);
+	# character/role/path stay in the hero column and player card.
+	profile_chip.text = _player_name()
 	profile_chip.tooltip_text = profile_chip.text
 
 
@@ -499,10 +542,7 @@ func _build_home() -> void:
 	create.add_child(_icon("host_wifi", 48.0))
 	create.add_child(_label(_tr("lobby_create_room"), 24))
 	create.add_child(_label(_tr("lobby_create_desc"), 16, pal_muted))
-	room_name_edit = LineEdit.new()
-	room_name_edit.text = _tr("lobby_room_of") % _player_name()
-	room_name_edit.custom_minimum_size = Vector2(0, 50)
-	room_name_edit.add_theme_font_size_override("font_size", 18)
+	room_name_edit = _line_edit(_tr("lobby_room_of") % _player_name())
 	create.add_child(room_name_edit)
 	var spacer2 := Control.new()
 	spacer2.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -517,10 +557,7 @@ func _build_home() -> void:
 	join.add_child(_icon("join_plug", 48.0))
 	join.add_child(_label(_tr("lobby_join_game"), 24))
 	join.add_child(_label(_tr("lobby_join_desc"), 16, pal_muted))
-	join_ip_edit = LineEdit.new()
-	join_ip_edit.placeholder_text = "192.168.1.45"
-	join_ip_edit.custom_minimum_size = Vector2(0, 50)
-	join_ip_edit.add_theme_font_size_override("font_size", 18)
+	join_ip_edit = _line_edit("", "192.168.1.45")
 	join.add_child(join_ip_edit)
 	var spacer3 := Control.new()
 	spacer3.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -556,11 +593,9 @@ func _hero_column() -> VBoxContainer:
 	var col := _card()
 	col.get_meta("panel").size_flags_stretch_ratio = 0.4
 	col.add_child(_label(_tr("lobby_your_hero"), 22))
-	hero_name_edit = LineEdit.new()
-	hero_name_edit.text = _player_name()
+	hero_name_edit = _line_edit(_player_name(), "", 19)
 	hero_name_edit.max_length = 16
 	hero_name_edit.custom_minimum_size = Vector2(0, 52)
-	hero_name_edit.add_theme_font_size_override("font_size", 19)
 	hero_name_edit.text_changed.connect(func(t: String) -> void:
 		var edit: LineEdit = main.get("name_edit")
 		if edit != null:
@@ -598,21 +633,30 @@ func _refresh_role_buttons() -> void:
 		b.add_theme_stylebox_override("normal", _style(pal_active_bg if bool(pair[1]) else pal_card2, pal_gold if bool(pair[1]) else pal_gold_frame, 2 if bool(pair[1]) else 1))
 
 func _accordion() -> VBoxContainer:
+	# Framed spoiler panel pinned to the top of its section; it must
+	# never float in the middle of an otherwise empty LAN area.
+	var panel := PanelContainer.new()
+	panel.name = "NetworkSettingsPanel"
+	panel.add_theme_stylebox_override("panel", _style(pal_card2, pal_gold_frame, 1, 10))
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	panel.clip_contents = true
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
-	var toggle := _button(_tr("lobby_network_extra"), "chevron_down", false, false, "настройки сети network הגדרות רשת")
+	panel.add_child(box)
+	box.set_meta("panel", panel)
+	var toggle := _button(_tr("lobby_network_extra"), "chevron_down", false, false, "настройки сети network הגדרות רשת", true)
+	toggle.name = "NetworkSettingsToggle"
 	toggle.custom_minimum_size = Vector2(0, 46)
+	toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_child(toggle)
 	network_accordion = VBoxContainer.new()
 	network_accordion.visible = false
 	network_accordion.add_theme_constant_override("separation", 6)
-	var port := LineEdit.new()
-	port.text = "7777"
-	port.placeholder_text = _tr("lobby_port")
+	var port := _line_edit("7777", _tr("lobby_port"))
 	network_accordion.add_child(port)
-	var password := LineEdit.new()
+	var password := _line_edit("", _tr("lobby_password"))
 	password.secret = true
-	password.placeholder_text = _tr("lobby_password")
 	network_accordion.add_child(password)
 	box.add_child(network_accordion)
 	toggle.pressed.connect(func() -> void: network_accordion.visible = not network_accordion.visible)
@@ -641,7 +685,8 @@ func _build_hub(host_mode: bool) -> void:
 		participants_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		right.add_child(participants_box)
 		_refresh_participants()
-		right.add_child(_accordion())
+		var host_network := _accordion()
+		right.add_child(host_network.get_meta("panel"))
 		var party_actions := HBoxContainer.new()
 		party_actions.add_theme_constant_override("separation", 10)
 		right.add_child(party_actions)
@@ -658,21 +703,21 @@ func _build_hub(host_mode: bool) -> void:
 		_refresh_cancel_button()
 	else:
 		right.add_child(_label(_tr("lobby_available_games"), 22))
+		var join_network := _accordion()
+		right.add_child(join_network.get_meta("panel"))
 		lan_box = VBoxContainer.new()
+		lan_box.name = "LanGamesBox"
 		lan_box.add_theme_constant_override("separation", 6)
 		lan_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		lan_box.clip_contents = true
 		right.add_child(lan_box)
-		_lan_signature = ""
+		_lan_signature = "__unset__"
 		_refresh_lan()
 		var ip_row := HBoxContainer.new()
 		ip_row.add_theme_constant_override("separation", 8)
-		join_ip_edit = LineEdit.new()
-		join_ip_edit.placeholder_text = "192.168.1.45"
-		join_ip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		join_ip_edit.custom_minimum_size = Vector2(0, 50)
+		join_ip_edit = _line_edit("", "192.168.1.45")
 		ip_row.add_child(join_ip_edit)
 		right.add_child(ip_row)
-		right.add_child(_accordion())
 		var connect := _button(_tr("lobby_connect_upper"), "join_plug", true, false, "подключиться connect התחבר")
 		connect.custom_minimum_size = Vector2(0, 60)
 		connect.pressed.connect(_on_join_card_pressed)
@@ -732,7 +777,22 @@ func _refresh_lan() -> void:
 	for child in lan_box.get_children():
 		child.queue_free()
 	if hosts.is_empty():
-		lan_box.add_child(_label(_tr("lobby_no_games"), 17, pal_muted))
+		var empty_panel := PanelContainer.new()
+		empty_panel.name = "LanSearchingPlaceholder"
+		empty_panel.add_theme_stylebox_override("panel", _style(pal_bg2, pal_gold_frame, 1, 10))
+		empty_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		empty_panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		empty_panel.clip_contents = true
+		var empty_box := VBoxContainer.new()
+		empty_box.add_theme_constant_override("separation", 4)
+		empty_panel.add_child(empty_box)
+		var searching := _label(_tr("lobby_searching_games"), 18, pal_text)
+		searching.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty_box.add_child(searching)
+		var hint := _label(_tr("lobby_no_games"), 15, pal_muted)
+		hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty_box.add_child(hint)
+		lan_box.add_child(empty_panel)
 	for ip in hosts.keys():
 		var info: Dictionary = hosts[ip]
 		var b := _button("%s · %s · %s" % [str(info.get("name", "Host")), str(ip), _tr("lobby_join_short")], "host_wifi", false, false, "войти join הצטרף")
