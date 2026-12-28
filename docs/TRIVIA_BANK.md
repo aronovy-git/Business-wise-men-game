@@ -2,9 +2,15 @@
 
 Single source: `data/trivia_bank.json` in this repo. GitHub Actions
 (`.github/workflows/trivia-bank.yml`, Mondays 03:17 UTC + manual dispatch)
-runs `tools/build_trivia_bank.py`, which fetches Open Trivia DB
-(easy/medium/hard -> Elo 900/1200/1500), decodes HTML entities, assigns
-deterministic IDs and commits the bank if changed.
+runs `tools/build_trivia_bank.py`. The bank is split into four confession
+domains (judaism, islam, christianity, science), seeded with 30 questions
+each (120 total) from the local English pools. Every run preserves the
+existing bank, deduplicates by SHA-256 of the normalized question, tops any
+domain below 30 back up, then adds up to 30 new questions per domain
+(remaining local questions first, then keyword-classified Open Trivia DB
+questions; science also uses its science/computers/maths/gadgets categories).
+Actual additions can be below 30/domain when no new matching source
+questions are available; existing questions are never dropped.
 
 Client: downloads the bank from raw.githubusercontent.com at most once a
 week, caches it in `user://trivia_bank_cache.json`; offline it uses the

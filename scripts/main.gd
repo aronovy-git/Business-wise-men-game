@@ -14111,7 +14111,7 @@ func _add_joy(peer_id: int, delta: int, source: String = "") -> void:
 	var before := int(players[peer_id].get("joy", 0))
 	players[peer_id]["joy"] = ConceptRules.clamp_joy(before + delta)
 	if int(players[peer_id]["joy"]) != before and not sim_fast:
-		_logger().debug("ECONOMY", "player=%d joy: %d -> %d (delta %+d, reason %s)" % [peer_id, before, int(players[peer_id]["joy"]), int(players[peer_id]["joy"]) - before, source])
+		_logger().info("ECONOMY", "player=%d joy: %d -> %d (delta_joy=%+d requested=%+d, reason %s)" % [peer_id, before, int(players[peer_id]["joy"]), int(players[peer_id]["joy"]) - before, delta, source])
 		_log_key("joy_change", [{"player": peer_id}, int(players[peer_id]["joy"]) - before, int(players[peer_id]["joy"])])
 
 
@@ -14742,7 +14742,7 @@ func _host_roll(peer_id: int) -> void:
 		var employer_id := int(players[peer_id].get("employer", 0))
 		var worker_salary := start_bonus  # contract pay is per-tile each turn, not at START
 		_add_money(peer_id, worker_salary, "money_start_in")
-		_add_points(peer_id, -2, "lap_decline")
+		_add_points(peer_id, -1, "lap_decline")
 		_add_joy(peer_id, -2, "lap_decay")
 		if employer_id != 0:
 			_add_joy(peer_id, -3, "contract_burnout")
@@ -15877,7 +15877,7 @@ func _host_answer(peer_id: int, answer_index: int) -> void:
 	var study_gain := int(pending.get("study_gain", 0))
 	var study_joy := int(pending.get("study_joy", 0))
 	var trivia_correct := answer_index == int(question["answer"]) or _mode_active(peer_id)
-	var trivia_wisdom_gain := 1 if trivia_correct else 0
+	var trivia_wisdom_gain := 2 if trivia_correct else 0
 	trivia.record_answer(trivia.elo, trivia_correct, trivia.difficulty_for_elo(trivia.elo), q_confession, trivia_wisdom_gain, q_confession + ":" + str(q_index))
 	trivia_elo = trivia.elo
 	_save_settings()
@@ -15889,7 +15889,7 @@ func _host_answer(peer_id: int, answer_index: int) -> void:
 	var employer_id := int(players[peer_id].get("employer", 0))
 	if answer_index == int(question["answer"]) or _mode_active(peer_id):  # п.50: в режиме всё получается, ответ засчитывается
 		_stat_p(peer_id, "questions_correct", 1)
-		var gain := 1  # Study rebalance: correct answer is exactly +1 wisdom
+		var gain := 2  # 6.0.12: correct Trivia answer is exactly +2 wisdom
 		if _card_active(peer_id, "inspiration"):
 			_consume_card(peer_id, "inspiration")
 			gain = int(round(float(gain) * 1.5))
@@ -16493,6 +16493,8 @@ func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -
 	if not cash_deducted or not shares_deducted:
 		_logger().error("ECONOMY", "player=%d action=donate deduction_failed cash=%d shares=%d" % [peer_id, cash, share_amount])
 		return false
+	if not sim_fast:
+		_logger().info("ECONOMY", "player=%d action=donate debit=%d money=%d->%d shares_debit=%d wisdom_gain=%d joy_delta=+3" % [peer_id, cash, money_before_donate, int(players[peer_id].get("money", 0)), share_amount, points_gain])
 	_add_points(peer_id, points_gain, "donations")
 	_add_joy(peer_id, 3, "mitzvah")  # v0.3 moral joy_gain
 	players[peer_id]["donation_lap_value"] = int(players[peer_id].get("donation_lap_value", 0)) + points_value
@@ -17616,6 +17618,12 @@ func _bot_fallback(actor: int, reason: String) -> bool:
 			_host_trade_response(actor, false, int(offer.get("id", -1)))
 			return _bot_state_signature(actor) != before
 	var kind := str(pending.get("kind", ""))
+	var pending_actor := _pending_actor()
+	if kind != "" and pending_actor != actor and (not players.has(pending_actor) or bool(players[pending_actor].get("left", false))):
+		if not sim_fast:
+			_logger().warn("BOT", "turn_fallback player=%d reason=%s stale_pending=%s stale_actor=%d" % [actor, reason, kind, pending_actor])
+		pending = {}
+		kind = ""
 	if kind != "" and _pending_actor() != actor:
 		return false  # never steal a human/other player's decision
 	if not sim_fast:

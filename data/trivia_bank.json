@@ -1,19 +1,1820 @@
 {
- "generated_at": "seed",
+ "generated_at": "2026-12-28T02:33:10.970926+00:00",
+ "domains": [
+  "judaism",
+  "islam",
+  "christianity",
+  "science"
+ ],
+ "min_per_domain": 30,
+ "add_per_run": 30,
+ "counts": {
+  "judaism": 30,
+  "islam": 30,
+  "christianity": 30,
+  "science": 30
+ },
  "questions": [
   {
-   "id": "seed1",
-   "question": "Which chemical element has atomic number 79?",
+   "id": "01a42ba3a5718330",
+   "question": "What is the Hanukkah lamp called?",
    "answers": [
-    "Silver",
-    "Gold",
-    "Platinum",
-    "Mercury"
+    "A seven-branch menorah",
+    "A nine-branch hanukkiah",
+    "Shabbat candles"
    ],
    "correct": 1,
    "elo": 1200,
    "difficulty": "medium",
-   "category": "science"
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "09a98c88045dbda8",
+   "question": "Who built the ark before the flood?",
+   "answers": [
+    "Noah",
+    "Abraham",
+    "Joseph"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "0ba6115a2dc614b4",
+   "question": "What is the first letter of the Hebrew alphabet?",
+   "answers": [
+    "Bet",
+    "Alef",
+    "Tav"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "38938d95653db0e6",
+   "question": "How many days does Hanukkah last?",
+   "answers": [
+    "Seven",
+    "Eight",
+    "Nine"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "38aca74e8b71f7a7",
+   "question": "What does the word “tzedakah” mean?",
+   "answers": [
+    "Fasting",
+    "Charity and justice",
+    "Prayer"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "40dabd09ed13e152",
+   "question": "How many commandments are on the tablets?",
+   "answers": [
+    "Five",
+    "Ten",
+    "613"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "45b17f0219dcd157",
+   "question": "Who is considered the first patriarch of the Jewish people?",
+   "answers": [
+    "Isaac",
+    "Jacob",
+    "Abraham"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "4821214231d03cba",
+   "question": "Which meat is not kosher?",
+   "answers": [
+    "Beef",
+    "Chicken",
+    "Pork"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "52928e3fb89516d4",
+   "question": "How many letters are in the Hebrew alphabet?",
+   "answers": [
+    "22",
+    "26",
+    "33"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "54070f798efbb47f",
+   "question": "What is built for Sukkot?",
+   "answers": [
+    "A sukkah (booth)",
+    "A bonfire",
+    "A snow fortress"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "5ed246a75395dc71",
+   "question": "Where, according to tradition, did Moses receive the Torah?",
+   "answers": [
+    "On Mount Sinai",
+    "In Jerusalem",
+    "By the Jordan River"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "6940e41ae64f48d9",
+   "question": "On which festival is the Scroll of Esther read?",
+   "answers": [
+    "Purim",
+    "Shavuot",
+    "Hanukkah"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "7575d80e7f6a9b78",
+   "question": "On which day does Shabbat begin?",
+   "answers": [
+    "On Friday at sunset",
+    "On Saturday morning",
+    "On Sunday"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "77a1b997516100a5",
+   "question": "What is maaser?",
+   "answers": [
+    "A tithe — a tenth of income",
+    "Festive bread",
+    "Morning prayer"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "79be2e4a0e18c6ba",
+   "question": "On which festival is the shofar blown?",
+   "answers": [
+    "Rosh Hashanah",
+    "Purim",
+    "Sukkot"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "7f3b2c5c7e249c5f",
+   "question": "What is Yom Kippur?",
+   "answers": [
+    "The day of the giving of the Torah",
+    "The day of atonement and fasting",
+    "The harvest festival"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "807bb700b722906b",
+   "question": "What is the prayer book called?",
+   "answers": [
+    "Siddur",
+    "Tallit",
+    "Kippah"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "8555133f0bef41f7",
+   "question": "What is eaten at Passover instead of bread?",
+   "answers": [
+    "Challah",
+    "Matzah",
+    "Latkes"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "895b6ed9542c2876",
+   "question": "What is remembered at Passover?",
+   "answers": [
+    "The creation of the world",
+    "The Exodus from Egypt",
+    "The Maccabees' victory"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "905b7678a607485e",
+   "question": "What is a tallit?",
+   "answers": [
+    "A prayer shawl with fringes",
+    "A Torah scroll",
+    "A festive table"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "a02b2288e06ed439",
+   "question": "What is “lashon hara”?",
+   "answers": [
+    "Speaking ill of people",
+    "A kind word",
+    "A song"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "a10e685c355df1c1",
+   "question": "What is the bread eaten on Shabbat called?",
+   "answers": [
+    "Matzah",
+    "Challah",
+    "Pita"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "a1a5455a07e33667",
+   "question": "What is kept separate in a kosher kitchen?",
+   "answers": [
+    "Meat and milk",
+    "Hot and cold",
+    "Sweet and salty"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "aef7a14094a37544",
+   "question": "What is celebrated on Shavuot?",
+   "answers": [
+    "The giving of the Torah",
+    "The Exodus from Egypt",
+    "The New Year of the trees"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "b7bf7e17ea45661e",
+   "question": "How many books are in the Torah?",
+   "answers": [
+    "Three",
+    "Five",
+    "Seven",
+    "Ten"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "b84112cf2f85ee1f",
+   "question": "How many people are needed for a minyan?",
+   "answers": [
+    "Five",
+    "Ten",
+    "Twenty"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "bcf5f19e4e336f44",
+   "question": "Who built the First Temple in Jerusalem?",
+   "answers": [
+    "King David",
+    "King Solomon",
+    "Moses"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "bde9dc868d94855e",
+   "question": "What is a mezuzah?",
+   "answers": [
+    "A scroll on the doorpost",
+    "A head covering",
+    "A prayer book"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "fd560fffddfee2bf",
+   "question": "How many tribes did Israel have?",
+   "answers": [
+    "Ten",
+    "Twelve",
+    "Seven"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "ffcd9b76641f8d94",
+   "question": "What is recited over wine on Friday evening?",
+   "answers": [
+    "Havdalah",
+    "Kiddush",
+    "Kaddish"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "judaism",
+   "domain": "judaism",
+   "source": "local"
+  },
+  {
+   "id": "0bb7a4c8208fe2ce",
+   "question": "Which direction do Muslims face in prayer?",
+   "answers": [
+    "Toward the Kaaba in Mecca",
+    "Always east",
+    "Always toward Jerusalem"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "163c30681b590584",
+   "question": "Which festival is celebrated at the end of Ramadan?",
+   "answers": [
+    "Eid al-Fitr",
+    "Eid al-Adha",
+    "The Prophet's Birthday"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "2ab129c77ec45364",
+   "question": "Which meat is forbidden in Islam?",
+   "answers": [
+    "Beef",
+    "Chicken",
+    "Pork"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "2f5cd4825d635277",
+   "question": "How many surahs are there in the Quran?",
+   "answers": [
+    "40",
+    "100",
+    "114"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "37cdff9ea78ea455",
+   "question": "In which language is the Quran written?",
+   "answers": [
+    "Arabic",
+    "Hebrew",
+    "Greek"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "3eae30f202c0ea84",
+   "question": "What is wudu?",
+   "answers": [
+    "A festive meal",
+    "A chant",
+    "Ritual washing before prayer"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "50814dc4e91e0ba0",
+   "question": "Where is the Kaaba?",
+   "answers": [
+    "In Medina",
+    "In Mecca",
+    "In Jerusalem"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "5f6e8b022150bf67",
+   "question": "In which city was the Prophet Muhammad born?",
+   "answers": [
+    "Medina",
+    "Jerusalem",
+    "Mecca"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "6162ba71cba21692",
+   "question": "Who leads communal prayer in a mosque?",
+   "answers": [
+    "Rabbi",
+    "Priest",
+    "Imam"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "645b2111256464e4",
+   "question": "What is the Hijra?",
+   "answers": [
+    "Fasting in Ramadan",
+    "Pilgrimage to Mecca",
+    "Muhammad's migration from Mecca to Medina"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "674248558249fc6c",
+   "question": "How many times a day do Muslims perform the obligatory prayer (Salah)?",
+   "answers": [
+    "Five",
+    "Three",
+    "One"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "6ea15c8e6a27c86d",
+   "question": "What does the pillar of Hajj mean?",
+   "answers": [
+    "Prayer",
+    "Pilgrimage to Mecca",
+    "Charity"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "72db9bc8a108be5c",
+   "question": "Through which prophet, according to Islam, was the Quran revealed?",
+   "answers": [
+    "Muhammad",
+    "Moses",
+    "Abraham"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "7e33ba3307061588",
+   "question": "Ramadan is which month of the Islamic calendar?",
+   "answers": [
+    "The first",
+    "The seventh",
+    "The ninth"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "80c0ba6e03c1c0b2",
+   "question": "What is a house of prayer in Islam called?",
+   "answers": [
+    "Church",
+    "Mosque",
+    "Synagogue"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "88f5b173b9806405",
+   "question": "What is the call to prayer called?",
+   "answers": [
+    "Kiddush",
+    "Adhan",
+    "Sermon"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "88fb27a872821024",
+   "question": "How many Pillars of Islam are there?",
+   "answers": [
+    "Three",
+    "Five",
+    "Seven"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "8e980979536f1345",
+   "question": "What is the Shahada?",
+   "answers": [
+    "Fasting",
+    "Pilgrimage",
+    "Declaration of faith in one God and the Prophet Muhammad"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "8fd00da36a70e515",
+   "question": "What is a chapter of the Quran called?",
+   "answers": [
+    "Ayah",
+    "Surah",
+    "Psalm"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "987819d1fd34a4ed",
+   "question": "Where do Muslims go on the Hajj pilgrimage?",
+   "answers": [
+    "Mecca",
+    "Cairo",
+    "Baghdad"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "9a700c741c61aca5",
+   "question": "What is a hadith?",
+   "answers": [
+    "A report of the Prophet Muhammad's words and deeds",
+    "A chapter of the Quran",
+    "A prayer before a meal"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "ab8a1334cde183ca",
+   "question": "What is Zakat?",
+   "answers": [
+    "Obligatory charity for those in need",
+    "Fasting",
+    "A wedding rite"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "b3e49926f7c09380",
+   "question": "From which event does the Islamic calendar count its years?",
+   "answers": [
+    "The Hijra",
+    "The birth of Muhammad",
+    "The creation of the world"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "b739d155ac8300f8",
+   "question": "What do Muslims do during Ramadan?",
+   "answers": [
+    "Perform the Hajj",
+    "Fast from dawn to sunset",
+    "Celebrate the New Year"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "ceeb28b428eaa1eb",
+   "question": "What does the word \"halal\" mean?",
+   "answers": [
+    "Permitted",
+    "Forbidden",
+    "Festive"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "d78962b1179be311",
+   "question": "What is the mosque tower from which the call to prayer is made called?",
+   "answers": [
+    "Minaret",
+    "Dome",
+    "Altar"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "d979dbb5349a8a60",
+   "question": "Which book is holy in Islam?",
+   "answers": [
+    "The Torah",
+    "The Quran",
+    "The Gospel"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "da990b70c783515f",
+   "question": "Which story is Eid al-Adha linked to?",
+   "answers": [
+    "The Exodus from Egypt",
+    "The birth of Muhammad",
+    "Ibrahim's (Abraham's) willingness to offer a sacrifice"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "df1eb90f55088288",
+   "question": "On which weekday is the main communal prayer (Jumu'ah) held?",
+   "answers": [
+    "Sunday",
+    "Friday",
+    "Saturday"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "f9aec827913b311e",
+   "question": "Which angel, according to Islamic tradition, conveyed the revelation to Muhammad?",
+   "answers": [
+    "Mika'il",
+    "Jibril (Gabriel)",
+    "Israfil"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "islam",
+   "domain": "islam",
+   "source": "local"
+  },
+  {
+   "id": "0c5671bb6ed90796",
+   "question": "Who is in the Holy Trinity in Christian teaching?",
+   "answers": [
+    "The Father, the Son and the Holy Spirit",
+    "Abraham, Isaac and Jacob",
+    "Peter, Paul and John"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "15be9a0b4c76f788",
+   "question": "What is remembered on Good Friday?",
+   "answers": [
+    "The birth of Jesus",
+    "The entry into Jerusalem",
+    "The Crucifixion of Jesus"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "17106b478ab1742d",
+   "question": "Who baptized Jesus?",
+   "answers": [
+    "The Apostle Peter",
+    "John the Baptist",
+    "King Herod"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "185ea068388a3ba0",
+   "question": "In which river was Jesus baptized, according to the Gospels?",
+   "answers": [
+    "The Nile",
+    "The Euphrates",
+    "The Jordan"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "1cd7f942df6c0779",
+   "question": "Where, according to the Gospels, was Jesus born?",
+   "answers": [
+    "Nazareth",
+    "Jerusalem",
+    "Bethlehem"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "3782b58237fc52ee",
+   "question": "What was Mary's husband's name?",
+   "answers": [
+    "Joseph",
+    "Zechariah",
+    "Simeon"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "3e7df6ffdb9efdfc",
+   "question": "What does the parable of the Good Samaritan teach?",
+   "answers": [
+    "To help a neighbor in trouble",
+    "To accumulate wealth",
+    "To avoid strangers"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "44b5214885963f51",
+   "question": "About how long does Lent last?",
+   "answers": [
+    "About forty days",
+    "Seven days",
+    "One day"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "4582874a3dd29296",
+   "question": "Which book is holy for Christians?",
+   "answers": [
+    "The Quran",
+    "The Bible",
+    "The Vedas"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "46aa685ba822a471",
+   "question": "What is a Christian house of prayer called?",
+   "answers": [
+    "Mosque",
+    "Synagogue",
+    "Church"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "4a87ef7c7c8f7a22",
+   "question": "Who do Christians believe Jesus Christ is?",
+   "answers": [
+    "The Son of God and Savior",
+    "Only a moral teacher",
+    "An angel"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "502debf7b3cc6661",
+   "question": "What is the Annunciation?",
+   "answers": [
+    "The news of John's birth",
+    "The news of the Resurrection",
+    "The angel Gabriel's announcement to Mary about Jesus' birth"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "5cbbec1df0f95d79",
+   "question": "Which of these is the author of one of the Gospels?",
+   "answers": [
+    "Moses",
+    "Paul",
+    "Luke"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "73c8d8ae66653df0",
+   "question": "How many Gospels are there in the New Testament?",
+   "answers": [
+    "Four",
+    "Twelve",
+    "One"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "78a5fd39f2c397df",
+   "question": "What is Jesus' last meal with his disciples before the Crucifixion called?",
+   "answers": [
+    "The meal at Zacchaeus's house",
+    "The wedding at Cana",
+    "The Last Supper"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "7ab601e7ffce5ab5",
+   "question": "When, according to Christian tradition, did Jesus rise from the dead?",
+   "answers": [
+    "The same evening",
+    "On the third day",
+    "After forty days"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "88dbb649da354d25",
+   "question": "What was Jesus' mother's name?",
+   "answers": [
+    "Elizabeth",
+    "Mary",
+    "Martha"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "97e3d541b4415fb4",
+   "question": "What are the two main parts of the Christian Bible?",
+   "answers": [
+    "The Torah and the Quran",
+    "The Old Testament and the New Testament",
+    "Only Psalms and Proverbs"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "996919ec07851425",
+   "question": "What is celebrated at Christmas?",
+   "answers": [
+    "The Resurrection of Jesus",
+    "The birth of Jesus",
+    "The baptism of Jesus"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "a30b31afae403390",
+   "question": "How many days after Easter, according to tradition, did Jesus ascend to heaven?",
+   "answers": [
+    "Forty days",
+    "Seven days",
+    "One year"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "add46eb9f200f8b9",
+   "question": "How many closest disciples, the apostles, did Jesus have?",
+   "answers": [
+    "Twelve",
+    "Seven",
+    "Forty"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "bcbb4482f26ce489",
+   "question": "What do believers receive during Communion (the Eucharist)?",
+   "answers": [
+    "Only water",
+    "Dates and milk",
+    "Bread and wine"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "c133b5efe77f0c03",
+   "question": "What is celebrated at Pentecost?",
+   "answers": [
+    "The birth of Mary",
+    "The coming of the Holy Spirit upon the apostles",
+    "The Exodus from Egypt"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "d721e2a5b80d842d",
+   "question": "What is the prayer Jesus taught his disciples, beginning \"Our Father\", called?",
+   "answers": [
+    "A psalm",
+    "The Lord's Prayer",
+    "The adhan"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "d923f054aaa37caa",
+   "question": "What is remembered on Palm Sunday?",
+   "answers": [
+    "The birth of Jesus",
+    "The baptism of Jesus",
+    "Jesus' entry into Jerusalem"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "e3bdfedf6b31ffda",
+   "question": "Who leads worship in a church?",
+   "answers": [
+    "An imam",
+    "A priest or pastor",
+    "A rabbi"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "e9fed7637823fe4c",
+   "question": "What is baptism?",
+   "answers": [
+    "A rite (sacrament) with water",
+    "A festive meal",
+    "A pilgrimage"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "f11d632c70f4339c",
+   "question": "What is the long fast before Easter called?",
+   "answers": [
+    "Ramadan",
+    "Lent",
+    "Advent"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "f86b1bd6eca8ef4f",
+   "question": "What do Christians celebrate at Easter?",
+   "answers": [
+    "The Resurrection of Jesus",
+    "The birth of Jesus",
+    "The creation of the world"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "fa95160fbfdd88da",
+   "question": "Whom does Catholic tradition consider the first pope?",
+   "answers": [
+    "Paul",
+    "John",
+    "Peter"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "christianity",
+   "domain": "christianity",
+   "source": "local"
+  },
+  {
+   "id": "07b5c39527fc4f37",
+   "question": "Which blood cells carry oxygen?",
+   "answers": [
+    "White blood cells",
+    "Red blood cells",
+    "Platelets"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "100e908637e1188b",
+   "question": "What is the approximate speed of light in a vacuum?",
+   "answers": [
+    "30,000 km/s",
+    "300,000 km/s",
+    "3,000,000 km/s"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "1bd890ff5910c981",
+   "question": "What stores hereditary information in cells?",
+   "answers": [
+    "Protein",
+    "Fat",
+    "DNA"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "1c9487dbae11e98e",
+   "question": "Who is considered the inventor of the World Wide Web (WWW)?",
+   "answers": [
+    "Tim Berners-Lee",
+    "Alan Turing",
+    "Charles Babbage"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "1fbef5346cf5e787",
+   "question": "Which particle has a negative electric charge?",
+   "answers": [
+    "A proton",
+    "A neutron",
+    "An electron"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "22d9fab561b78239",
+   "question": "What is Earth's natural satellite?",
+   "answers": [
+    "The Moon",
+    "Mars",
+    "Venus"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "2d6abd529130d79f",
+   "question": "How many digits does the binary number system use?",
+   "answers": [
+    "Ten",
+    "Eight",
+    "Two"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "2ed3334ffc87d0e7",
+   "question": "A solution with a pH below 7 is...",
+   "answers": [
+    "Alkaline",
+    "Neutral",
+    "Acidic"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "33755c21426cc120",
+   "question": "Which of these is a chemical change?",
+   "answers": [
+    "Ice melting",
+    "Water boiling",
+    "Iron rusting"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "39083144c4587c97",
+   "question": "Which scientist is chiefly associated with the theory of evolution by natural selection?",
+   "answers": [
+    "Charles Darwin",
+    "Isaac Newton",
+    "Niels Bohr"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "3b4ebc261de39cb8",
+   "question": "The movement of which plates is linked to most earthquakes?",
+   "answers": [
+    "Ice plates",
+    "Tectonic plates",
+    "Cloud plates"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "3e1954235fb5ee71",
+   "question": "In which of these does sound travel fastest?",
+   "answers": [
+    "Water",
+    "Air",
+    "A vacuum"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "5cdce2742e14e97c",
+   "question": "At what temperature does water boil at sea level?",
+   "answers": [
+    "90 °C",
+    "100 °C",
+    "120 °C"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "610997e48b32e31c",
+   "question": "What does a vaccine do?",
+   "answers": [
+    "Kills all bacteria in the body",
+    "Trains the immune system to recognize a pathogen",
+    "Replaces the blood"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "6cd06543e51f1079",
+   "question": "Which force pulls objects toward Earth?",
+   "answers": [
+    "Magnetism",
+    "Gravity",
+    "Friction"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "76cf2dc35a461200",
+   "question": "What is the chemical symbol for gold?",
+   "answers": [
+    "Ag",
+    "Au",
+    "Fe"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "7795c480f0766d26",
+   "question": "Which gas is a greenhouse gas?",
+   "answers": [
+    "Carbon dioxide",
+    "Oxygen",
+    "Nitrogen"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "85d240add6d53208",
+   "question": "Which star is closest to Earth?",
+   "answers": [
+    "The North Star",
+    "Sirius",
+    "The Sun"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "914446004a6f1fba",
+   "question": "Which element is the most abundant in the Universe?",
+   "answers": [
+    "Oxygen",
+    "Carbon",
+    "Hydrogen"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "9708583a4685e7bb",
+   "question": "Which planet is the largest in the Solar System?",
+   "answers": [
+    "Jupiter",
+    "Saturn",
+    "Neptune"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "984c3b0ea9d21e86",
+   "question": "What is the chemical formula for water?",
+   "answers": [
+    "H2O",
+    "CO2",
+    "O2"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "9de47977be97deff",
+   "question": "How many chromosomes are usually in human body cells?",
+   "answers": [
+    "23",
+    "46",
+    "92"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "ac8ea6fc0dd4c078",
+   "question": "In which units is force measured in the SI system?",
+   "answers": [
+    "Watts",
+    "Newtons",
+    "Volts"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "b0114ef24f1ca20d",
+   "question": "Which gas do plants absorb for photosynthesis?",
+   "answers": [
+    "Oxygen",
+    "Nitrogen",
+    "Carbon dioxide"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "c12fda9bc15b451f",
+   "question": "Which organ pumps blood around the body?",
+   "answers": [
+    "The liver",
+    "A lung",
+    "The heart"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "c89d0f734cf77752",
+   "question": "Which gas is released during photosynthesis?",
+   "answers": [
+    "Oxygen",
+    "Carbon dioxide",
+    "Hydrogen"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "ce0f97255af02f13",
+   "question": "Which planet is closest to the Sun?",
+   "answers": [
+    "Venus",
+    "Earth",
+    "Mercury"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "ee4fe445c99c6e50",
+   "question": "Against which infections do antibiotics work?",
+   "answers": [
+    "Viral infections",
+    "Fungal infections only",
+    "Bacterial infections"
+   ],
+   "correct": 2,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "f8f4581d3c466c37",
+   "question": "Which part of a cell produces most of its energy?",
+   "answers": [
+    "The mitochondrion",
+    "The nucleus",
+    "The cell wall"
+   ],
+   "correct": 0,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
+  },
+  {
+   "id": "fb0aacf947a1f8da",
+   "question": "What is Earth's outer solid layer called?",
+   "answers": [
+    "The mantle",
+    "The crust",
+    "The core"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science",
+   "domain": "science",
+   "source": "local"
   }
  ]
 }

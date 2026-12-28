@@ -6,7 +6,7 @@ extends RefCounted
 # No proxy/endpoint code. Offline: cached bank, then local fallback.
 const DEFAULT_ELO := 1200
 const K_FACTOR := 32.0
-const MAX_BUFFER := 50
+const MAX_BUFFER := 500
 const BANK_URL := "https://raw.githubusercontent.com/aronovy-git/Business-wise-men-game/main/data/trivia_bank.json"
 const BANK_REFRESH_SECONDS := 7 * 24 * 3600
 const NEW_SHARE := 0.75  # 75% new / 25% history review
