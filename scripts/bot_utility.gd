@@ -22,8 +22,15 @@ static func action_availability(tile_type: String, joy: int, money: int = 999999
 			return {"business": false, "study": can_study, "relax": can_relax}
 
 
-static func available_choice(joy: int, tile_type: String, preferred: String, money: int = 999999999, study_allowed: bool = true) -> String:
+static func available_choice(joy: int, tile_type: String, preferred: String, money: int = 999999999, study_allowed: bool = true, bot_risky_guard: bool = false) -> String:
 	var availability := action_availability(tile_type, joy, money, study_allowed)
+	if bot_risky_guard:
+		# Bots never take a paid/risky action that can put them below 0:
+		# Business worst roll is -6,900; paid Relax costs 14,400.
+		if money < 6900:
+			availability["business"] = false
+		if money < 14400:
+			availability["relax"] = false
 	if bool(availability.get(preferred, false)):
 		return preferred
 	# Burnout (joy <= 0) is the historical soft-lock: Business/Study
@@ -44,7 +51,7 @@ static func post_landing_choice(joy: int, tile_type: String, money: int = 999999
 		preferred = "relax"
 	elif tile_type == "enterprise":
 		preferred = "business"
-	return available_choice(joy, tile_type, preferred, money, study_allowed)
+	return available_choice(joy, tile_type, preferred, money, study_allowed, true)
 
 
 static func fallback_kind(pending_kind: String) -> String:

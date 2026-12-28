@@ -7,6 +7,15 @@ extends Node
 enum LogLevel { DEBUG = 0, INFO = 1, WARNING = 2, ERROR = 3 }
 
 const MAX_ENTRIES := 1500
+const REGULAR_RING_MAX := 100
+var developer_mode := false
+func set_developer_mode(v: bool) -> void:
+	developer_mode = v
+	_trim_buffers()
+func _trim_buffers() -> void:
+	var cap := MAX_ENTRIES if developer_mode else REGULAR_RING_MAX
+	while entries.size() > cap: entries.pop_front()
+	while _session_lines.size() > (SESSION_BUFFER_MAX if developer_mode else REGULAR_RING_MAX + 1): _session_lines.remove_at(1)
 const SESSION_LOG_DIR := "user://logs"
 const MAX_SESSION_LOGS := 10
 const SESSION_BUFFER_MAX := 1500
@@ -118,12 +127,10 @@ func _add(level: int, message: String, tag: String) -> void:
 		"tag": tag,
 		"message": message,
 	})
-	while entries.size() > MAX_ENTRIES:
-		entries.pop_front()
+	_trim_buffers()
 	var line := "[%s] [%s] [%s] %s" % [stamp, LEVEL_NAMES[level], tag, message]
 	_session_lines.append(line)
-	while _session_lines.size() > SESSION_BUFFER_MAX:
-		_session_lines.remove_at(1)  # keep header with version/session
+	_trim_buffers()
 	if _session_file != null:
 		_session_file.store_line(line)
 		_session_file.flush()
