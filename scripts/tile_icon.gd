@@ -182,7 +182,7 @@ func _draw() -> void:
 	if size.x <= 0.0 or size.y <= 0.0:
 		return
 	# Эталонный набор: кастомные SVG с двойным контуром и золотым градиентом.
-	if icon_kind in ["close", "prev", "next"]:
+	if icon_kind in ["close", "prev", "next", "joy"]:
 		_svg_cache[icon_kind] = null
 	elif not _svg_cache.has(icon_kind):
 		var path := "res://assets/ui_ref/%s.svg" % icon_kind
@@ -356,6 +356,12 @@ func _draw() -> void:
 			_line(Vector2(1.6, 8.8), Vector2(1.6, 1.6))
 			_poly([Vector2(2.2, 7.2), Vector2(4.2, 5.0), Vector2(5.8, 6.0), Vector2(8.4, 2.6)])
 			_poly([Vector2(6.6, 2.6), Vector2(8.6, 2.4), Vector2(8.4, 4.4)], true)
+		"joy":
+			# Readable vector emblem: halo + heart, no emoji font needed.
+			_halo(Vector2(5, 1.45), 1.55)
+			_heart(Vector2(5, 5.25), 1.55, Color(0.85, 0.16, 0.20))
+			_circle(Vector2(3.9, 4.35), 0.28, true)
+			_circle(Vector2(6.1, 4.35), 0.28, true)
 		"points":
 			_halo(Vector2(5, 1.35), 1.45)
 			_poly_c([Vector2(5, 2.5), Vector2(6.0, 4.9), Vector2(8.6, 5.1), Vector2(6.6, 6.7), Vector2(7.3, 9.2), Vector2(5, 7.8), Vector2(2.7, 9.2), Vector2(3.4, 6.7), Vector2(1.4, 5.1), Vector2(4.0, 4.9)], _gold())

@@ -1,5 +1,7 @@
 class_name ConceptRules
 extends RefCounted
+const BotUtility := preload("res://scripts/bot_utility.gd")
+const RulesFacade := preload("res://scripts/rules_facade.gd")
 
 ## Annual economy (2026-12-27): one lap = one year. Base START
 ## salary is deliberately reduced to 55 000 ₪/lap so business,
@@ -10,7 +12,7 @@ const MAX_WISDOM := 60
 const WISDOM_TARGET_PER_LAP := 6.0
 const BANKRUPTCY_BASE_CHANCE := 0.15
 const BANKRUPTCY_NO_ASSET_FINE := 18000
-const SPIRITUAL_NEGATIVE_CHANCE := 0.25
+const SPIRITUAL_NEGATIVE_CHANCE := 0.18
 const SPIRITUAL_NEGATIVE_DONATION := 12000
 const JOY_MIN := -50
 const JOY_MAX := 100
@@ -38,7 +40,7 @@ static func bankruptcy_saved(wisdom: int, roll: int) -> bool:
 	return shield_blocks(clampi(wisdom, 0, MAX_WISDOM), roll)
 
 static func clamp_joy(value: int) -> int:
-	return clampi(value, JOY_MIN, JOY_MAX)
+	return RulesFacade.clamp_joy(value)
 
 static func joy_block_reason(joy: int, tile_index: int) -> String:
 	if joy >= 0:
@@ -58,8 +60,27 @@ static func joy_business_coeff(joy: int) -> float:
 	return 1.0
 
 
-static func final_score(capital: int, morality: int, joy: int) -> float:
+static func victory_index(capital: int, morality: int, joy: int) -> float:
+	# Single Victory Index everywhere: capital/12000 + wisdom*2.2 + joy*1.2.
 	return float(capital) / 12000.0 + float(morality) * 2.2 + float(joy) * 1.2
+
+
+static func final_score(capital: int, morality: int, joy: int) -> float:
+	return victory_index(capital, morality, joy)
+
+
+static func demand_rotation(lap: int) -> Dictionary:
+	# Deterministic yearly rotation: one category is favoured (+25%),
+	# the opposite is cooled (-15%); all clients/host derive the same lap.
+	var order := ["daily", "services", "production", "education", "luxury", "municipal"]
+	var hot: String = str(order[posmod(maxi(lap, 1) - 1, order.size())])
+	var cold: String = str(order[posmod(maxi(lap, 1) + 2, order.size())])
+	var out := {}
+	for category in order:
+		out[category] = 1.25 if category == hot else (0.85 if category == cold else 1.0)
+	out["hot"] = hot
+	out["cold"] = cold
+	return out
 
 static func shield_threshold(morality: int) -> int:
 	if morality >= 50:
@@ -86,6 +107,16 @@ static func format_money(amount: int, symbol: String = "₪") -> String:
 		digits = digits.left(digits.length() - 3)
 	return sign + digits + out + " " + symbol
 
+
+static func format_display_money(amount_ils: int, currency: String, rate: float) -> String:
+	# Internal economy is always ILS; display conversion is rounded only
+	# for presentation (USD to 1, RUB to 10, ILS exact) and never stored.
+	if currency == "USD":
+		return format_money(int(round(float(amount_ils) * maxf(rate, 0.0))), "$")
+	if currency == "RUB":
+		return format_money(int(round(float(amount_ils) * maxf(rate, 0.0) / 10.0)) * 10, "₽")
+	return format_money(amount_ils, "₪")
+
 ## 1d6 + three post-landing choices (2026-12-26).
 const ACTION_BUSINESS_MONEY := 13800
 const ACTION_BUSINESS_TILE_BONUS := 6900
@@ -99,7 +130,7 @@ const ACTION_RELAX_FREE_JOY := 8
 # Manual business/pleasure roll on enterprise tiles: 4-6 success, 1-3 failure.
 const ACTION_ROLL_SUCCESS_MIN := 4
 const ACTION_BUSINESS_FAIL_MONEY := -6900
-const ACTION_BUSINESS_SUCCESS_JOY := 6
+const ACTION_BUSINESS_SUCCESS_JOY := 0  # material joy is proportional via Joy/RulesFacade
 const ACTION_BUSINESS_FAIL_JOY := -3
 const ACTION_PLEASURE_SUCCESS_BONUS := 6900
 const ACTION_PLEASURE_FAIL_JOY := -2
@@ -126,23 +157,20 @@ static func tile_donation_bonus(tile_id: int) -> int:
 	return 1 if tile_id in DONATION_BONUS_TILE_IDS else 0
 
 static func action_relax(money: int) -> Array:
-	# [cost, joy_gain]; free basic rest prevents a soft-lock.
+	# [cost, joy_gain].  Paid rest requires money >= cost; a positive
+	# balance below cost gets budget/free rest, but money <= 0 gets no
+	# positive joy (availability also blocks the button/host choice).
+	if money <= 0:
+		return [0, 0]
 	return [ACTION_RELAX_COST, ACTION_RELAX_JOY] if money >= ACTION_RELAX_COST else [0, ACTION_RELAX_FREE_JOY]
 
 
-static func action_availability(tile_type: String, joy: int) -> Dictionary:
+static func action_availability(tile_type: String, joy: int, money: int = 999999999, study_allowed: bool = true) -> Dictionary:
 	# Fixed Business / Study / Pleasure frame. Unavailable buttons stay
 	# visible in the UI and are grayed out; this is the host-side truth.
-	var can_work := action_can_work(joy)
-	match tile_type:
-		"enterprise":
-			return {"business": can_work, "study": can_work, "relax": true}
-		"loss":
-			# Mandatory penalty was already resolved before this choice.
-			return {"business": false, "study": can_work, "relax": false}
-		_:
-			# Mitzvah/start and other moral/spiritual tiles.
-			return {"business": false, "study": can_work, "relax": true}
+	# BotUtility owns the same table so bots cannot choose a blocked
+	# action and soft-lock the turn (joy <= 0 regression).
+	return BotUtility.action_availability(tile_type, joy, money, study_allowed)
 
 static func action_roll_success(roll: int) -> bool:
 	return roll >= ACTION_ROLL_SUCCESS_MIN and roll <= 6
@@ -153,9 +181,11 @@ static func action_roll_outcome(choice: String, roll: int, money: int, tile_type
 	if choice == "business":
 		if success:
 			return [action_business_money(tile_type, tile_id), 0, ACTION_BUSINESS_SUCCESS_JOY, true]
-		return [ACTION_BUSINESS_FAIL_MONEY, 0, ACTION_BUSINESS_FAIL_JOY, false]
+		return [ACTION_BUSINESS_FAIL_MONEY, -1, ACTION_BUSINESS_FAIL_JOY, false]
 	# Pleasure on an enterprise: paid rest plus a business dividend on
 	# success; on failure the rest cost remains and joy drops by 2.
+	if money <= 0:
+		return [0, 0, 0, success]
 	var relax := action_relax(money)
 	var cost := int(relax[0])
 	if cost == 0:
