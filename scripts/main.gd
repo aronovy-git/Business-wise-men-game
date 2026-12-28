@@ -34,8 +34,8 @@ const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
 const TriviaManagerScript := preload("res://scripts/trivia_manager.gd")
-const GAME_VERSION := "6.0.10"
-const GAME_VERSION_CODE := 82
+const GAME_VERSION := "6.0.11"
+const GAME_VERSION_CODE := 83
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
 # external-config priority at startup. Log export still copies the
@@ -313,6 +313,16 @@ var my_profile_index: int = 0
 var profile_manual: bool = false
 var npc_background_count: int = 24  # invisible NPCs: demand + services, calculations only
 var npc_round_snapshots: Dictionary = {}  # lap -> synchronized turnover/revenues/rotation
+var municipality_fund: int = 0
+var business_cash: Dictionary = {}  # enterprise tile -> operating cash
+var business_payroll_debt: Dictionary = {}  # tile -> {worker: amount}
+var business_unprofitable_laps: Dictionary = {}
+var npc_buyer_pool: int = 0
+var inflation_rate: float = 0.01
+var macro_bankruptcies: int = 0
+var macro_initial_supply: int = 0
+var macro_inflated_lap: int = 0
+var macro_logged_lap: int = 0
 var display_currency: String = "ILS"  # display only; internal economy stays ILS
 var currency_rates: Dictionary = {"USD": 0.27, "RUB": 25.0}
 var currency_rate_source: String = "fallback"
@@ -2183,6 +2193,147 @@ func _npc_avg_weight() -> float:
 	return 1.0
 
 
+
+func _business_cash_of(tile_index: int) -> int:
+	return int(business_cash.get(str(tile_index), 0))
+
+
+func _business_cash_add(tile_index: int, delta: int) -> void:
+	if tile_index >= 0:
+		business_cash[str(tile_index)] = _business_cash_of(tile_index) + delta
+
+
+func _total_money_supply() -> int:
+	var total := municipality_fund + npc_buyer_pool
+	for pid_variant in player_order:
+		total += int(players.get(int(pid_variant), {}).get("money", 0))
+	for key in business_cash.keys():
+		total += int(business_cash[key])
+	return total
+
+
+func _macro_init() -> void:
+	inflation_rate = clampf(_cfg_float("inflation_rate", 0.01), 0.0, 0.01)
+	municipality_fund = _cfg_int("municipality_fund_initial", 1000000)
+	business_cash.clear()
+	business_payroll_debt.clear()
+	business_unprofitable_laps.clear()
+	for i in tiles.size():
+		if str(tiles[i].get("type", "")) == "enterprise":
+			business_cash[str(i)] = int(round(float(_enterprise_value(i)) * 0.10))
+	npc_buyer_pool = maxi(_npc_count(), 1) * ConceptRules.BASE_SALARY * 4
+	macro_bankruptcies = 0
+	macro_inflated_lap = 0
+	macro_logged_lap = 0
+	macro_initial_supply = _total_money_supply()
+	if not sim_fast:
+		_logger().info("MACRO", "init total_supply=%d municipality_fund=%d npc_pool=%d inflation_rate=%.4f" % [macro_initial_supply, municipality_fund, npc_buyer_pool, inflation_rate])
+
+
+func _macro_log(lap: int) -> void:
+	if lap <= macro_logged_lap:
+		return
+	macro_logged_lap = lap
+	var supply := _total_money_supply()
+	var inflation_pct := 0.0
+	if macro_initial_supply > 0:
+		inflation_pct = 100.0 * float(supply - macro_initial_supply) / float(macro_initial_supply)
+	if not sim_fast:
+		_logger().info("MACRO", "lap=%d total_supply=%d inflation_pct=%.3f municipality_fund=%d bankruptcies=%d npc_pool=%d" % [lap, supply, inflation_pct, municipality_fund, macro_bankruptcies, npc_buyer_pool])
+
+
+func _macro_inflate_round(lap: int) -> void:
+	if lap <= macro_inflated_lap:
+		return
+	macro_inflated_lap = lap
+	var injection := int(round(float(maxi(_total_money_supply(), 0)) * inflation_rate))
+	npc_buyer_pool += injection
+	if not sim_fast:
+		_logger().info("MACRO", "inflation lap=%d rate=%.4f injection=%d npc_pool=%d total_supply=%d" % [lap, inflation_rate, injection, npc_buyer_pool, _total_money_supply()])
+
+
+func _macro_business_debit(tile_index: int, amount: int) -> int:
+	# Pay from operating cash; municipality sanitation covers a shortfall
+	# by transferring its own money into the business (no emission).
+	if amount <= 0 or tile_index < 0:
+		return 0
+	var shortfall := maxi(amount - _business_cash_of(tile_index), 0)
+	if shortfall > 0:
+		var grant := mini(shortfall, maxi(municipality_fund, 0))
+		municipality_fund -= grant
+		_business_cash_add(tile_index, grant)
+	var paid := mini(amount, maxi(_business_cash_of(tile_index), 0))
+	_business_cash_add(tile_index, -paid)
+	return paid
+
+
+func _macro_business_to_municipality(tile_index: int, amount: int) -> void:
+	var paid := _macro_business_debit(tile_index, amount)
+	municipality_fund += paid
+	if paid < amount:
+		municipality_fund -= amount - paid  # clearing overdraft, repaid by later penalties
+
+
+func _employer_business_tile(employer_id: int) -> int:
+	var best := -1
+	var best_value := -1
+	for i in tiles.size():
+		if str(tiles[i].get("type", "")) != "enterprise":
+			continue
+		var value := _share_money_value(i, _shares_of(employer_id, i)) if employer_id > 0 else _enterprise_value(i)
+		if employer_id <= 0 and str(tiles[i].get("id", "")) == "bank":
+			return i
+		if value > best_value:
+			best_value = value
+			best = i
+	return best
+
+
+func _macro_bankrupt_business(tile_index: int) -> bool:
+	var debts: Dictionary = business_payroll_debt.get(str(tile_index), {})
+	var total_debt := 0
+	for worker_key in debts.keys():
+		total_debt += int(debts[worker_key])
+	if total_debt <= 0:
+		return false
+	for pid_variant in player_order:
+		_set_shares(int(pid_variant), tile_index, 0)
+	for worker_key in debts.keys():
+		var worker := int(worker_key)
+		var owed := int(debts[worker_key])
+		var paid := mini(owed, maxi(municipality_fund, 0))
+		municipality_fund -= paid
+		if paid > 0 and players.has(worker):
+			_add_money(worker, paid, "money_contract_salary_in")
+	var grant := mini(int(round(float(_enterprise_value(tile_index)) * 0.05)), maxi(municipality_fund, 0))
+	municipality_fund -= grant
+	business_cash[str(tile_index)] = grant
+	business_payroll_debt.erase(str(tile_index))
+	business_unprofitable_laps[str(tile_index)] = 0
+	macro_bankruptcies += 1
+	if not sim_fast:
+		_logger().info("MACRO", "business_bankruptcy tile=%d payroll_debt=%d municipality_fund=%d sanitation=%d" % [tile_index, total_debt, municipality_fund, grant])
+	_log_key("business_bankruptcy", [{"tile": tile_index}, total_debt])
+	return true
+
+
+func _macro_business_round_check(lap: int) -> void:
+	for i in tiles.size():
+		if str(tiles[i].get("type", "")) != "enterprise":
+			continue
+		var debts: Dictionary = business_payroll_debt.get(str(i), {})
+		var total_debt := 0
+		for worker_key in debts.keys():
+			total_debt += int(debts[worker_key])
+		if total_debt > 0:
+			business_unprofitable_laps[str(i)] = int(business_unprofitable_laps.get(str(i), 0)) + 1
+			if int(business_unprofitable_laps[str(i)]) >= 2 or total_debt > int(round(float(_enterprise_value(i)) * 0.25)):
+				_macro_bankrupt_business(i)
+		else:
+			business_unprofitable_laps[str(i)] = 0
+	_macro_log(lap)
+
+
 func _npc_year_report(peer_id: int, lap_override: int = -1) -> Dictionary:
 	# Round-synchronized proportional demand: the first player to finish
 	# a lap freezes turnover, category rotation and enterprise revenues
@@ -2196,6 +2347,7 @@ func _npc_year_report(peer_id: int, lap_override: int = -1) -> Dictionary:
 		return report
 	var snapshot: Dictionary = npc_round_snapshots.get(lap, {})
 	if snapshot.is_empty() or int(snapshot.get("count", -1)) != n:
+		_macro_inflate_round(lap)
 		var total_value := maxi(_enterprise_total_value(), 1)
 		var owned_value := 0
 		for pid_variant in player_order:
@@ -2219,6 +2371,16 @@ func _npc_year_report(peer_id: int, lap_override: int = -1) -> Dictionary:
 			revenues.append({"tile": int(entry["tile"]), "revenue": revenue, "category": str(entry["category"])})
 		snapshot = {"count": n, "lap": lap, "turnover": turnover, "development": development, "revenues": revenues, "rotation_hot": report["rotation_hot"], "rotation_cold": report["rotation_cold"]}
 		npc_round_snapshots[lap] = snapshot
+		var pool_paid := mini(turnover, maxi(npc_buyer_pool, 0))
+		npc_buyer_pool -= pool_paid
+		if pool_paid < turnover:
+			var municipal_topup := mini(turnover - pool_paid, maxi(municipality_fund, 0))
+			municipality_fund -= municipal_topup
+			pool_paid += municipal_topup
+		for revenue_variant in revenues:
+			var revenue_entry: Dictionary = revenue_variant
+			var credited := int(round(float(int(revenue_entry["revenue"])) * float(pool_paid) / float(maxi(turnover, 1))))
+			_business_cash_add(int(revenue_entry["tile"]), credited)
 		if not sim_fast:
 			_logger().info("NPC_ROUND_SYNC", "lap=%d npc_count=%d turnover=%d hot=%s cold=%s snapshot_created=true" % [lap, n, turnover, report["rotation_hot"], report["rotation_cold"]])
 	var payout := 0
@@ -2350,6 +2512,9 @@ func _pay_npc_demand(peer_id: int) -> int:
 		var entry: Dictionary = entry_variant
 		breakdown_parts.append("%s:%.2f%%=%d" % [_tile_name(int(entry["tile"])), float(entry["share_pct"]), int(entry["payout"])])
 	if bonus > 0:
+		for entry_variant in report.get("breakdown", []):
+			var entry: Dictionary = entry_variant
+			_macro_business_debit(int(entry["tile"]), int(entry["payout"]))
 		_add_money(peer_id, bonus, "money_npc_demand_in")
 		_log_key("npc_demand_income", [_npc_count(), {"player": peer_id}, bonus])
 	stats["npc_demand_total"] = int(stats.get("npc_demand_total", 0)) + bonus
@@ -7978,7 +8143,6 @@ func _rebuild_trivia_stats() -> void:
 	if stats_chart_box == null:
 		return
 	var snap := trivia.stats_snapshot()
-	_logger().info("TRIVIA", "stats_open elo=%d accuracy=%.1f total=%d buffer=%d bank=%s" % [int(snap["elo"]), float(snap["accuracy"]), int(snap["total"]), trivia.buffer.size(), str(snap["bank_status"])])
 	var box := _plate(stats_chart_box)
 	box.name = "TriviaStats"
 	box.add_child(_icon_caption("chart", _tr("trivia_stats_title"), _tr("tip_trivia_stats"), 26.0, 20))
@@ -8032,6 +8196,9 @@ func _open_stats_overlay(force_refresh: bool = false) -> void:
 	var was_visible := stats_overlay != null and stats_overlay.visible
 	if not was_visible:
 		_logger().info("UI", "open _open_stats_overlay")
+		if stats_tab == "trivia":
+			var trivia_snap := trivia.stats_snapshot()
+			_logger().info("TRIVIA", "stats_open elo=%d accuracy=%.1f total=%d buffer=%d bank=%s" % [int(trivia_snap["elo"]), float(trivia_snap["accuracy"]), int(trivia_snap["total"]), trivia.buffer.size(), str(trivia_snap["bank_status"])])
 		_write_breadcrumb("open_stats")
 	_layout_stats_overlay()
 	if stats_title_label != null:
@@ -8831,7 +8998,8 @@ func _chart_bar(value: int, max_value: int, colour: Color, stats_style: bool = f
 
 
 func _open_chart_overlay() -> void:
-	_logger().info("UI", "open _open_chart_overlay")
+	if chart_overlay == null or not chart_overlay.visible:
+		_logger().info("UI", "open _open_chart_overlay")
 	_write_breadcrumb("open_standings")
 	if chart_box == null:
 		return
@@ -9317,6 +9485,16 @@ func _buy_cost(tile_index: int, percent: int) -> int:
 	return _share_money_value(tile_index, _buy_nominal(tile_index, percent))
 
 
+func _can_buy_shares(peer_id: int, tile_index: int) -> bool:
+	if not players.has(peer_id) or tile_index < 0 or tile_index >= tiles.size():
+		return false
+	if str(tiles[tile_index].get("type", "")) != "enterprise" or _contract_restricted(peer_id):
+		return false
+	var base := _enterprise_base_value(tile_index)
+	var free_pool := maxi(base - _enterprise_owned_total(tile_index), 0)
+	return base > 0 and free_pool > 0 and int(players[peer_id].get("money", 0)) > 0 and _buy_max_percent(peer_id, tile_index) >= 1
+
+
 func _buy_max_percent(peer_id: int, tile_index: int) -> int:
 	if not players.has(peer_id) or tile_index < 0 or tile_index >= tiles.size():
 		return 0
@@ -9512,6 +9690,15 @@ func _add_money(peer_id: int, delta: int, category: String) -> void:
 	var before := int(players[peer_id].get("money", 0))
 	var wealth_before := _total_wealth(peer_id)
 	players[peer_id]["money"] = before + delta
+	# Closed municipal circuit: penalties/taxes/business losses and
+	# voluntary municipal spends enter municipality_fund; positive
+	# business/event/bonus income is paid out of that same fund.
+	# Transfers between players and manually sourced NPC/business/
+	# asset/dividend income are excluded to avoid double counting.
+	if delta < 0 and category in ["money_losses_out", "money_business_out", "money_tithe_out", "money_donations_out", "money_abilities_out", "money_cards_out", "money_bankruptcy_fine_out", "money_spiritual_donation_out", "money_relax_out", "money_contract_study_out"]:
+		municipality_fund += -delta
+	elif delta > 0 and category in ["money_business_in", "money_events_in", "money_start_in", "money_tithe_bonus_in", "money_penalty_insurance_in", "money_shabashka_in", "money_banker_commission_in"]:
+		municipality_fund -= delta
 	# Прибыль круга для десятины (v1.15): доходы минус расходы круга.
 	# Не прибыль: бонус СТАРТА, покупка акций/навыков (инвестиции),
 	# обмены, пожертвования и сама десятина.
@@ -9556,6 +9743,7 @@ func _banker_commission(source_peer: int, amount: int, operation: String) -> Dic
 	if candidates.is_empty():
 		return {"recipient": BANK_EMPLOYER, "commission": 0}
 	var recipient := int(candidates[randi_range(0, candidates.size() - 1)])
+	municipality_fund -= commission
 	_add_money(recipient, commission, "passive_income_in")
 	for other_variant in player_order:
 		var friend := int(other_variant)
@@ -13236,6 +13424,16 @@ func _make_state() -> Dictionary:
 		"used_lap_event_ids": used_lap_event_ids.duplicate(),
 		"log": log_lines.duplicate(true),
 		"test_run_active": test_run_active,
+		"municipality_fund": municipality_fund,
+		"business_cash": business_cash.duplicate(),
+		"business_payroll_debt": business_payroll_debt.duplicate(true),
+		"business_unprofitable_laps": business_unprofitable_laps.duplicate(),
+		"npc_buyer_pool": npc_buyer_pool,
+		"inflation_rate": inflation_rate,
+		"macro_bankruptcies": macro_bankruptcies,
+		"macro_initial_supply": macro_initial_supply,
+		"macro_inflated_lap": macro_inflated_lap,
+		"macro_logged_lap": macro_logged_lap,
 		"enterprise_values": enterprise_values.duplicate(),
 		"enterprise_changes": enterprise_changes.duplicate(),
 		"last_revalued_lap": last_revalued_lap,
@@ -13271,6 +13469,16 @@ func sync_state(state: Dictionary) -> void:
 	standings = (state.get("standings", []) as Array).duplicate(true)
 	used_lap_event_ids = (state.get("used_lap_event_ids", []) as Array).duplicate()
 	test_run_active = bool(state.get("test_run_active", false))
+	municipality_fund = int(state.get("municipality_fund", municipality_fund))
+	business_cash = (state.get("business_cash", business_cash) as Dictionary).duplicate()
+	business_payroll_debt = (state.get("business_payroll_debt", business_payroll_debt) as Dictionary).duplicate(true)
+	business_unprofitable_laps = (state.get("business_unprofitable_laps", business_unprofitable_laps) as Dictionary).duplicate()
+	npc_buyer_pool = int(state.get("npc_buyer_pool", npc_buyer_pool))
+	inflation_rate = clampf(float(state.get("inflation_rate", inflation_rate)), 0.0, 0.01)
+	macro_bankruptcies = int(state.get("macro_bankruptcies", macro_bankruptcies))
+	macro_initial_supply = int(state.get("macro_initial_supply", macro_initial_supply))
+	macro_inflated_lap = int(state.get("macro_inflated_lap", macro_inflated_lap))
+	macro_logged_lap = int(state.get("macro_logged_lap", macro_logged_lap))
 	enterprise_values = (state.get("enterprise_values", {}) as Dictionary).duplicate()
 	enterprise_changes = (state.get("enterprise_changes", {}) as Dictionary).duplicate()
 	last_revalued_lap = int(state.get("last_revalued_lap", 0))
@@ -13833,9 +14041,14 @@ func _begin_game() -> void:
 		players[peer_id]["job_cells_worked"] = 0
 		players[peer_id]["current_salary"] = 0
 		players[peer_id]["starting_job"] = profile.get("starting_job", null)
+		players[peer_id]["social_subsidy_used"] = false
+		players[peer_id]["last_own_quit_lap"] = -99
+		players[peer_id]["contract_start_lap"] = -1
+		players[peer_id]["contract_total_laps"] = 0
 		players[peer_id]["profession_learning"] = {}
 		displayed_pos[peer_id] = 0
 		anim_queues[peer_id] = []
+	_macro_init()
 	# A new match must never inherit a stale modal, bot/test runner or
 	# cached action-button signature from the lobby/previous match:
 	# those made every button look dead at the start of 6.0.1 play.
@@ -14122,8 +14335,12 @@ func _dismiss_worker(worker: int, reason: String) -> int:
 	if severance > 0:
 		if employer_id > 0 and players.has(employer_id):
 			_add_money(employer_id, -severance, "money_severance_out")
+		else:
+			municipality_fund -= severance
 		_add_money(worker, severance, "money_severance_in")
 		_log_key("severance_paid", [{"player": worker}, severance, {"employer": employer_id}])
+	if reason == "own":
+		players[worker]["last_own_quit_lap"] = int(players[worker].get("laps", 0))
 	players[worker]["employer"] = 0
 	players[worker]["contract_laps_left"] = 0
 	players[worker]["contract_expires"] = false
@@ -14543,6 +14760,7 @@ func _host_roll(peer_id: int) -> void:
 		# No dividends: share income is via NPC demand/business only.
 		_pay_npc_demand(peer_id)
 		_maybe_bankruptcy_crisis(peer_id)
+		_macro_business_round_check(int(players[peer_id]["laps"]))
 		_settle_negative_balance_at_start(peer_id)
 		if int(players[peer_id].get("employer", 0)) != 0:
 			players[peer_id]["contract_laps_left"] = int(players[peer_id]["contract_laps_left"]) - 1
@@ -14594,6 +14812,7 @@ func _settle_negative_balance_at_start(peer_id: int) -> void:
 			proceeds = int(floor(float(_share_money_value(tile_index, sell_nominal)) * 0.85))
 		_set_shares(peer_id, tile_index, owned - sell_nominal)
 		if proceeds > 0:
+			_macro_business_debit(tile_index, proceeds)
 			_add_money(peer_id, proceeds, "money_forced_share_sale_in")
 		if not sim_fast:
 			_logger().info("ECONOMY", "player=%d forced share sale tile=%d nominal=%d proceeds=%d reason money_forced_share_sale_in" % [peer_id, tile_index, sell_nominal, proceeds])
@@ -14611,6 +14830,9 @@ func _pay_asset_income(peer_id: int) -> int:
 	var income := _asset_income_of(peer_id)
 	if income <= 0:
 		return 0
+	for asset_variant in _assets_of(peer_id):
+		var asset: Dictionary = asset_variant
+		_macro_business_debit(int(asset.get("tile", -1)), int(asset.get("income", 0)))
 	_add_money(peer_id, income, "money_asset_income_in")
 	_log_key("asset_income", [{"player": peer_id}, income])
 	if not sim_fast:
@@ -14696,7 +14918,9 @@ func _pay_dividends(peer_id: int) -> int:
 		for i in tiles.size():
 			var owned_value := _share_money_value(i, _shares_of(peer_id, i))
 			if owned_value > 0:
-				_stat_e(i, "dividends_paid", int(round(float(owned_value) * rate)))
+				var part := int(round(float(owned_value) * rate))
+				_macro_business_debit(i, part)
+				_stat_e(i, "dividends_paid", part)
 		_add_money(peer_id, dividend, "money_dividends_in")
 		_banker_commission(peer_id, dividend, "dividends")
 		stats["dividends"] = int(stats["dividends"]) + dividend
@@ -14715,7 +14939,7 @@ func _resolve_landing(peer_id: int, tile_index: int) -> void:
 		"enterprise":
 			# Сначала покупка до трети акций (v1.11), затем Заповедь/Бизнес:
 			# так купленный контрольный пакет сразу даёт льготы хозяина.
-			pending = {"kind": "buy_shares", "actor": peer_id, "tile": tile_index} if _buy_max_percent(peer_id, tile_index) > 0 else {"kind": "action", "actor": peer_id, "tile": tile_index}
+			pending = {"kind": "buy_shares", "actor": peer_id, "tile": tile_index} if _can_buy_shares(peer_id, tile_index) else {"kind": "action", "actor": peer_id, "tile": tile_index}
 			if str(pending.get("kind", "")) == "buy_shares" and _card_active(peer_id, "insider"):
 				# п.51 «Инсайдер»: исход переговоров известен заранее и не
 				# перебрасывается при предложении.
@@ -14799,7 +15023,10 @@ func _resolve_loss_tile(peer_id: int, tile_index: int) -> Dictionary:
 		return {"loss": 0, "paid": 0, "cut": 0, "recipient": MUNICIPALITY, "reason": "shield", "shield_roll": shield_roll}
 	var coeff := _player_coefficient(peer_id)
 	var rolled_loss_base := _rand_money(int(tile.get("loss", 0)))
-	var loss := clampi(int(round(float(rolled_loss_base + 5400 * int(players[peer_id].get("laps", 0))) / coeff)), 2400, 96000)
+	var capital := maxi(int(players[peer_id].get("money", 0)), 0) + _share_value(peer_id) + _asset_value_of(peer_id)
+	var scaled_base := 4000.0 + float(capital) * 0.035 + float(int(players[peer_id].get("laps", 0))) * 500.0
+	var tile_factor := clampf(float(maxi(rolled_loss_base, 1)) / 20000.0, 0.7, 1.3)
+	var loss := clampi(int(round(scaled_base * tile_factor / coeff)), 3000, 75000)
 	var profession := str(tile.get("loss_profession", ""))
 	var payment := _penalty_recipient(peer_id, profession) if profession != "" else {"recipient": BANK_EMPLOYER, "reason": "bank", "holders": []}
 	var recipient := int(payment["recipient"])
@@ -14812,6 +15039,8 @@ func _resolve_loss_tile(peer_id: int, tile_index: int) -> Dictionary:
 	if reason == "self":
 		paid = loss - cut
 	_add_money(peer_id, -paid, "money_losses_out")
+	municipality_fund -= paid  # _add_money credited all; only remainder stays municipal
+	municipality_fund += maxi(paid - cut, 0)
 	_add_joy(peer_id, -3, "penalty")  # v0.3 joy_loss
 	stats["loss_money"] = int(stats["loss_money"]) + paid
 	stats["penalty_events"] = int(stats.get("penalty_events", 0)) + 1
@@ -14942,6 +15171,7 @@ func _pay_service_holder(payer: int, tile_index: int, required: String, pay: int
 		_stat_p(recipient, "event_performer_income", performer_amount)
 	stats["event_owner_share_total"] = int(stats.get("event_owner_share_total", 0)) + (owner_amount if owner > 0 and owner != payer else 0)
 	stats["event_performer_share_total"] = int(stats.get("event_performer_share_total", 0)) + (performer_amount if recipient > 0 and recipient != payer else 0)
+	municipality_fund += bank_amount
 	stats["event_bank_share_total"] = int(stats.get("event_bank_share_total", 0)) + bank_amount
 	if recipient == NPC_EMPLOYER and performer_amount > 0:
 		stats["npc_service_total"] = int(stats.get("npc_service_total", 0)) + performer_amount
@@ -15175,6 +15405,7 @@ func _execute_share_purchase(peer_id: int, tile_index: int, percent: int, cost: 
 	if percent <= 0 or nominal <= 0 or nominal > free_pool or cost > int(players[peer_id].get("money", 0)):
 		return false
 	_add_money(peer_id, -cost, "money_share_purchases_out")
+	_business_cash_add(tile_index, cost)
 	if percent > 33:
 		_consume_card(peer_id, "raider")  # п.51: рейдерский захват использован
 	_banker_commission(peer_id, cost, "share_purchase")
@@ -15196,6 +15427,10 @@ func _execute_share_purchase(peer_id: int, tile_index: int, percent: int, cost: 
 
 
 func _host_buy_shares(peer_id: int, percent: int) -> bool:
+	if str(pending.get("kind", "")) == "buy_shares" and _pending_actor() == peer_id and not _can_buy_shares(peer_id, int(pending.get("tile", -1))):
+		pending = {"kind": "action", "actor": peer_id, "tile": int(pending.get("tile", -1))}
+		_broadcast_state()
+		return true
 	if _contract_restricted(peer_id):
 		return false
 	# п.43: предложение купить до трети акций при попадании на
@@ -15313,6 +15548,8 @@ func _bot_accepts_counter(actor: int) -> bool:
 
 
 func _bot_buy_percent(actor: int) -> int:
+	if not _can_buy_shares(actor, int(pending.get("tile", -1))):
+		return 0
 	# Бот покупает акции к контрольному пакету, особенно на предприятии
 	# своей профессии/навыка, но держит операционный резерв.
 	var tile_index := int(pending.get("tile", -1))
@@ -15452,6 +15689,8 @@ func _host_action_roll(peer_id: int, forced_roll: int = 0) -> void:
 	last_dice = [roll, 0]
 	last_business_pct = 0
 	last_business_shown = false
+	if money_delta > 0 and choice == "business":
+		_macro_business_to_municipality(tile_index, money_delta)
 	if money_delta != 0:
 		var money_category := "money_business_in" if money_delta > 0 else "money_business_out"
 		if choice == "relax":
@@ -15538,12 +15777,15 @@ func _apply_business(peer_id: int, rolled_pct: int, stake: int, tile_index: int 
 				stats["majority"] = majority
 				_log_key("majority_gained", [{"player": peer_id}, {"tile": tile_index}])
 		if cash_gain > 0:
+			_macro_business_to_municipality(tile_index, cash_gain)
 			_add_money(peer_id, cash_gain, "money_business_in")
 		var owned_pct := int(round(100.0 * float(_shares_of(peer_id, tile_index)) / float(maxi(value, 1))))
 		_log_key("business_profit_shares", [pct_text, gross, "%.1f" % coeff, {"player": peer_id}, cash_gain, shares_gain, {"tile": tile_index}, owned_pct, contract_suffix])
 		_queue_narration("narr_business_profit_detail", [{"player": peer_id}, {"tile": tile_index}, gross])
 		return gross
 	if gross > 0:
+		if is_enterprise:
+			_macro_business_to_municipality(tile_index, gross)
 		_add_money(peer_id, gross, "money_business_in")
 		if is_majority_owner:
 			_log_key("business_owner_profit", [pct_text, {"player": peer_id}, {"tile": tile_index}, gross, "%.1f" % coeff, contract_suffix])
@@ -15759,6 +16001,8 @@ func _apply_lap_event(peer_id: int, event: Dictionary, accept: bool) -> void:
 	result["d_morality"] = morality_delta
 	if int(result["d_money"]) != 0:
 		_add_money(peer_id, int(result["d_money"]), "money_events_in" if int(result["d_money"]) > 0 else "money_events_out")
+		if int(result["d_money"]) < 0:
+			municipality_fund += -int(result["d_money"])
 	if morality_delta != 0:
 		_add_points(peer_id, morality_delta, "lap_event")
 	if int(result["d_joy"]) != 0:
@@ -15839,13 +16083,30 @@ func _pay_contract_per_tile(worker: int, tiles_moved: int) -> void:
 	var salary := rate * tiles_moved
 	var skill := int(players[worker].get("contract_skill", 0)) + _professions_of(worker).size()
 	var revenue := int(round(float(salary) * (1.25 + 0.05 * float(skill))))
-	_add_money(worker, salary, "money_contract_salary_in")
-	if employer_id > 0 and players.has(employer_id):
-		_add_money(employer_id, -salary, "money_contract_salary_out")
-		_add_money(employer_id, revenue, "money_contract_revenue_in")
+	var tile_index := _employer_business_tile(employer_id)
+	var revenue_paid := mini(revenue, maxi(npc_buyer_pool, 0))
+	npc_buyer_pool -= revenue_paid
+	_business_cash_add(tile_index, revenue_paid)
+	var salary_paid := mini(salary, maxi(_business_cash_of(tile_index), 0))
+	_business_cash_add(tile_index, -salary_paid)
+	if salary_paid > 0:
+		_add_money(worker, salary_paid, "money_contract_salary_in")
+	var payroll_shortfall := salary - salary_paid
+	if payroll_shortfall > 0:
+		var debts: Dictionary = business_payroll_debt.get(str(tile_index), {})
+		debts[str(worker)] = int(debts.get(str(worker), 0)) + payroll_shortfall
+		business_payroll_debt[str(tile_index)] = debts
+		business_unprofitable_laps[str(tile_index)] = maxi(int(business_unprofitable_laps.get(str(tile_index), 0)), 1)
+	var profit := maxi(revenue_paid - salary, 0) if payroll_shortfall == 0 else 0
+	var profit_paid := mini(profit, maxi(_business_cash_of(tile_index), 0))
+	_business_cash_add(tile_index, -profit_paid)
+	if profit_paid > 0:
+		if employer_id > 0 and players.has(employer_id):
+			_add_money(employer_id, profit_paid, "money_contract_revenue_in")
+		else:
+			municipality_fund += profit_paid
 	if not sim_fast:
-		_logger().info("CONTRACT", "per_tile worker=%d employer=%s tiles=%d rate=%d salary=%d revenue=%d skill=%d" % [worker, _employer_display_name(employer_id), tiles_moved, rate, salary, revenue, skill])
-
+		_logger().info("CONTRACT", "per_tile worker=%d employer=%s tile=%d tiles=%d rate=%d salary=%d salary_paid=%d payroll_debt=%d revenue=%d profit=%d business_cash=%d skill=%d" % [worker, _employer_display_name(employer_id), tile_index, tiles_moved, rate, salary, salary_paid, payroll_shortfall, revenue_paid, profit_paid, _business_cash_of(tile_index), skill])
 
 func _apply_contract_study(worker: int) -> void:
 	if not players.has(worker):
@@ -15998,18 +16259,21 @@ func _host_contract_consent(peer_id: int, accept: bool) -> void:
 func _finalize_contract(worker: int, employer_id: int, laps: int, rate: int = 0) -> void:
 	if rate <= 0:
 		rate = _contract_rate(laps)
-	var debt_cover := maxi(-int(players[worker].get("money", 0)), 0)
-	if debt_cover > 0:
-		if employer_id > 0 and players.has(employer_id):
-			var employer_pays := mini(debt_cover, maxi(int(players[employer_id].get("money", 0)), 0))
-			if employer_pays > 0:
-				_add_money(employer_id, -employer_pays, "money_contract_debt_cover_out")
-			if not sim_fast:
-				_logger().info("CONTRACT", "debt_cover worker=%d employer=%s debt=%d employer_pays=%d bank_covers=%d" % [worker, _employer_display_name(employer_id), debt_cover, employer_pays, debt_cover - employer_pays])
-		_add_money(worker, debt_cover, "money_contract_debt_cover_in")
-	players[worker]["contract_debt_cover"] = debt_cover
+	# No debt cover from air: a negative balance is repaid gradually
+	# from real business-paid salary.  One targeted municipal social
+	# subsidy per game, at most 10,000 and only from the fund.
+	var subsidy := 0
+	if int(players[worker].get("money", 0)) < 0 and not bool(players[worker].get("social_subsidy_used", false)):
+		subsidy = mini(10000, mini(-int(players[worker].get("money", 0)), maxi(municipality_fund, 0)))
+		if subsidy > 0:
+			municipality_fund -= subsidy
+			players[worker]["social_subsidy_used"] = true
+			_add_money(worker, subsidy, "money_social_subsidy_in")
+	players[worker]["contract_debt_cover"] = 0
 	players[worker]["employer"] = employer_id
 	players[worker]["contract_laps_left"] = laps
+	players[worker]["contract_total_laps"] = laps
+	players[worker]["contract_start_lap"] = int(players[worker].get("laps", 0))
 	players[worker]["contract_rate"] = rate
 	players[worker]["contract_skill"] = int(players[worker].get("contract_skill", 0))
 	players[worker]["contract_expires"] = false
@@ -16021,9 +16285,8 @@ func _finalize_contract(worker: int, employer_id: int, laps: int, rate: int = 0)
 	_log_key("contract_signed", [{"player": worker}, {"employer": employer_id}, laps])
 	_queue_narration("narr_contract_detail", [{"player": worker}, {"employer": employer_id}, laps])
 	if not sim_fast:
-		_logger().info("CONTRACT", "labor_exchange_hire signed worker=%d employer=%s laps=%d rate_per_tile=%d" % [worker, _employer_display_name(employer_id), laps, rate])
+		_logger().info("CONTRACT", "labor_exchange_hire signed worker=%d employer=%s laps=%d rate_per_tile=%d debt_cover=0 social_subsidy=%d money=%d" % [worker, _employer_display_name(employer_id), laps, rate, subsidy, int(players[worker].get("money", 0))])
 	_maybe_present_skill_choice(worker)
-
 
 func _trade_is_valid(proposer: int, recipient: int, give_tile: int, give_amount: int, get_tile: int, get_amount: int, cash: int) -> bool:
 	if _contract_restricted(proposer) or _contract_restricted(recipient):
@@ -16201,13 +16464,13 @@ func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -
 		if _shares_of(peer_id, tile_index) < share_amount:
 			return false
 		share_value = _share_money_value(tile_index, share_amount)
-	if not sim_fast:
-		_logger().debug("DECISION", "player=%d action=donate amount=%d reason=%s" % [peer_id, cash + share_value, "high_cash_reserve" if int(players[peer_id].get("money", 0)) > 14400 else "wisdom_gain"])
 	var total_value := cash + share_value
 	if int(players[peer_id].get("donation_lap_value", 0)) >= 24000:
 		if not sim_fast:
 			_logger().info("DECISION", "player=%d action=donate blocked reason=duplicate_donate_lap lap_value=%d" % [peer_id, int(players[peer_id].get("donation_lap_value", 0))])
 		return false  # v0.3: one moral unit per lap (anti-arbitrage vs scoring)
+	if not sim_fast:
+		_logger().debug("DECISION", "player=%d action=donate amount=%d reason=%s" % [peer_id, total_value, "high_cash_reserve" if int(players[peer_id].get("money", 0)) > 14400 else "wisdom_gain"])
 	if total_value <= 0:
 		return false
 	var points_value := total_value
@@ -16250,11 +16513,25 @@ func _host_donate(peer_id: int, cash: int, tile_index: int, share_amount: int) -
 	return true
 
 
+func _can_quit_contract_own(worker: int) -> bool:
+	if not players.has(worker) or int(players[worker].get("employer", 0)) == 0:
+		return false
+	var laps_now := int(players[worker].get("laps", 0))
+	if laps_now - int(players[worker].get("last_own_quit_lap", -99)) < 2:
+		return false
+	var total_cells := maxi(int(players[worker].get("contract_total_laps", 0)) * tiles.size(), 1)
+	return laps_now - int(players[worker].get("contract_start_lap", laps_now)) >= 2 or int(players[worker].get("job_cells_worked", 0)) * 2 >= total_cells
+
+
 func _host_contract_end_offer(proposer: int, worker: int) -> bool:
 	if not _is_valid_turn(proposer) or not pending.is_empty() or not players.has(worker):
 		return false
 	var employer_id := int(players[worker].get("employer", 0))
 	if employer_id == 0 or (proposer != worker and proposer != employer_id):
+		return false
+	if proposer == worker and not _can_quit_contract_own(worker):
+		if not sim_fast:
+			_logger().info("CONTRACT", "own_quit_blocked worker=%d reason=cooldown_or_half_term" % worker)
 		return false
 	if employer_id == BANK_EMPLOYER:
 		_dismiss_worker(worker, "employer" if proposer == employer_id else "own")
@@ -16278,7 +16555,9 @@ func _host_contract_end_response(peer_id: int, accept: bool) -> void:
 	var employer_id := int(pending.get("employer", 0))
 	var proposer := int(pending.get("proposer", worker))
 	pending = {}
-	if accept and players.has(worker) and int(players[worker].get("employer", 0)) == employer_id:
+	if accept and proposer == worker and not _can_quit_contract_own(worker):
+		_log_key("contract_end_declined", [{"player": peer_id}, {"player": worker}])
+	elif accept and players.has(worker) and int(players[worker].get("employer", 0)) == employer_id:
 		_dismiss_worker(worker, "employer" if proposer == employer_id else "own")
 		_log_key("contract_ended_mutual", [{"player": worker}, {"employer": employer_id}])
 		_queue_narration("narr_contract_ended", [{"player": worker}])
@@ -16298,7 +16577,7 @@ func _host_break_contract(peer_id: int) -> void:
 	if not _is_valid_turn(peer_id) or has_rolled or not pending.is_empty():
 		return
 	var employer_id := int(players[peer_id].get("employer", 0))
-	if employer_id == 0 or int(players[peer_id]["money"]) <= CONTRACT_PENALTY:
+	if employer_id == 0 or int(players[peer_id]["money"]) <= CONTRACT_PENALTY or not _can_quit_contract_own(peer_id):
 		return
 	var penalty := _rand_int_range(_cfg_int("contract_penalty_min", 60), _cfg_int("contract_penalty_max", 100), _cfg_int("contract_penalty", CONTRACT_PENALTY))
 	_add_money(peer_id, -penalty, "money_losses_out")
@@ -17225,7 +17504,7 @@ func _bot_maybe_donate(actor: int) -> bool:
 		return false
 	var player: Dictionary = players[actor]
 	var money := int(player.get("money", 0))
-	if money <= 24000:
+	if money <= 24000 or int(player.get("donation_lap_value", 0)) >= 24000:
 		return false
 	var laps_done := int(player.get("laps", 0))
 	var laps_left := total_laps - laps_done
@@ -21456,7 +21735,7 @@ func _run_bot_self_test() -> void:
 	checks.append("salary8500_profiles_bankruptcy_spiritual")
 	# 6.0.1 regressions: proportional joy, passive morale, bot burnout,
 	# log Next delay and extracted rule classes/facade.
-	var v601_ok := GAME_VERSION in ["6.0.1", "6.0.2", "6.0.3", "6.0.4"] and GAME_VERSION_CODE >= 73
+	var v601_ok := GAME_VERSION_CODE >= 73 and GAME_VERSION_CODE >= 73
 	v601_ok = v601_ok and RulesFacade.total_wealth(500, 200, 1000) == 1000
 	v601_ok = v601_ok and RulesFacade.joy_from_wealth_gain_exact(100, 1000) > 1.0
 	v601_ok = v601_ok and RulesFacade.joy_from_wealth_gain_exact(100, 1000000) < 0.01
@@ -21471,7 +21750,7 @@ func _run_bot_self_test() -> void:
 	checks.append("v601_rules_hud_bot_log_joy_morale")
 	# 6.0.2: stale modal/action cache must not deaden a new game, and
 	# the async visual test driver must actually advance/log steps.
-	var v602_ok := GAME_VERSION in ["6.0.2", "6.0.3", "6.0.4"] and GAME_VERSION_CODE >= 74
+	var v602_ok := GAME_VERSION_CODE >= 74 and GAME_VERSION_CODE >= 74
 	var saved_dev_name_602 := name_edit.text if name_edit != null else ""
 	if name_edit != null:
 		name_edit.text = "YURA"
@@ -21508,7 +21787,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v602_ok
 	checks.append("v602_visual_test_input")
 	# 6.0.3: no free donate/relax, readable TTS employer, stats guard.
-	var v603_ok := GAME_VERSION in ["6.0.3", "6.0.4"] and GAME_VERSION_CODE >= 75
+	var v603_ok := GAME_VERSION_CODE >= 75 and GAME_VERSION_CODE >= 75
 	current_index = player_order.find(1)
 	phase = "playing"
 	pending = {}
@@ -21564,7 +21843,7 @@ func _run_bot_self_test() -> void:
 	players[2]["money"] = 50000
 	players[2]["role"] = "businessman"
 	_finalize_contract(1, 2, 2)
-	v603_ok = v603_ok and int(players[1]["money"]) == 0 and int(players[2]["money"]) == 40000 and _contract_restricted(1)
+	v603_ok = v603_ok and int(players[1]["money"]) == 0 and int(players[2]["money"]) == 50000 and _contract_restricted(1)
 	v603_ok = v603_ok and not _host_donate(1, 1, -1, 0)
 	players[1]["employer"] = 0
 	players[1]["contract_laps_left"] = 0
@@ -21599,7 +21878,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v603_ok
 	checks.append("v603_donate_tts_relax_stats")
 	# 6.0.4: contract term/auction/per-tile/study 50/50/modal.
-	var v604_ok := GAME_VERSION == "6.0.6" and GAME_VERSION_CODE == 78
+	var v604_ok := GAME_VERSION_CODE >= 76
 	v604_ok = v604_ok and [_contract_rate(1), _contract_rate(2), _contract_rate(3), _contract_rate(4), _contract_rate(5)] == [600, 750, 950, 1200, 1500]
 	if not players.has(3):
 		players[3] = {"name": "Bot 3", "money": 80000, "points": 0, "joy": 6, "laps": 0, "employer": 0, "contract_laps_left": 0, "role": "businessman", "is_bot": true, "position": 0}
@@ -21635,7 +21914,7 @@ func _run_bot_self_test() -> void:
 	players[1]["contract_skill"] = 0
 	_pay_contract_per_tile(1, 4)
 	v604_ok = v604_ok and int(players[1]["money"]) == 10000 + 6600
-	v604_ok = v604_ok and int(players[owner_604]["money"]) == 100000 - 6600 + int(round(6600.0 * (1.25 + 0.05 * float(_professions_of(1).size()))))
+	v604_ok = v604_ok and int(players[owner_604]["money"]) == 100000 + int(round(6600.0 * (1.25 + 0.05 * float(_professions_of(1).size())))) - 6600
 	_apply_contract_study(1)
 	v604_ok = v604_ok and int(players[1]["contract_skill"]) == 1 and int(players[owner_604]["points"]) == 11
 	v604_ok = v604_ok and int(players[1]["money"]) == 16600 - 2000
@@ -21694,7 +21973,7 @@ func _run_bot_self_test() -> void:
 	if not v605_ok: print("BOT_TEST_BLOCK_FAIL v605_academic_pitzuim money=", players[1].get("money"), " employer_money=", players[2].get("money"))
 	ok = ok and v605_ok
 	checks.append("v605_academic_pitzuim")
-	var v606_ok := GAME_VERSION == "6.0.6" and GAME_VERSION_CODE == 78
+	var v606_ok := GAME_VERSION_CODE >= 78
 	players[2]["is_bot"] = true
 	players[2]["employer"] = 1
 	players[2]["joy"] = -3
@@ -21726,7 +22005,7 @@ func _run_bot_self_test() -> void:
 	if not v607_ok: print("BOT_TEST_BLOCK_FAIL v607_profession_requirements")
 	ok = ok and v607_ok
 	checks.append("v607_profession_wisdom_mood")
-	var v608_ok := GAME_VERSION == "6.0.10" and GAME_VERSION_CODE == 82
+	var v608_ok := GAME_VERSION_CODE >= 80
 	var tm = TriviaManagerScript.new()
 	tm.stats_path = "user://trivia_stats_test.json"
 	tm.bank_cache_path = "user://trivia_bank_test.json"
@@ -21763,6 +22042,36 @@ func _run_bot_self_test() -> void:
 	if not v610_ok: print("BOT_TEST_BLOCK_FAIL v610_trivia_7525_mastered_bank")
 	ok = ok and v610_ok
 	checks.append("v610_trivia_7525_history_mastered_weekly_bank")
+	var v611_ok := GAME_VERSION == "6.0.11" and GAME_VERSION_CODE == 83
+	_macro_init()
+	var supply_611 := _total_money_supply()
+	v611_ok = v611_ok and municipality_fund > 0 and npc_buyer_pool > 0 and business_cash.size() >= 20
+	players[1]["money"] = 0
+	players[1]["employer"] = 0
+	v611_ok = v611_ok and not _can_buy_shares(1, 15)
+	players[1]["money"] = 100000
+	for pid_611 in player_order:
+		_set_shares(int(pid_611), 15, 0)
+	v611_ok = v611_ok and _can_buy_shares(1, 15)
+	players[1]["money"] = -20000
+	players[1]["social_subsidy_used"] = false
+	var fund_before_611 := municipality_fund
+	_finalize_contract(1, BANK_EMPLOYER, 2)
+	v611_ok = v611_ok and int(players[1]["money"]) == -10000 and municipality_fund == fund_before_611 - 10000
+	v611_ok = v611_ok and not _can_quit_contract_own(1)
+	players[1]["job_cells_worked"] = 40
+	v611_ok = v611_ok and _can_quit_contract_own(1)
+	players[1]["donation_lap_value"] = 24000
+	players[1]["money"] = 300000
+	pending = {}
+	current_index = player_order.find(1)
+	v611_ok = v611_ok and not _bot_maybe_donate(1)
+	v611_ok = v611_ok and BotUtility.post_landing_choice(10, "enterprise", 100, 14400) == "study"
+	_macro_log(999)
+	v611_ok = v611_ok and supply_611 > 0 and inflation_rate >= 0.0 and inflation_rate <= 0.01
+	if not v611_ok: print("BOT_TEST_BLOCK_FAIL v611_closed_economy supply=", supply_611, " fund=", municipality_fund, " money=", players[1].get("money"))
+	ok = ok and v611_ok
+	checks.append("v611_closed_municipal_economy")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 

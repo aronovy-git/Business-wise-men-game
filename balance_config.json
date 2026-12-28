@@ -5,6 +5,8 @@
   "pass_start_bonus_max": 55000,
   "pass_start_bonus": 55000,
   "npc_background_count": 24,
+  "inflation_rate": 0.01,
+  "municipality_fund_initial": 1000000,
   "penalty_tile_min": 15840,
   "penalty_tile_max": 30360,
   "penalty_tile_scale": 1.0,
