@@ -34,8 +34,8 @@ const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
 const TriviaManagerScript := preload("res://scripts/trivia_manager.gd")
-const GAME_VERSION := "6.0.8"
-const GAME_VERSION_CODE := 80
+const GAME_VERSION := "6.0.9"
+const GAME_VERSION_CODE := 81
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
 # external-config priority at startup. Log export still copies the
@@ -1468,7 +1468,7 @@ func _trivia_init() -> void:
 	var fallback: Array = []
 	for q in Questions.get_questions():
 		fallback.append({"question": str(q.get("question", "")), "answers": q.get("options", []), "correct": int(q.get("answer", 0)), "elo": 1200})
-	trivia.configure(trivia_endpoint, trivia_elo, fallback)
+	trivia.configure(trivia_endpoint, trivia_elo, fallback, language)
 	if not sim_fast:
 		_logger().info("TRIVIA", "init source=%s buffer=%d elo=%d endpoint_set=%s" % [trivia.last_source, trivia.buffer.size(), trivia.elo, str(trivia_endpoint != "")])
 
@@ -1493,6 +1493,9 @@ func _on_trivia_prefetch_done(_result: int, code: int, _headers: PackedStringArr
 	var added := 0
 	if code >= 200 and code < 300:
 		added = trivia.ingest(JSON.parse_string(body.get_string_from_utf8()))
+		trivia.last_proxy_status = "ok" if added > 0 else "fallback"
+	else:
+		trivia.last_proxy_status = "error"
 	if not sim_fast:
 		_logger().info("TRIVIA", "prefetch_done code=%d added=%d buffer=%d source=%s fallback=local" % [code, added, trivia.buffer.size(), trivia.last_source])
 	if trivia_http != null:
@@ -2482,10 +2485,11 @@ func _logger() -> Node:
 
 
 func is_developer_mode() -> bool:
-	# Служебные кнопки только для латинского имени YURA (регистр не важен).
-	# Юра/Юрий/Yuri/יורי специально не подходят.
+	# Explicit spec supersedes Latin-only rule: debug only for
+	# yura/Yura (any Latin case) or Юра (any Cyrillic case), checked
+	# dynamically from the current name field on every refresh.
 	var current := name_edit.text if name_edit != null and name_edit.text.strip_edges() != "" else (saved_name if saved_name != "" else my_name)
-	return current.strip_edges().to_upper() == "YURA"
+	return current.strip_edges().to_lower() in ["yura", "юра"]
 
 func _refresh_developer_tools() -> void:
 	var dev := is_developer_mode()
@@ -5505,6 +5509,13 @@ func _build_game() -> void:
 	test_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	test_button.pressed.connect(_on_test_run_pressed)
 	test_row.add_child(test_button)
+	var debug_version_label := _make_label("v" + str(ProjectSettings.get_setting("application/config/version", GAME_VERSION)), 16)
+	debug_version_label.name = "DebugVersionLabel"
+	debug_version_label.custom_minimum_size = Vector2(64, 38)
+	debug_version_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	debug_version_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	debug_version_label.tooltip_text = _tr("tip_version")
+	test_row.add_child(debug_version_label)
 	test_count_spin = SpinBox.new()
 	test_count_spin.name = "TestLapCount"
 	test_count_spin.min_value = 1
@@ -7859,11 +7870,11 @@ func _rebuild_stats_tabs() -> void:
 		stats_tabs_box.remove_child(child)
 		child.free()
 	stats_tab_buttons.clear()
-	for tab_id in ["resources", "points", "money", "enterprises", "penalties", "details"]:
+	for tab_id in ["resources", "points", "money", "enterprises", "penalties", "trivia", "details"]:
 		var is_active: bool = tab_id == stats_tab
 		# Без стрелки ▶: активная вкладка выделяется цветом/рамкой,
 		# ширина кнопки от индикатора не меняется и ряд не сдвигается.
-		var tab_icons := {"resources": "chart", "points": "angel", "money": "coin_stack", "enterprises": "business", "penalties": "shield", "details": "scroll"}
+		var tab_icons := {"resources": "chart", "points": "angel", "money": "coin_stack", "enterprises": "business", "penalties": "shield", "trivia": "chart", "details": "scroll"}
 		var button := _make_button(_tr("stats_tab_" + tab_id), 15, is_active, str(tab_icons[tab_id]), _tr("tip_stats"))
 		button.set_meta("stats_tab", true)
 		button.toggle_mode = true
@@ -7967,6 +7978,57 @@ func _refresh_live_statistics() -> void:
 		_open_chart_overlay()
 
 
+func _rebuild_trivia_stats() -> void:
+	if stats_chart_box == null:
+		return
+	var snap := trivia.stats_snapshot()
+	_logger().info("TRIVIA", "stats_open elo=%d accuracy=%.1f total=%d buffer=%d proxy=%s" % [int(snap["elo"]), float(snap["accuracy"]), int(snap["total"]), trivia.buffer.size(), str(snap["last_proxy_status"])])
+	var box := _plate(stats_chart_box)
+	box.name = "TriviaStats"
+	box.add_child(_icon_caption("chart", _tr("trivia_stats_title"), _tr("tip_trivia_stats"), 26.0, 20))
+	var summary := _make_label(_tr("trivia_stats_summary") % [int(snap["elo"]), int(snap["session_delta"]), float(snap["accuracy"]), int(snap["correct"]), int(snap["total"]), int(snap["streak"]), int(snap["best_streak"]), int(snap["wisdom_earned"])], 17)
+	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(summary)
+	var by_diff: Dictionary = snap["by_difficulty"]
+	for diff in ["easy", "medium", "hard"]:
+		var row: Dictionary = by_diff.get(diff, {"total": 0, "correct": 0})
+		var total := int(row.get("total", 0))
+		var correct := int(row.get("correct", 0))
+		var pct := 100.0 * float(correct) / float(total) if total > 0 else 0.0
+		box.add_child(_make_label(_tr("trivia_stats_row") % [_tr("trivia_" + diff), correct, total, pct], 16))
+		var bar := _chart_bar(correct, maxi(total, 1), _theme_colour("accent"), true)
+		bar.custom_minimum_size = Vector2(0, 18)
+		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		box.add_child(bar)
+	var by_cat: Dictionary = snap["by_category"]
+	if not by_cat.is_empty():
+		box.add_child(_make_label(_tr("trivia_stats_categories"), 17))
+		for cat in by_cat.keys():
+			var row2: Dictionary = by_cat[cat]
+			var total2 := int(row2.get("total", 0))
+			var correct2 := int(row2.get("correct", 0))
+			var pct2 := 100.0 * float(correct2) / float(total2) if total2 > 0 else 0.0
+			box.add_child(_make_label(_tr("trivia_stats_row") % [str(cat), correct2, total2, pct2], 15))
+	var buffers: Dictionary = snap["buffers"]
+	var cache_label := _make_label(_tr("trivia_stats_cache") % [int(buffers.get("ru", 0)), int(buffers.get("en", 0)), int(buffers.get("he", 0)), int(snap["seen_count"]), str(snap["last_proxy_status"]), str(snap["source"])], 15)
+	cache_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(cache_label)
+	if is_developer_mode():
+		var reset := _make_button(_tr("trivia_stats_reset"), 15, false, "refresh", _tr("tip_trivia_stats"))
+		reset.name = "TriviaStatsReset"
+		reset.custom_minimum_size = Vector2(220, 44)
+		reset.pressed.connect(func():
+			if reset.get_meta("armed", false):
+				trivia.reset_stats()
+				trivia_elo = trivia.elo
+				_save_settings()
+				_open_stats_overlay(true)
+			else:
+				reset.set_meta("armed", true)
+				reset.text = _bidi(_tr("trivia_stats_reset_confirm")))
+		box.add_child(reset)
+
+
 func _open_stats_overlay(force_refresh: bool = false) -> void:
 	if stats_overlay != null and stats_overlay.visible and not force_refresh:
 		return
@@ -7986,6 +8048,8 @@ func _open_stats_overlay(force_refresh: bool = false) -> void:
 		_rebuild_stats_player_focus()
 	_stats_grouped_charts()
 	_stats_enterprise_table()
+	if stats_tab == "trivia":
+		_rebuild_trivia_stats()
 	if stats_body != null:
 		stats_body.visible = stats_tab == "details"
 		_set_parameter_text(stats_body, _statistics_text(true) if stats_tab == "details" else "", true)
@@ -15574,10 +15638,12 @@ func _host_answer(peer_id: int, answer_index: int) -> void:
 	var study_gain := int(pending.get("study_gain", 0))
 	var study_joy := int(pending.get("study_joy", 0))
 	var trivia_correct := answer_index == int(question["answer"]) or _mode_active(peer_id)
-	trivia.record_answer(1200, trivia_correct)
+	var trivia_wisdom_gain := 1 if trivia_correct else 0
+	trivia.record_answer(trivia.elo, trivia_correct, trivia.difficulty_for_elo(trivia.elo), q_confession, trivia_wisdom_gain)
 	trivia_elo = trivia.elo
+	_save_settings()
 	if not sim_fast:
-		_logger().info("TRIVIA", "answer player=%d correct=%s elo=%d buffer=%d source=%s wisdom=%d" % [peer_id, str(trivia_correct), trivia.elo, trivia.buffer.size(), trivia.last_source, int(players[peer_id].get("points", 0))])
+		_logger().info("TRIVIA", "answer player=%d correct=%s difficulty=%s elo=%d buffer=%d source=%s wisdom_gain=%d" % [peer_id, str(trivia_correct), trivia.difficulty_for_elo(trivia.elo), trivia.elo, trivia.buffer.size(), trivia.last_source, trivia_wisdom_gain])
 	stats["questions"] = int(stats["questions"]) + 1
 	_stat_p(peer_id, "questions", 1)
 	pending = {}
@@ -20629,7 +20695,7 @@ func _run_bot_self_test() -> void:
 	name_edit.text = "Guest"
 	_refresh_developer_tools()
 	v430_ok = v430_ok and not is_developer_mode() and not developer_tools_container.visible and not test_row_ref.visible
-	for dev_name in ["YURA", "yura", "yURA"]:
+	for dev_name in ["YURA", "yura", "Yura", "Юра", "юра", "ЮРА"]:
 		name_edit.text = dev_name
 		_refresh_developer_tools()
 		v430_ok = v430_ok and is_developer_mode() and developer_tools_container.visible and test_row_ref.visible and test_button.visible and test_count_spin.visible and test_visual_toggle.visible and test_button.mouse_filter == Control.MOUSE_FILTER_STOP
@@ -20936,7 +21002,7 @@ func _run_bot_self_test() -> void:
 	_open_stats_overlay()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	modal_ok = modal_ok and stats_overlay.visible and stats_tabs_box.get_child_count() == 6 and stats_tab_buttons.size() == 6
+	modal_ok = modal_ok and stats_overlay.visible and stats_tabs_box.get_child_count() == 7 and stats_tab_buttons.size() == 7
 	var first_tab_y := -1.0
 	for tab_button in stats_tab_buttons:
 		modal_ok = modal_ok and is_instance_valid(tab_button) and tab_button.visible and not tab_button.disabled
@@ -21663,7 +21729,7 @@ func _run_bot_self_test() -> void:
 	if not v607_ok: print("BOT_TEST_BLOCK_FAIL v607_profession_requirements")
 	ok = ok and v607_ok
 	checks.append("v607_profession_wisdom_mood")
-	var v608_ok := GAME_VERSION == "6.0.8" and GAME_VERSION_CODE == 80
+	var v608_ok := GAME_VERSION == "6.0.9" and GAME_VERSION_CODE == 81
 	var tm = TriviaManagerScript.new()
 	tm.configure("", 1200, [{"question": "q", "answers": ["a"], "correct": 0, "elo": 1200}])
 	v608_ok = v608_ok and tm.prefetch_url() == "" and not tm.next_question().is_empty() and tm.record_answer(1200, true) == 1216
@@ -21672,6 +21738,17 @@ func _run_bot_self_test() -> void:
 	if not v608_ok: print("BOT_TEST_BLOCK_FAIL v608_trivia")
 	ok = ok and v608_ok
 	checks.append("v608_trivia_proxy_buffer_elo")
+	var v609_ok := str(ProjectSettings.get_setting("application/config/version", "")) == GAME_VERSION
+	tm.stats_path = "user://trivia_stats_test.json"
+	tm.reset_stats()
+	tm.record_answer(900, true, "easy", "science", 1)
+	tm.record_answer(1500, false, "hard", "science", 0)
+	var snap609 := tm.stats_snapshot()
+	v609_ok = v609_ok and int(snap609["total"]) == 2 and int(snap609["correct"]) == 1 and int(snap609["best_streak"]) == 1 and int(snap609["wisdom_earned"]) == 1
+	v609_ok = v609_ok and FileAccess.file_exists(tm.stats_path)
+	if not v609_ok: print("BOT_TEST_BLOCK_FAIL v609_trivia_stats")
+	ok = ok and v609_ok
+	checks.append("v609_debug_version_trivia_stats")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
