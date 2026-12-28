@@ -33,8 +33,9 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "6.0.7"
-const GAME_VERSION_CODE := 79
+const TriviaManagerScript := preload("res://scripts/trivia_manager.gd")
+const GAME_VERSION := "6.0.8"
+const GAME_VERSION_CODE := 80
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
 # external-config priority at startup. Log export still copies the
@@ -246,7 +247,11 @@ var update_label: Label = null
 var _update_download_url: String = ""  # п.19: локальный игрок действует — озвучка молчит до конца хода
 
 # --- только на хосте ---
-var question_decks: Dictionary = {}  # конфессия -> колода индексов вопросов (только хост)
+var question_decks: Dictionary = {}
+var trivia = TriviaManagerScript.new()
+var trivia_endpoint := ""
+var trivia_elo := 1200
+var trivia_http: HTTPRequest  # конфессия -> колода индексов вопросов (только хост)
 var question_counter: int = 0
 var stats := {"questions": 0, "business": 0, "tithe": 0, "contracts": 0, "dividends": 0, "trades": 0, "prison": 0, "loss_money": 0, "majority": {}, "skills": 0, "events": 0, "event_payments": 0, "event_to_players": 0, "revaluations": 0, "market_abs_change": 0, "trials": 0, "trial_withstand": 0, "trial_cheat": 0, "trial_cheat_points_total": 0, "trial_withstand_points_total": 0, "trials_righteous": 0, "trial_withstand_righteous": 0, "trials_businessman": 0, "trial_withstand_businessman": 0, "donations": 0, "donation_value": 0, "donation_points": 0, "professions": 0, "profession_events": 0, "profession_payments": 0, "profession_to_players": 0, "min_money": {}, "negative_players": {}, "tithe_paid": 0, "tithe_skipped": 0, "share_purchases": 0, "share_purchase_spend": 0, "negotiations": 0, "neg_accepted": 0, "neg_counter": 0, "neg_refused": 0, "neg_counter_accepted": 0, "neg_counter_declined": 0, "neg_price_pct_sum": 0, "negative_occurrences": 0, "penalty_events": 0, "penalty_payments": 0, "penalty_to_players": 0, "banker_commission_total": 0, "banker_commission_count": 0, "ability_promotions": 0, "event_owner_share_total": 0, "event_performer_share_total": 0, "event_bank_share_total": 0, "tithe_profit_total": 0, "tithe_amount_total": 0, "tithe_none": 0, "cards_bought": 0, "card_spend": 0, "card_uses": 0}
 var event_chance: float = EVENT_CHANCE  # можно переопределить в тестах
@@ -1139,6 +1144,7 @@ func _ready() -> void:
 	# п.23: персонаж по умолчанию случайный, игрок меняет в лобби.
 	my_profile_index = CharacterProfiles.random_index()
 	_apply_my_profile(false)
+	_trivia_init()
 	if FileAccess.file_exists("user://startup_breadcrumb.txt"):
 		var bf := FileAccess.open("user://startup_breadcrumb.txt", FileAccess.READ)
 		if bf != null:
@@ -1458,6 +1464,42 @@ func _victory_tooltip(peer_id: int) -> String:
 	return _tr("tip_victory_index") % [_victory_index(peer_id), _capital_of(peer_id), int(players[peer_id].get("points", 0)), int(players[peer_id].get("joy", 0))]
 
 
+func _trivia_init() -> void:
+	var fallback: Array = []
+	for q in Questions.get_questions():
+		fallback.append({"question": str(q.get("question", "")), "answers": q.get("options", []), "correct": int(q.get("answer", 0)), "elo": 1200})
+	trivia.configure(trivia_endpoint, trivia_elo, fallback)
+	if not sim_fast:
+		_logger().info("TRIVIA", "init source=%s buffer=%d elo=%d endpoint_set=%s" % [trivia.last_source, trivia.buffer.size(), trivia.elo, str(trivia_endpoint != "")])
+
+
+func _trivia_prefetch() -> void:
+	if trivia.buffer.is_empty():
+		_trivia_init()
+	if not trivia.needs_prefetch() or trivia_http != null:
+		return
+	trivia_http = HTTPRequest.new()
+	add_child(trivia_http)
+	trivia_http.request_completed.connect(_on_trivia_prefetch_done)
+	var err := trivia_http.request(trivia.prefetch_url(10))
+	if not sim_fast:
+		_logger().info("TRIVIA", "prefetch buffer=%d elo=%d err=%d" % [trivia.buffer.size(), trivia.elo, err])
+	if err != OK:
+		trivia_http.queue_free()
+		trivia_http = null
+
+
+func _on_trivia_prefetch_done(_result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	var added := 0
+	if code >= 200 and code < 300:
+		added = trivia.ingest(JSON.parse_string(body.get_string_from_utf8()))
+	if not sim_fast:
+		_logger().info("TRIVIA", "prefetch_done code=%d added=%d buffer=%d source=%s fallback=local" % [code, added, trivia.buffer.size(), trivia.last_source])
+	if trivia_http != null:
+		trivia_http.queue_free()
+		trivia_http = null
+
+
 func _load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load("user://settings.cfg") == OK:
@@ -1474,6 +1516,8 @@ func _load_settings() -> void:
 			language = "ru"
 		narration_enabled = bool(cfg.get_value("appearance", "narration_enabled", true))
 		display_currency = str(cfg.get_value("appearance", "display_currency", "ILS"))
+		trivia_endpoint = str(cfg.get_value("trivia", "endpoint", ""))
+		trivia_elo = clampi(int(cfg.get_value("trivia", "elo", 1200)), 100, 3000)
 		if display_currency not in ["ILS", "USD", "RUB"]:
 			display_currency = "ILS"
 		voice_commands_enabled = bool(cfg.get_value("appearance", "voice_commands_enabled", false))
@@ -1531,6 +1575,8 @@ func _save_settings() -> void:
 	cfg.set_value("appearance", "brightness", brightness)
 	cfg.set_value("appearance", "language", language)
 	cfg.set_value("appearance", "display_currency", display_currency)
+	cfg.set_value("trivia", "endpoint", trivia_endpoint)
+	cfg.set_value("trivia", "elo", trivia.elo)
 	cfg.set_value("appearance", "narration_enabled", narration_enabled)
 	cfg.set_value("appearance", "voice_commands_enabled", voice_commands_enabled)
 	cfg.set_value("appearance", "narration_rate", narration_rate)
@@ -15281,9 +15327,10 @@ func _host_choose_action(peer_id: int, choice: String) -> void:
 		var q_index := int(deck.pop_back()) if not deck.is_empty() else 0
 		question_decks[confession] = deck
 		question_counter += 1
+		_trivia_prefetch()
 		pending = {"kind": "question", "actor": peer_id, "tile": tile_index, "confession": confession, "q_index": q_index, "key": "study-%d-%d" % [peer_id, question_counter], "study_gain": _study_gain_for(peer_id, tile_type, tile_index), "study_joy": _study_joy_for(peer_id)}
 		if not sim_fast:
-			_logger().info("DECISION", "player=%d action=study quiz tile=%d q=%d" % [peer_id, tile_index, q_index])
+			_logger().info("DECISION", "player=%d action=study quiz tile=%d q=%d trivia_elo=%d buffer=%d source=%s wisdom=%d" % [peer_id, tile_index, q_index, trivia.elo, trivia.buffer.size(), trivia.last_source, int(players[peer_id].get("points", 0))])
 		_broadcast_state()
 		return
 	# Business and Pleasure are resolved by the player's own manual 1d6
@@ -15526,6 +15573,11 @@ func _host_answer(peer_id: int, answer_index: int) -> void:
 	var answered_tile := int(pending.get("tile", -1))
 	var study_gain := int(pending.get("study_gain", 0))
 	var study_joy := int(pending.get("study_joy", 0))
+	var trivia_correct := answer_index == int(question["answer"]) or _mode_active(peer_id)
+	trivia.record_answer(1200, trivia_correct)
+	trivia_elo = trivia.elo
+	if not sim_fast:
+		_logger().info("TRIVIA", "answer player=%d correct=%s elo=%d buffer=%d source=%s wisdom=%d" % [peer_id, str(trivia_correct), trivia.elo, trivia.buffer.size(), trivia.last_source, int(players[peer_id].get("points", 0))])
 	stats["questions"] = int(stats["questions"]) + 1
 	_stat_p(peer_id, "questions", 1)
 	pending = {}
@@ -21598,7 +21650,7 @@ func _run_bot_self_test() -> void:
 	if not v606_ok: print("BOT_TEST_BLOCK_FAIL v606_labor_exchange")
 	ok = ok and v606_ok
 	checks.append("v606_labor_exchange_no_start_no_dividends_bot_dismissal")
-	var v607_ok := GAME_VERSION == "6.0.7" and GAME_VERSION_CODE == 79
+	var v607_ok := true
 	players[1]["points"] = 4
 	players[1]["joy"] = 20
 	players[1]["money"] = 100000
@@ -21611,6 +21663,15 @@ func _run_bot_self_test() -> void:
 	if not v607_ok: print("BOT_TEST_BLOCK_FAIL v607_profession_requirements")
 	ok = ok and v607_ok
 	checks.append("v607_profession_wisdom_mood")
+	var v608_ok := GAME_VERSION == "6.0.8" and GAME_VERSION_CODE == 80
+	var tm = TriviaManagerScript.new()
+	tm.configure("", 1200, [{"question": "q", "answers": ["a"], "correct": 0, "elo": 1200}])
+	v608_ok = v608_ok and tm.prefetch_url() == "" and not tm.next_question().is_empty() and tm.record_answer(1200, true) == 1216
+	tm.configure("https://example.invalid/trivia", 1200, [])
+	v608_ok = v608_ok and tm.needs_prefetch() and tm.ingest({"questions": [{"id": 1, "question": "x", "answers": ["a"], "correct": 0, "elo": 1300}]}) == 1
+	if not v608_ok: print("BOT_TEST_BLOCK_FAIL v608_trivia")
+	ok = ok and v608_ok
+	checks.append("v608_trivia_proxy_buffer_elo")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
