@@ -1,0 +1,182 @@
+name: Shopping List synchro
+
+on:
+  issues:
+    types: [edited]
+
+concurrency:
+  group: shopping-manager-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  manage-shopping-list:
+    if: github.event.issue.title == '🛒 Список покупок'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+
+    steps:
+      - name: Sync Base to Buy Now (5m) or Cleanup Purchased (30m)
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const BASE_HEADING = '## 📦 База';
+            const initialBody = (context.payload.issue.body || '').replace(/\r\n?/g, '\n');
+            const initialParts = initialBody.split(BASE_HEADING);
+            if (initialParts.length !== 2) return;
+
+            const hasCheckedInBase = /^\s*-\s*\[x\]/mi.test(initialParts[1]);
+            const hasCheckedInBuyNow = /^\s*-\s*\[x\]/mi.test(initialParts[0]);
+
+            // 5 минут, если отметили что-то в Базе; 30 минут, если только в Купить сейчас
+            const waitSeconds = hasCheckedInBase ? 300 : (hasCheckedInBuyNow ? 1800 : 0);
+            if (waitSeconds === 0) return;
+
+            console.log(`Waiting ${waitSeconds}s (${hasCheckedInBase ? 'sync from Base' : 'cleanup Buy Now'})...`);
+            await new Promise(resolve => setTimeout(resolve, waitSeconds * 1000));
+
+            // Читаем самую свежую версию Issue после ожидания
+            const { data: issue } = await github.rest.issues.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number
+            });
+
+            const rawFreshBody = issue.body || '';
+            const freshBody = rawFreshBody.replace(/\r\n?/g, '\n');
+            const parts = freshBody.split(BASE_HEADING);
+            if (parts.length !== 2) return;
+
+            let buyNowRaw = parts[0];
+            let baseRaw = parts[1];
+
+            // Перепроверяем актуальное состояние после сна (на случай, если в Базу добавили клик во время 30-мин ожидания)
+            const freshHasBaseChecked = /^\s*-\s*\[x\]/mi.test(baseRaw);
+
+            let newBuyNowLines = [];
+            let newBaseLines = [];
+            let actionSummary = '';
+
+            if (freshHasBaseChecked) {
+              // === СЦЕНАРИЙ 1: Перенос отмеченных из Базы в Купить сейчас ===
+              const movedBySection = new Map();
+              let currentSection = '';
+              let movedCount = 0;
+
+              for (const line of baseRaw.split('\n')) {
+                if (line.startsWith('### ')) {
+                  currentSection = line.trim();
+                  newBaseLines.push(line);
+                } else if (/^\s*-\s*\[x\]/i.test(line)) {
+                  const unchecked = line.replace(/-\s*\[x\]/i, '- [ ]');
+                  if (!movedBySection.has(currentSection)) {
+                    movedBySection.set(currentSection, []);
+                  }
+                  movedBySection.get(currentSection).push(unchecked);
+                  movedCount++;
+                } else {
+                  newBaseLines.push(line);
+                }
+              }
+
+              if (movedCount === 0) return;
+
+              for (const line of buyNowRaw.split('\n')) {
+                newBuyNowLines.push(line);
+                const trimmed = line.trim();
+                if (trimmed.startsWith('### ') && movedBySection.has(trimmed)) {
+                  newBuyNowLines.push(...movedBySection.get(trimmed));
+                  movedBySection.delete(trimmed);
+                }
+              }
+
+              // Leftovers: если в Базе был отдел, которого нет в Купить сейчас
+              for (const [section, items] of movedBySection) {
+                newBuyNowLines.push('');
+                if (section) newBuyNowLines.push(section);
+                newBuyNowLines.push(...items);
+              }
+
+              actionSummary = `Moved ${movedCount} item(s) from Base to Buy now.`;
+            } else {
+              // === СЦЕНАРИЙ 2: Очистка купленного в Купить сейчас (через 30 мин тишины) ===
+              const returnBySection = new Map();
+              let currentSection = '';
+              let returnedCount = 0;
+              let deletedCount = 0;
+
+              for (const line of buyNowRaw.split('\n')) {
+                if (line.startsWith('### ')) {
+                  currentSection = line.trim();
+                  newBuyNowLines.push(line);
+                } else if (/^\s*-\s*\[x\]/i.test(line)) {
+                  if (line.includes('*(разовое)*')) {
+                    deletedCount++;
+                    continue; // Разовые удаляем полностью
+                  }
+                  const unchecked = line.replace(/-\s*\[x\]/i, '- [ ]');
+                  if (!returnBySection.has(currentSection)) {
+                    returnBySection.set(currentSection, []);
+                  }
+                  returnBySection.get(currentSection).push(unchecked);
+                  returnedCount++;
+                } else {
+                  newBuyNowLines.push(line);
+                }
+              }
+
+              if (returnedCount === 0 && deletedCount === 0) return;
+
+              for (const line of baseRaw.split('\n')) {
+                newBaseLines.push(line);
+                const trimmed = line.trim();
+                if (trimmed.startsWith('### ') && returnBySection.has(trimmed)) {
+                  newBaseLines.push(...returnBySection.get(trimmed));
+                  returnBySection.delete(trimmed);
+                }
+              }
+
+              // Leftovers: если в Купить сейчас был отдел, которого нет в Базе
+              for (const [section, items] of returnBySection) {
+                newBaseLines.push('');
+                if (section) newBaseLines.push(section);
+                newBaseLines.push(...items);
+              }
+
+              actionSummary = `Returned ${returnedCount} item(s) to Base and deleted ${deletedCount} one-off item(s).`;
+            }
+
+            // Аккуратная склейка в стиле Muse
+            while (newBuyNowLines.length && newBuyNowLines[newBuyNowLines.length - 1].trim() === '') {
+              newBuyNowLines.pop();
+            }
+
+            const updatedBody =
+              newBuyNowLines.join('\n') +
+              '\n\n' +
+              BASE_HEADING +
+              '\n\n' +
+              newBaseLines.join('\n').replace(/^\n+/, '');
+
+            if (updatedBody === freshBody) return;
+
+            // Race guard: проверяем прямо перед записью, что никто не изменил Issue за время обработки
+            const { data: checkIssue } = await github.rest.issues.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number
+            });
+
+            if ((checkIssue.body || '').replace(/\r\n?/g, '\n') !== freshBody) {
+              console.log('Issue changed during processing; leaving it to the newer run.');
+              return;
+            }
+
+            await github.rest.issues.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: updatedBody
+            });
+
+            console.log(actionSummary);
