@@ -21,17 +21,27 @@ var last_source := "local"
 var language := "ru"
 var last_bank_status := "fallback"
 var stats_path := "user://trivia_stats.json"
-var bank_cache_path := "user://trivia_bank_cache.json"
+var bank_cache_path := "user://trivia_cache.json"
+var built_in: Array = []
+var last_updated_timestamp := ""
+var built_in_generated_at := ""
 var stats := {}
 var session_start_elo := DEFAULT_ELO
+var user_name := "player"
+var answered_ids: Array = []
+var last_selection_log := ""
 
 
-func configure(p_elo: int, fallback: Array, p_language: String = "ru") -> void:
+func configure(p_elo: int, fallback: Array, p_language: String = "ru", p_user: String = "player") -> void:
+	user_name = p_user.strip_edges().to_lower() if p_user.strip_edges() != "" else "player"
+	stats_path = "user://trivia_user_%s.json" % user_name.validate_filename()
 	language = p_language if p_language in ["ru", "en", "he"] else "ru"
 	_load_stats()
-	elo = clampi(p_elo, 100, 3000)
+	answered_ids = stats.get("answered_ids", [])
+	elo = clampi(int(stats.get("elo", p_elo)), 100, 3000) if FileAccess.file_exists(stats_path) else clampi(p_elo, 100, 3000)
 	session_start_elo = elo
 	local_fallback = fallback.duplicate(true)
+	_load_built_in()
 	_load_bank_cache()
 	_refill()
 
@@ -40,7 +50,7 @@ func _default_stats() -> Dictionary:
 	return {"elo": DEFAULT_ELO, "total": 0, "correct": 0, "wrong": 0,
 		"streak": 0, "best_streak": 0, "wisdom_earned": 0,
 		"elo_history": [], "by_difficulty": {}, "by_category": {},
-		"question_history": {}, "bank_downloaded_at": 0}
+		"question_history": {}, "bank_downloaded_at": 0, "answered_ids": [], "user": "player", "cache_meta": {}}
 
 
 func _load_stats() -> void:
@@ -53,7 +63,7 @@ func _load_stats() -> void:
 
 
 func save_stats() -> void:
-	stats["elo"] = elo
+	stats["elo"] = elo; stats["answered_ids"] = answered_ids; stats["user"] = user_name; stats["cache_meta"] = {"bank_size": all_questions().size(), "updated": last_updated_timestamp}
 	var file := FileAccess.open(stats_path, FileAccess.WRITE)
 	if file != null:
 		file.store_string(JSON.stringify(stats))
@@ -99,7 +109,7 @@ func stats_snapshot() -> Dictionary:
 		"by_category": stats.get("by_category", {}),
 		"buffers": buffers, "seen_count": _history().size(),
 		"history_count": _history().size(), "mastered_count": mastered_count(),
-		"bank_size": bank.size(), "bank_status": last_bank_status,
+		"bank_size": all_questions().size(), "last_updated": last_updated_timestamp if last_updated_timestamp != "" else built_in_generated_at, "bank_status": last_bank_status,
 "source": last_source}
 
 
@@ -113,6 +123,7 @@ func _load_bank_cache() -> void:
 		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(bank_cache_path))
 		if parsed is Dictionary and parsed.get("questions", []) is Array:
 			bank = parsed["questions"]
+			last_updated_timestamp = str(parsed.get("last_updated_timestamp", ""))
 			last_bank_status = "cache"
 
 
@@ -171,11 +182,13 @@ func next_question(force_history: bool = false) -> Dictionary:
 		pool = fresh if not fresh.is_empty() else review
 	if pool.is_empty():
 		return {}
+	pool.sort_custom(func(a,b): return int(a.get("added_at",0)) > int(b.get("added_at",0)) if int(a.get("added_at",0)) != int(b.get("added_at",0)) else str(a.get("id","")) > str(b.get("id","")))
 	var best: Dictionary = pool[0]
 	for item in pool:
 		if absi(int(item.get("elo", DEFAULT_ELO)) - elo) < absi(int(best.get("elo", DEFAULT_ELO)) - elo):
 			best = item
 	buffer.erase(best)
+	last_selection_log = "user=%s source=cache order=newest_first id=%s added_at=%d policy=1to25" % [user_name, _question_id(best), int(best.get("added_at",0))]
 	last_source = str(best.get("source", "bank"))
 	return best
 
@@ -212,6 +225,7 @@ func record_answer(question_elo: int, correct: bool, difficulty: String = "", ca
 		qrow["mastered"] = int(qrow["correct"]) >= MASTERED_CORRECT
 		qrow["last_total"] = int(stats["total"])
 		qhist[question_id] = qrow
+		if question_id not in answered_ids: answered_ids.append(question_id)
 		stats["question_history"] = qhist
 	save_stats()
 	return elo
@@ -219,15 +233,66 @@ func record_answer(question_elo: int, correct: bool, difficulty: String = "", ca
 
 func _refill() -> void:
 	buffer.clear()
-	var source_items := bank if not bank.is_empty() else local_fallback
+	var source_items := all_questions()
+	if source_items.is_empty(): source_items = local_fallback
 	for raw in source_items:
 		if buffer.size() >= MAX_BUFFER:
 			break
 		if raw is Dictionary:
 			var item: Dictionary = raw.duplicate(true)
-			item["source"] = "bank" if not bank.is_empty() else "local"
+			item["source"] = str(item.get("source", "built-in"))
 			if not item.has("elo"):
 				item["elo"] = DEFAULT_ELO
 			if not item.has("id"):
 				item["id"] = str(item.get("question", "")).hash()
 			buffer.append(item)
+
+
+func _normalize(text: String) -> String:
+	return text.xml_unescape().strip_edges().to_lower()
+
+func question_hash(item: Dictionary) -> String:
+	var answers: Array = []
+	for a in item.get("answers", []): answers.append(_normalize(str(a)))
+	answers.sort()
+	return (_normalize(str(item.get("question", ""))) + "|" + "|".join(answers)).sha256_text()
+
+func _load_built_in() -> void:
+	built_in.clear()
+	if FileAccess.file_exists("res://data/trivia_bank.json"):
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://data/trivia_bank.json"))
+		if parsed is Dictionary:
+			built_in_generated_at = str(parsed.get("generated_at", ""))
+			for raw in parsed.get("questions", []):
+				if raw is Dictionary:
+					var item: Dictionary = raw.duplicate(true); item["source"] = "built-in"; built_in.append(item)
+
+func all_questions() -> Array:
+	var seen := {}; var out: Array = []
+	for raw in built_in + bank:
+		if raw is Dictionary:
+			var h := question_hash(raw)
+			if not seen.has(h): seen[h] = true; out.append(raw)
+	return out
+
+func ingest_opentdb(payload: Variant) -> int:
+	if not payload is Dictionary: return -1
+	var code := int(payload.get("response_code", -1))
+	if code != 0: return -code if code > 0 else -1
+	var seen := {}
+	for item in all_questions(): seen[question_hash(item)] = true
+	var added := 0
+	for raw in payload.get("results", []):
+		if not raw is Dictionary: continue
+		var answers: Array = [str(raw.get("correct_answer", "")).xml_unescape()]
+		for a in raw.get("incorrect_answers", []): answers.append(str(a).xml_unescape())
+		var item := {"question": str(raw.get("question", "")).xml_unescape(), "answers": answers, "correct": 0, "category": str(raw.get("category", "general")).xml_unescape(), "difficulty": str(raw.get("difficulty", "medium")), "elo": 900 if str(raw.get("difficulty", "")) == "easy" else (1500 if str(raw.get("difficulty", "")) == "hard" else 1200), "source": "cache", "added_at": int(Time.get_unix_time_from_system())}
+		var h := question_hash(item); item["id"] = h.substr(0, 16)
+		if item["question"] != "" and not seen.has(h): seen[h] = true; bank.append(item); added += 1
+	if added > 0:
+		last_updated_timestamp = Time.get_datetime_string_from_system(true)
+		last_bank_status = "ok"; last_source = "cache"
+		var file := FileAccess.open(bank_cache_path, FileAccess.WRITE)
+		if file != null: file.store_string(JSON.stringify({"last_updated_timestamp": last_updated_timestamp, "questions": bank}))
+		_refill()
+	return added

@@ -34,8 +34,8 @@ const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
 const TriviaManagerScript := preload("res://scripts/trivia_manager.gd")
-const GAME_VERSION := "6.0.11"
-const GAME_VERSION_CODE := 83
+const GAME_VERSION := "6.0.16"
+const GAME_VERSION_CODE := 88
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
 # external-config priority at startup. Log export still copies the
@@ -250,7 +250,13 @@ var _update_download_url: String = ""  # п.19: локальный игрок д
 var question_decks: Dictionary = {}
 var trivia = TriviaManagerScript.new()
 var trivia_elo := 1200
-var trivia_http: HTTPRequest  # конфессия -> колода индексов вопросов (только хост)
+var trivia_http: HTTPRequest
+var trivia_fetch_timer: Timer
+var trivia_token := ""
+var trivia_backoff := 6.0
+var trivia_bank_page := 0
+var trivia_bank_filter := ""
+var trivia_current := {}  # конфессия -> колода индексов вопросов (только хост)
 var question_counter: int = 0
 var stats := {"questions": 0, "business": 0, "tithe": 0, "contracts": 0, "dividends": 0, "trades": 0, "prison": 0, "loss_money": 0, "majority": {}, "skills": 0, "events": 0, "event_payments": 0, "event_to_players": 0, "revaluations": 0, "market_abs_change": 0, "trials": 0, "trial_withstand": 0, "trial_cheat": 0, "trial_cheat_points_total": 0, "trial_withstand_points_total": 0, "trials_righteous": 0, "trial_withstand_righteous": 0, "trials_businessman": 0, "trial_withstand_businessman": 0, "donations": 0, "donation_value": 0, "donation_points": 0, "professions": 0, "profession_events": 0, "profession_payments": 0, "profession_to_players": 0, "min_money": {}, "negative_players": {}, "tithe_paid": 0, "tithe_skipped": 0, "share_purchases": 0, "share_purchase_spend": 0, "negotiations": 0, "neg_accepted": 0, "neg_counter": 0, "neg_refused": 0, "neg_counter_accepted": 0, "neg_counter_declined": 0, "neg_price_pct_sum": 0, "negative_occurrences": 0, "penalty_events": 0, "penalty_payments": 0, "penalty_to_players": 0, "banker_commission_total": 0, "banker_commission_count": 0, "ability_promotions": 0, "event_owner_share_total": 0, "event_performer_share_total": 0, "event_bank_share_total": 0, "tithe_profit_total": 0, "tithe_amount_total": 0, "tithe_none": 0, "cards_bought": 0, "card_spend": 0, "card_uses": 0}
 var event_chance: float = EVENT_CHANCE  # можно переопределить в тестах
@@ -402,6 +408,10 @@ var hud_resources_label: Label = null
 var hud_stat_labels: Array = []  # 4 HUD pills: wallet/shares/wisdom/joy
 var hud_stat_icons: Array = []  # TileIcon emblem beside each HUD value
 var hud_player_button: Button  # compact «Игрок» right of current resources
+var hud_dump_button: Button = null
+var _volume_up_last_press_msec := 0
+var _volume_up_press_msec := 0
+var _volume_up_hold_fired := false
 var stats_player_buttons: Array = []  # player list inside statistics
 var hud_counter_buttons: Array = []  # right counters: collection/upgrades
 var hud_capital_label: Label = null
@@ -1154,6 +1164,8 @@ func _ready() -> void:
 	my_profile_index = CharacterProfiles.random_index()
 	_apply_my_profile(false)
 	_trivia_init()
+	_trivia_fetch_start()
+	_cleanup_debug_dir()
 	if FileAccess.file_exists("user://startup_breadcrumb.txt"):
 		var bf := FileAccess.open("user://startup_breadcrumb.txt", FileAccess.READ)
 		if bf != null:
@@ -1200,7 +1212,6 @@ func _ready() -> void:
 	# v1.17 п.18: техническая строка breadcrumb — только в настройках,
 	# не в лобби.
 	# Первый отрисованный кадр = запуск реально дошёл до экрана.
-	await get_tree().process_frame
 	await get_tree().process_frame
 	_write_breadcrumb("first_frame")
 	_startup_diagnostics().mark_success()
@@ -1261,6 +1272,9 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
+	if _volume_up_press_msec > 0 and not _volume_up_hold_fired and Time.get_ticks_msec() - _volume_up_press_msec >= 1000:
+		_volume_up_hold_fired = true
+		save_debug_dump_to_downloads("volume_up_hold")
 	_update_energy_mode()
 	if test_mode != "":
 		_test_tick()
@@ -1477,9 +1491,9 @@ func _trivia_init() -> void:
 	var fallback: Array = []
 	for q in Questions.get_questions():
 		fallback.append({"question": str(q.get("question", "")), "answers": q.get("options", []), "correct": int(q.get("answer", 0)), "elo": 1200})
-	trivia.configure(trivia_elo, fallback, language)
-	if not sim_fast:
-		_logger().info("TRIVIA", "init source=%s buffer=%d bank=%d elo=%d bank_status=%s" % [trivia.last_source, trivia.buffer.size(), trivia.bank.size(), trivia.elo, trivia.last_bank_status])
+	trivia.configure(trivia_elo, fallback, language, my_name if my_name != "" else saved_name)
+	if not sim_fast and _logger() != null:
+		_logger().info("TRIVIA", "local_bank_loaded source=%s cache_questions=%d buffer=%d bank=%d total=%d elo=%d bank_status=%s updated=%s" % [trivia.last_source, maxi(0, trivia.all_questions().size() - trivia.built_in.size()), trivia.buffer.size(), trivia.bank.size(), trivia.all_questions().size(), trivia.elo, trivia.last_bank_status, trivia.last_updated_timestamp])
 
 
 func _trivia_bank_download() -> void:
@@ -1509,6 +1523,46 @@ func _on_trivia_bank_download_done(_result: int, code: int, _headers: PackedStri
 	if trivia_http != null:
 		trivia_http.queue_free()
 		trivia_http = null
+
+
+func _trivia_fetch_start() -> void:
+	if trivia_fetch_timer != null: return
+	trivia_fetch_timer = Timer.new(); trivia_fetch_timer.one_shot = true; trivia_fetch_timer.wait_time = 6.0
+	trivia_fetch_timer.timeout.connect(_trivia_fetch_tick); add_child(trivia_fetch_timer); trivia_fetch_timer.start()
+
+func _trivia_fetch_tick() -> void:
+	var fresh_unanswered := maxi(0, trivia.all_questions().size() - trivia.answered_ids.size())
+	if fresh_unanswered >= 25:
+		_logger().info("TRIVIA", "fetch_skip policy=1to25 user=%s fresh_unanswered=%d source=cache order=newest_first" % [trivia.user_name, fresh_unanswered])
+		trivia_fetch_timer.start(60.0); return
+	if trivia_http != null:
+		_logger().info("TRIVIA", "fetch_delayed reason=request_active retry_sec=6 total=%d" % trivia.all_questions().size())
+		trivia_fetch_timer.start(6.0); return
+	_logger().info("TRIVIA", "fetch_start interval_sec=6 amount=50 token=%s total=%d" % [str(trivia_token != ""), trivia.all_questions().size()])
+	trivia_http = HTTPRequest.new(); trivia_http.timeout = 5.0; add_child(trivia_http)
+	trivia_http.request_completed.connect(_on_trivia_fetch_done)
+	var url := "https://opentdb.com/api_token.php?command=request" if trivia_token == "" else "https://opentdb.com/api.php?amount=50&type=multiple&token=" + trivia_token.uri_encode()
+	if trivia_http.request(url) != OK: _trivia_fetch_fail("request_start")
+
+func _trivia_fetch_fail(reason: String = "network") -> void:
+	trivia.last_bank_status = "fallback"; trivia_backoff = 60.0
+	if trivia_http != null: trivia_http.queue_free(); trivia_http = null
+	if trivia_fetch_timer != null: trivia_fetch_timer.start(trivia_backoff)
+	_logger().info("TRIVIA", "fetch_error reason=%s silent_fallback=local_cache backoff_sec=60 total=%d" % [reason, trivia.all_questions().size()])
+
+func _on_trivia_fetch_done(_r: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+	var payload: Variant = JSON.parse_string(body.get_string_from_utf8()) if code == 200 else null
+	if trivia_http != null: trivia_http.queue_free(); trivia_http = null
+	if not payload is Dictionary: _trivia_fetch_fail("http_%d" % code); return
+	if payload.has("token"):
+		trivia_token = str(payload["token"]); trivia_fetch_timer.start(6.0); return
+	var added := trivia.ingest_opentdb(payload)
+	if added == -3 or added == -4:
+		trivia_token = ""; trivia_fetch_timer.start(6.0); return
+	if added < 0: _trivia_fetch_fail("response_code_%d" % -added); return
+	trivia_backoff = 6.0; trivia_fetch_timer.start(6.0)
+	_logger().info("TRIVIA", "fetch_success added=%d total=%d next_delay_sec=6 updated=%s" % [added, trivia.all_questions().size(), trivia.last_updated_timestamp])
+	if stats_overlay != null and stats_overlay.visible and stats_tab == "trivia": _open_stats_overlay(true)
 
 
 func _load_settings() -> void:
@@ -2645,15 +2699,73 @@ func _logger() -> Node:
 	return get_node_or_null("/root/GameLogger")
 
 
+func is_debug_user() -> bool:
+	var names: Array[String] = [saved_name, my_name]
+	if name_edit != null:
+		names.append(name_edit.text)
+	var local_id := _my_id()
+	if players.has(local_id):
+		names.append(str(players[local_id].get("name", "")))
+	for candidate in names:
+		if candidate.strip_edges().to_lower() in ["yura", "юра"]:
+			return true
+	return false
+
+
 func is_developer_mode() -> bool:
-	# Explicit spec supersedes Latin-only rule: debug only for
-	# yura/Yura (any Latin case) or Юра (any Cyrillic case), checked
-	# dynamically from the current name field on every refresh.
-	var current := name_edit.text if name_edit != null and name_edit.text.strip_edges() != "" else (saved_name if saved_name != "" else my_name)
-	return current.strip_edges().to_lower() in ["yura", "юра"]
+	return is_debug_user()
+
+
+func _debug_download_dir() -> String:
+	var downloads := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
+	if downloads == "" and OS.get_name() == "Android": downloads = "/storage/emulated/0/Download"
+	if downloads == "": downloads = ProjectSettings.globalize_path("user://")
+	var dir := downloads.path_join("debug")
+	DirAccess.make_dir_recursive_absolute(dir)
+	return dir
+func _cleanup_debug_dir() -> void:
+	var dir_path := _debug_download_dir()
+	var deleted := 0
+	var now := int(Time.get_unix_time_from_system())
+	var dir := DirAccess.open(dir_path)
+	if dir != null:
+		for fn in dir.get_files():
+			var fp := dir_path.path_join(fn)
+			if now - int(FileAccess.get_modified_time(fp)) > 86400 and DirAccess.remove_absolute(fp) == OK:
+				deleted += 1
+	if _logger() != null:
+		_logger().debug("CLEANUP", "debug_dir deleted_count=%d dir=%s" % [deleted, dir_path])
+func save_debug_dump_to_downloads(source: String = "hud_button") -> void:
+	_logger().info("INPUT", "dump_trigger source=%s" % source)
+	if not is_debug_user():
+		return
+	if OS.get_name() == "Android":
+		OS.request_permission("android.permission.WRITE_EXTERNAL_STORAGE")
+	await RenderingServer.frame_post_draw
+	var stamp := Time.get_datetime_string_from_system().replace("T", "_").replace(":", "-")
+	_cleanup_debug_dir()
+	var downloads := _debug_download_dir()
+	var shot_path := downloads.path_join("bwm_shot_%s.png" % stamp)
+	var log_path := downloads.path_join("bwm_log_%s.log" % stamp)
+	var image := get_viewport().get_texture().get_image()
+	var shot_err := image.save_png(shot_path) if image != null else ERR_CANT_CREATE
+	var source_log := str(_logger().current_match_path())
+	if source_log == "" or not FileAccess.file_exists(source_log):
+		source_log = str(_logger().session_log_path())
+	var log_err := ERR_FILE_NOT_FOUND
+	if not is_debug_user():
+		var lf := FileAccess.open(log_path, FileAccess.WRITE)
+		if lf != null: lf.store_string(_logger().get_session_log()); log_err = OK
+	elif source_log != "" and FileAccess.file_exists(source_log):
+		if FileAccess.file_exists(log_path):
+			DirAccess.remove_absolute(log_path)
+		log_err = DirAccess.copy_absolute(source_log, log_path)
+	_logger().info("DEBUG", "dump_to_downloads shot=%s shot_err=%d log=%s log_err=%d source_log=%s" % [shot_path, shot_err, log_path, log_err, source_log])
+	_set_status(_tr("debug_dump_saved") if shot_err == OK and log_err == OK else _tr("debug_dump_failed"))
 
 func _refresh_developer_tools() -> void:
 	var dev := is_developer_mode()
+	if _logger() != null and _logger().has_method("set_developer_mode"): _logger().set_developer_mode(dev)
 	_ensure_canvas_layers()
 	if developer_layer != null:
 		developer_layer.visible = dev
@@ -2661,6 +2773,8 @@ func _refresh_developer_tools() -> void:
 		developer_tools_container.visible = dev
 	if logs_top_button != null:
 		logs_top_button.visible = dev
+	if hud_dump_button != null:
+		hud_dump_button.visible = dev
 	if test_row_ref != null:
 		test_row_ref.visible = dev
 		for button in [test_button, test_visual_toggle]:
@@ -4127,6 +4241,24 @@ func _register_touch_scroll(scroll: ScrollContainer) -> ScrollContainer:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and (event.keycode in [KEY_VOLUMEUP, KEY_VOLUMEDOWN] or event.physical_keycode in [KEY_VOLUMEUP, KEY_VOLUMEDOWN]):
+		var is_up: bool = event.keycode == KEY_VOLUMEUP or event.physical_keycode == KEY_VOLUMEUP
+		_logger().debug("INPUT", "key=%s action=%s echo=%s" % ["VOLUME_UP" if is_up else "VOLUME_DOWN", "pressed" if event.pressed else "released", str(event.echo)])
+		if not is_up: return
+		var now := Time.get_ticks_msec()
+		if event.pressed and not event.echo:
+			if _volume_up_last_press_msec > 0 and now - _volume_up_last_press_msec < 400:
+				_volume_up_last_press_msec = 0
+				_volume_up_press_msec = 0
+				save_debug_dump_to_downloads("volume_up_double_tap")
+			else:
+				_volume_up_last_press_msec = now
+				_volume_up_press_msec = now
+				_volume_up_hold_fired = false
+		elif not event.pressed:
+			_volume_up_press_msec = 0
+			_volume_up_hold_fired = false
+		return
 	if event is InputEventScreenTouch or event is InputEventScreenDrag or event is InputEventMouseButton or event is InputEventMouseMotion or event is InputEventKey:
 		_energy_wake()
 	# Перетаскивание пальцем/мышью прокручивает список игроков, журнал и
@@ -5287,6 +5419,13 @@ func _build_game() -> void:
 	hud_player_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	hud_player_button.pressed.connect(_on_hud_player_pressed)
 	hud_pills.add_child(hud_player_button)
+	hud_dump_button = _make_button("💾", 16, false, "", _tr("tip_debug_dump"))
+	hud_dump_button.name = "HUDDebugDumpButton"
+	hud_dump_button.custom_minimum_size = Vector2(48, 44)
+	hud_dump_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hud_dump_button.visible = is_debug_user()
+	hud_dump_button.pressed.connect(func(): save_debug_dump_to_downloads("hud_button"))
+	hud_pills.add_child(hud_dump_button)
 	hud_victory_label = _make_label("VI 0.0", 14)
 	hud_victory_label.name = "HUDVictoryIndexBadge"
 	hud_victory_label.custom_minimum_size = Vector2(92, 44)
@@ -6102,6 +6241,7 @@ func _overlay_vbox(overlay: Control) -> VBoxContainer:
 	root.clip_contents = true
 	margin.add_child(root)
 	return root
+
 
 func _build_character_overlay() -> void:
 	character_overlay = _build_overlay(Vector2(1040, 640), true)
@@ -7335,7 +7475,9 @@ func _build_rules_overlay() -> void:
 	outer.add_child(rules_row)
 	var sections_scroll := ScrollContainer.new()
 	sections_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sections_scroll.custom_minimum_size = Vector2(340, 0)
+	sections_scroll.custom_minimum_size = Vector2(0, 0)
+	sections_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sections_scroll.size_flags_stretch_ratio = 1.0  # section buttons: quarter width
 	sections_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_register_touch_scroll(sections_scroll)
 	rules_row.add_child(sections_scroll)
@@ -7346,6 +7488,7 @@ func _build_rules_overlay() -> void:
 	rules_scroll = ScrollContainer.new()
 	rules_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	rules_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rules_scroll.size_flags_stretch_ratio = 3.0  # rules text: remaining three quarters
 	rules_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_register_touch_scroll(rules_scroll)
 	rules_row.add_child(rules_scroll)
@@ -8036,7 +8179,9 @@ func _rebuild_stats_tabs() -> void:
 		# Без стрелки ▶: активная вкладка выделяется цветом/рамкой,
 		# ширина кнопки от индикатора не меняется и ряд не сдвигается.
 		var tab_icons := {"resources": "chart", "points": "angel", "money": "coin_stack", "enterprises": "business", "penalties": "shield", "trivia": "chart", "details": "scroll"}
-		var button := _make_button(_tr("stats_tab_" + tab_id), 15, is_active, str(tab_icons[tab_id]), _tr("tip_stats"))
+		var tab_text := _tr("stats_tab_" + tab_id)
+		if tab_id == "trivia" and is_developer_mode(): tab_text = _tr("trivia_tab_count") % [trivia.all_questions().size(), _trivia_updated_text()]
+		var button := _make_button(tab_text, 15, is_active, str(tab_icons[tab_id]), _tr("tip_stats"))
 		button.set_meta("stats_tab", true)
 		button.toggle_mode = true
 		button.set_pressed_no_signal(is_active)
@@ -8139,10 +8284,31 @@ func _refresh_live_statistics() -> void:
 		_open_chart_overlay()
 
 
+func _trivia_updated_text() -> String:
+	var raw: String = trivia.last_updated_timestamp if trivia.last_updated_timestamp != "" else trivia.built_in_generated_at
+	return raw.substr(0, 16).replace("T", " ") if raw != "" else "—"
+
+func _rebuild_trivia_bank_list(box: VBoxContainer) -> void:
+	box.add_child(_make_label(_tr("trivia_tab_count") % [trivia.all_questions().size(), _trivia_updated_text()], 18))
+	var search := LineEdit.new(); search.placeholder_text = _tr("trivia_bank_search"); search.text = trivia_bank_filter; search.custom_minimum_size.y = 44
+	search.text_submitted.connect(func(t): trivia_bank_filter = t; trivia_bank_page = 0; _open_stats_overlay(true)); box.add_child(search)
+	var items: Array = []
+	for item in trivia.all_questions():
+		if trivia_bank_filter == "" or trivia_bank_filter.to_lower() in str(item.get("question", "")).to_lower() or trivia_bank_filter.to_lower() in str(item.get("category", "")).to_lower(): items.append(item)
+	var pages := maxi(1, int(ceil(float(items.size()) / 50.0))); trivia_bank_page = clampi(trivia_bank_page, 0, pages - 1)
+	for i in range(trivia_bank_page * 50, mini(items.size(), trivia_bank_page * 50 + 50)):
+		var item: Dictionary = items[i]; var answers: Array = item.get("answers", []); var correct := str(answers[int(item.get("correct", 0))]) if not answers.is_empty() else ""
+		var label := _make_label("%d. [%s · %s · %s] %s — %s" % [i + 1, str(item.get("category", "")), str(item.get("difficulty", "")), str(item.get("source", "built-in")), str(item.get("question", "")), correct], 14)
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; box.add_child(label)
+	var nav := HBoxContainer.new(); box.add_child(nav)
+	var prev := _make_button("<", 15, false); prev.disabled = trivia_bank_page <= 0; prev.pressed.connect(func(): trivia_bank_page -= 1; _open_stats_overlay(true)); nav.add_child(prev)
+	var page_label := _make_label("%d/%d" % [trivia_bank_page + 1, pages], 15); nav.add_child(page_label)
+	var next := _make_button(">", 15, false); next.disabled = trivia_bank_page >= pages - 1; next.pressed.connect(func(): trivia_bank_page += 1; _open_stats_overlay(true)); nav.add_child(next)
+
+
 func _rebuild_trivia_stats() -> void:
 	if stats_chart_box == null:
 		return
-	var snap := trivia.stats_snapshot()
 	var box := _plate(stats_chart_box)
 	box.name = "TriviaStats"
 	box.add_child(_icon_caption("chart", _tr("trivia_stats_title"), _tr("tip_trivia_stats"), 26.0, 20))
@@ -8174,6 +8340,7 @@ func _rebuild_trivia_stats() -> void:
 	var cache_label := _make_label(_tr("trivia_stats_cache") % [int(buffers.get("ru", 0)), int(buffers.get("en", 0)), int(buffers.get("he", 0)), int(snap["seen_count"]), str(snap["bank_status"]), str(snap["source"])], 15)
 	cache_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(cache_label)
+	if is_developer_mode(): _rebuild_trivia_bank_list(box)
 	if is_developer_mode():
 		var reset := _make_button(_tr("trivia_stats_reset"), 15, false, "refresh", _tr("tip_trivia_stats"))
 		reset.name = "TriviaStatsReset"
@@ -11247,6 +11414,7 @@ func _animate_zoom(delta: float) -> void:
 
 
 func _refresh_sidebar() -> void:
+	_refresh_developer_tools()
 	if turn_label == null:
 		return
 	var my_id := _my_id()
@@ -13979,6 +14147,7 @@ func _refresh_test_controls() -> void:
 # ------------------------------------------------------------------ правила (только хост / локальная инстанция)
 
 func _begin_game() -> void:
+	_refresh_developer_tools()
 	_reload_model_config()  # user balance_config applies next game, no rebuild
 	_write_breadcrumb("in_game_begin")
 	match_seed = randi()
@@ -15628,7 +15797,7 @@ func _host_choose_action(peer_id: int, choice: String) -> void:
 		_trivia_bank_download()
 		pending = {"kind": "question", "actor": peer_id, "tile": tile_index, "confession": confession, "q_index": q_index, "key": "study-%d-%d" % [peer_id, question_counter], "study_gain": _study_gain_for(peer_id, tile_type, tile_index), "study_joy": _study_joy_for(peer_id)}
 		if not sim_fast:
-			_logger().info("DECISION", "player=%d action=study quiz tile=%d q=%d trivia_elo=%d buffer=%d source=%s wisdom=%d" % [peer_id, tile_index, q_index, trivia.elo, trivia.buffer.size(), trivia.last_source, int(players[peer_id].get("points", 0))])
+			_logger().info("TRIVIA", "card_open player=%d action=study tile=%d confession=%s q=%d question_shown=true elo=%d buffer=%d total=%d source=%s wisdom_before=%d" % [peer_id, tile_index, confession, q_index, trivia.elo, trivia.buffer.size(), trivia.all_questions().size(), trivia.last_source, int(players[peer_id].get("points", 0))])
 		_broadcast_state()
 		return
 	# Business and Pleasure are resolved by the player's own manual 1d6
@@ -15882,7 +16051,7 @@ func _host_answer(peer_id: int, answer_index: int) -> void:
 	trivia_elo = trivia.elo
 	_save_settings()
 	if not sim_fast:
-		_logger().info("TRIVIA", "answer player=%d correct=%s difficulty=%s elo=%d buffer=%d source=%s wisdom_gain=%d" % [peer_id, str(trivia_correct), trivia.difficulty_for_elo(trivia.elo), trivia.elo, trivia.buffer.size(), trivia.last_source, trivia_wisdom_gain])
+		_logger().info("TRIVIA", "answer player=%d confession=%s q=%d chosen=%d correct=%s difficulty=%s elo=%d buffer=%d total=%d source=%s reward_wisdom=%d" % [peer_id, q_confession, q_index, answer_index, str(trivia_correct), trivia.difficulty_for_elo(trivia.elo), trivia.elo, trivia.buffer.size(), trivia.all_questions().size(), trivia.last_source, trivia_wisdom_gain])
 	stats["questions"] = int(stats["questions"]) + 1
 	_stat_p(peer_id, "questions", 1)
 	pending = {}
@@ -17294,6 +17463,11 @@ func _test_run_no_progress_fallback() -> void:
 				has_rolled = false
 				pending = {}
 				_start_turn_card(_current_player_id())
+	if phase == "playing" and pending.is_empty() and not has_rolled:
+		var next_id := _current_player_id()
+		if next_id > 0 and players.has(next_id) and not bool(players[next_id].get("left", false)):
+			_logger().info("TEST", "fallback_roll player=%d" % next_id)
+			_host_roll(next_id)
 	_broadcast_state()
 
 
@@ -17859,7 +18033,9 @@ func _perform_bot_step(actor: int) -> void:
 			elif _bot_maybe_donate(actor):
 				pass
 			elif not has_rolled:
-				if int(player.get("employer", 0)) != 0 and int(player.get("money", 0)) > 700 and int(player.get("mutual_offer_lap", -1)) != int(player.get("laps", 0)):
+				if int(player.get("employer", 0)) != 0:
+					_host_roll(actor)  # contracted bot must roll, never stall pre-roll
+				elif int(player.get("employer", 0)) != 0 and int(player.get("money", 0)) > 700 and int(player.get("mutual_offer_lap", -1)) != int(player.get("laps", 0)):
 					_host_contract_end_offer(actor, actor)
 				elif int(player.get("employer", 0)) != 0 and int(player.get("money", 0)) > 14400:
 					_host_break_contract(actor)
