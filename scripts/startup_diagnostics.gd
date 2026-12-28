@@ -17,6 +17,8 @@ const RENDERER_MODES := {
 
 var previous_marker: Dictionary = {}
 var _started_msec: int = 0
+var ready_begin_msec: int = 0
+var ready_end_msec: int = 0
 
 
 static func renderer_modes() -> Dictionary:
@@ -36,12 +38,16 @@ static func next_fallback_mode(mode: String) -> String:
 
 
 func _ready() -> void:
-	_started_msec = Time.get_ticks_msec()
+	ready_begin_msec = Time.get_ticks_msec()
+	_started_msec = ready_begin_msec
+	_log("[STARTUP] stage=autoload_startup_diagnostics_ready_begin t_ms=%d" % ready_begin_msec)
 	previous_marker = _read_json(MARKER_PATH)
 	_write_json(MARKER_PATH, _snapshot("autoload_ready"))
 	_log("startup_begin previous_incomplete=%s snapshot=%s" % [str(not previous_marker.is_empty()), JSON.stringify(_snapshot("autoload_ready"))])
 	if not previous_marker.is_empty():
 		_log("previous_startup_incomplete marker=%s" % JSON.stringify(previous_marker))
+	ready_end_msec = Time.get_ticks_msec()
+	_log("[STARTUP] stage=autoload_startup_diagnostics_ready_end t_ms=%d elapsed_ms=%d" % [ready_end_msec, ready_end_msec - ready_begin_msec])
 
 
 func mark_stage(stage: String) -> void:

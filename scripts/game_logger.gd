@@ -35,13 +35,20 @@ var disable_file_logging: bool = false  # --simulate: без файлов/flush/
 
 
 func _ready() -> void:
+	var ready_begin_msec := Time.get_ticks_msec()
 	var cfg := ConfigFile.new()
 	if cfg.load("user://settings.cfg") == OK:
 		min_level = clampi(int(cfg.get_value("developer", "log_level", LogLevel.INFO)), 0, 3)
 	if "--simulate" in OS.get_cmdline_user_args():
 		disable_file_logging = true
 	_open_session_log()
+	var diag := get_node_or_null("/root/StartupDiagnostics")
+	if diag != null:
+		info("STARTUP", "[STARTUP] stage=autoload_startup_diagnostics_ready_begin t_ms=%d" % int(diag.get("ready_begin_msec")))
+		info("STARTUP", "[STARTUP] stage=autoload_startup_diagnostics_ready_end t_ms=%d" % int(diag.get("ready_end_msec")))
+	info("STARTUP", "[STARTUP] stage=autoload_game_logger_ready_begin t_ms=%d" % ready_begin_msec)
 	info("SYS", "GameLogger ready version=%s os=%s model=%s filter=%s+ session=%s" % [str(ProjectSettings.get_setting("application/config/version", "?")), OS.get_name(), OS.get_model_name(), LEVEL_NAMES[min_level], _session_path])
+	info("STARTUP", "[STARTUP] stage=autoload_game_logger_ready_end t_ms=%d elapsed_ms=%d" % [Time.get_ticks_msec(), Time.get_ticks_msec() - ready_begin_msec])
 
 
 func _open_session_log() -> void:

@@ -30,6 +30,8 @@ var session_start_elo := DEFAULT_ELO
 var user_name := "player"
 var answered_ids: Array = []
 var last_selection_log := ""
+var _all_cache: Array = []
+var _all_cache_dirty := true
 
 
 func configure(p_elo: int, fallback: Array, p_language: String = "ru", p_user: String = "player") -> void:
@@ -119,7 +121,12 @@ func needs_bank_refresh(now_unix: int = 0) -> bool:
 
 
 func _load_bank_cache() -> void:
+	_all_cache_dirty = true
 	if FileAccess.file_exists(bank_cache_path):
+		var cache_file := FileAccess.open(bank_cache_path, FileAccess.READ)
+		if cache_file == null or cache_file.get_length() > 8 * 1024 * 1024:
+			last_bank_status = "cache_too_large"
+			return
 		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(bank_cache_path))
 		if parsed is Dictionary and parsed.get("questions", []) is Array:
 			bank = parsed["questions"]
@@ -140,7 +147,8 @@ func ingest_bank(payload: Variant, now_unix: int = 0) -> int:
 	if clean.is_empty():
 		last_bank_status = "error"
 		return 0
-	bank = clean
+	bank = clean.slice(0, 5000)
+	_all_cache_dirty = true
 	last_bank_status = "ok"
 	last_source = "bank"
 	stats["bank_downloaded_at"] = now_unix if now_unix > 0 else int(Time.get_unix_time_from_system())
@@ -259,6 +267,7 @@ func question_hash(item: Dictionary) -> String:
 
 func _load_built_in() -> void:
 	built_in.clear()
+	_all_cache_dirty = true
 	if FileAccess.file_exists("res://data/trivia_bank.json"):
 		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://data/trivia_bank.json"))
 		if parsed is Dictionary:
@@ -268,11 +277,17 @@ func _load_built_in() -> void:
 					var item: Dictionary = raw.duplicate(true); item["source"] = "built-in"; built_in.append(item)
 
 func all_questions() -> Array:
+	if not _all_cache_dirty:
+		return _all_cache
 	var seen := {}; var out: Array = []
 	for raw in built_in + bank:
+		if out.size() >= 5000:
+			break
 		if raw is Dictionary:
 			var h := question_hash(raw)
 			if not seen.has(h): seen[h] = true; out.append(raw)
+	_all_cache = out
+	_all_cache_dirty = false
 	return out
 
 func ingest_opentdb(payload: Variant) -> int:
@@ -290,6 +305,7 @@ func ingest_opentdb(payload: Variant) -> int:
 		var h := question_hash(item); item["id"] = h.substr(0, 16)
 		if item["question"] != "" and not seen.has(h): seen[h] = true; bank.append(item); added += 1
 	if added > 0:
+		_all_cache_dirty = true
 		last_updated_timestamp = Time.get_datetime_string_from_system(true)
 		last_bank_status = "ok"; last_source = "cache"
 		var file := FileAccess.open(bank_cache_path, FileAccess.WRITE)
