@@ -165,12 +165,12 @@ static func action_relax(money: int) -> Array:
 	return [ACTION_RELAX_COST, ACTION_RELAX_JOY] if money >= ACTION_RELAX_COST else [0, ACTION_RELAX_FREE_JOY]
 
 
-static func action_availability(tile_type: String, joy: int, money: int = 999999999) -> Dictionary:
+static func action_availability(tile_type: String, joy: int, money: int = 999999999, study_allowed: bool = true) -> Dictionary:
 	# Fixed Business / Study / Pleasure frame. Unavailable buttons stay
 	# visible in the UI and are grayed out; this is the host-side truth.
 	# BotUtility owns the same table so bots cannot choose a blocked
 	# action and soft-lock the turn (joy <= 0 regression).
-	return BotUtility.action_availability(tile_type, joy, money)
+	return BotUtility.action_availability(tile_type, joy, money, study_allowed)
 
 static func action_roll_success(roll: int) -> bool:
 	return roll >= ACTION_ROLL_SUCCESS_MIN and roll <= 6

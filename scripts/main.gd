@@ -33,8 +33,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "6.0.4"
-const GAME_VERSION_CODE := 76
+const GAME_VERSION := "6.0.6"
+const GAME_VERSION_CODE := 78
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
 # external-config priority at startup. Log export still copies the
@@ -11321,7 +11321,7 @@ func _action_pending_has_no_available_choice(peer_id: int) -> bool:
 	var tile_index := int(pending.get("tile", -1))
 	if tile_index < 0 or tile_index >= tiles.size():
 		return true
-	var availability := ConceptRules.action_availability(str(tiles[tile_index].get("type", "")), int(players[peer_id].get("joy", 0)), int(players[peer_id].get("money", 0)))
+	var availability := _action_availability_for(peer_id, str(tiles[tile_index].get("type", "")))
 	return not bool(availability.get("business", false)) and not bool(availability.get("study", false)) and not bool(availability.get("relax", false))
 
 
@@ -11339,7 +11339,7 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 	_sync_end_turn_button(my_id, current_id)
 	var my_money := int(players[my_id].get("money", 0)) if players.has(my_id) else 0
 	var my_employer := int(players[my_id].get("employer", 0)) if players.has(my_id) else 0
-	var action_sig := "%s|%s|%s|%d|%d|%s|%s|%d|%d|%s|%.2f|%.2f|%s|%s|%s|%s" % [phase, language, str(player_order), my_id, current_id, str(has_rolled) + str(last_dice), str(pending), my_money, my_employer, theme_name, contrast, brightness, str(test_run_active), board_theme, str(_ability_action_available(my_id)), _skills_text(my_id) + str(trade_offers) + str(satirical_mode) + str(_cards_of(my_id)) + str(int(players[my_id].get("points", 0)) if players.has(my_id) else 0)]
+	var action_sig := "%s|%s|%s|%d|%d|%s|%s|%d|%d|%s|%.2f|%.2f|%s|%s|%s|%s" % [phase, language, str(player_order), my_id, current_id, str(has_rolled) + str(last_dice), str(pending), my_money, my_employer, theme_name, contrast, brightness, str(test_run_active), board_theme, str(_ability_action_available(my_id)), (_skills_text(my_id) + str(trade_offers) + str(satirical_mode) + str(_cards_of(my_id)) + str(int(players[my_id].get("points", 0))) + str(players[my_id].get("is_academic_year_active", false)) + str(players[my_id].get("study_cells_passed", 0))) if players.has(my_id) else ""]
 	_refresh_contract_overlay()
 	if action_sig == _action_signature and action_box.get_child_count() > 0:
 		return
@@ -11413,7 +11413,7 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		var action_tile: Dictionary = tiles[action_tile_index]
 		var action_tile_type := str(action_tile.get("type", ""))
 		var my_joy := int(players[my_id].get("joy", 0))
-		var availability := ConceptRules.action_availability(action_tile_type, my_joy, my_money)
+		var availability := _action_availability_for(my_id, action_tile_type)
 		var business_money := ConceptRules.action_business_money(action_tile_type, int(action_tile.get("id", -1)))
 		var study_gain := _study_gain_for(my_id, action_tile_type, action_tile_index)
 		var relax_values := ConceptRules.action_relax(my_money)
@@ -11428,7 +11428,7 @@ func _rebuild_action_buttons(my_id: int, current_id: int) -> void:
 		var joy_blocked := not ConceptRules.action_can_work(my_joy) and not waiting_roll
 		_sync_fixed_action_buttons({
 			"business": [bool(availability.get("business", false)) and not waiting_roll, _tr("action_business") + " +%s ₪" % business_money, business_tip, "joy" if joy_blocked and action_tile_type == "enterprise" else ""],
-			"study": [bool(availability.get("study", false)) and not waiting_roll, _tr("action_study") + " +%d" % study_gain, _tr("tip_action_study") % study_gain if ConceptRules.action_can_work(my_joy) else _tr("joy_burnout_block"), "joy" if joy_blocked else ""],
+			"study": [bool(availability.get("study", false)) and not waiting_roll, _tr("action_study") + " +%d" % study_gain, _tr("tip_action_study") % study_gain if ConceptRules.action_can_work(my_joy) and _study_allowed(my_id) else (_tr("tip_study_academic_year") % [int(players[my_id].get("study_cells_passed", 0)), tiles.size()] if ConceptRules.action_can_work(my_joy) else _tr("joy_burnout_block")), "joy" if joy_blocked else ""],
 			"relax": [bool(availability.get("relax", false)) and not waiting_roll, _tr("action_relax") + " +%d" % int(relax_values[1]), relax_tip if bool(availability.get("relax", false)) else _tr("action_pleasure_unavailable_penalty"), ""],
 		})
 		if action_warning_label != null:
@@ -13083,6 +13083,12 @@ func _add_player(peer_id: int, player_name: String, is_bot: bool, role: String, 
 		"donation_lap_value": 0,
 		"consultation_lap": -1,
 		"pending_tithe_bonus": 0,
+		"study_start_cell": -1,
+		"is_academic_year_active": false,
+		"study_cells_passed": 0,
+		"job_cells_worked": 0,
+		"current_salary": 0,
+		"starting_job": null,
 	}
 	player_order.append(peer_id)
 
@@ -13702,6 +13708,13 @@ func _begin_game() -> void:
 		players[peer_id]["donation_lap_value"] = 0
 		players[peer_id]["pending_tithe_bonus"] = 0
 		players[peer_id]["peak_shares"] = 0
+		players[peer_id]["study_start_cell"] = -1
+		players[peer_id]["is_academic_year_active"] = false
+		players[peer_id]["study_cells_passed"] = 0
+		players[peer_id]["job_cells_worked"] = 0
+		players[peer_id]["current_salary"] = 0
+		players[peer_id]["starting_job"] = profile.get("starting_job", null)
+		players[peer_id]["profession_learning"] = {}
 		displayed_pos[peer_id] = 0
 		anim_queues[peer_id] = []
 	# A new match must never inherit a stale modal, bot/test runner or
@@ -13910,6 +13923,91 @@ func _profession_lap_active(peer_id: int) -> bool:
 	return players.has(peer_id) and not _professions_of(peer_id).is_empty() and int(players[peer_id].get("profession_lap", -1)) == int(players[peer_id].get("laps", 0))
 
 
+func _study_allowed(peer_id: int) -> bool:
+	return players.has(peer_id) and not bool(players[peer_id].get("is_academic_year_active", false))
+
+
+func _action_availability_for(peer_id: int, tile_type: String) -> Dictionary:
+	var joy := int(players[peer_id].get("joy", 0)) if players.has(peer_id) else 0
+	var money := int(players[peer_id].get("money", 0)) if players.has(peer_id) else 0
+	return ConceptRules.action_availability(tile_type, joy, money, _study_allowed(peer_id))
+
+
+func _start_academic_year(peer_id: int, tile_index: int) -> void:
+	players[peer_id]["study_start_cell"] = tile_index
+	players[peer_id]["is_academic_year_active"] = true
+	players[peer_id]["study_cells_passed"] = 0
+	if not sim_fast:
+		_logger().info("STUDY", "academic_year_start player=%d study_start_cell=%d total_board_cells=%d" % [peer_id, tile_index, tiles.size()])
+
+
+func _advance_academic_year(peer_id: int, cells: int) -> void:
+	if not players.has(peer_id) or not bool(players[peer_id].get("is_academic_year_active", false)) or cells <= 0:
+		return
+	var passed := int(players[peer_id].get("study_cells_passed", 0)) + cells
+	players[peer_id]["study_cells_passed"] = passed
+	if not sim_fast:
+		_logger().info("STUDY", "academic_year_progress player=%d study_start_cell=%d study_cells_passed=%d/%d" % [peer_id, int(players[peer_id].get("study_start_cell", -1)), passed, tiles.size()])
+	if passed >= tiles.size():
+		var start_cell := int(players[peer_id].get("study_start_cell", -1))
+		players[peer_id]["is_academic_year_active"] = false
+		players[peer_id]["study_start_cell"] = -1
+		players[peer_id]["study_cells_passed"] = 0
+		if not sim_fast:
+			_logger().info("STUDY", "academic_year_complete player=%d study_start_cell=%d cells_passed=%d" % [peer_id, start_cell, passed])
+
+
+func _advance_job_tenure(peer_id: int, cells: int) -> void:
+	if not players.has(peer_id) or cells <= 0:
+		return
+	if int(players[peer_id].get("employer", 0)) == 0 and _professions_of(peer_id).is_empty():
+		return
+	players[peer_id]["job_cells_worked"] = int(players[peer_id].get("job_cells_worked", 0)) + cells
+
+
+func _severance_pay(peer_id: int, employer_initiated: bool) -> int:
+	if not employer_initiated or not players.has(peer_id):
+		return 0
+	var years := float(int(players[peer_id].get("job_cells_worked", 0))) / float(maxi(tiles.size(), 1))
+	if years < 1.0:
+		return 0
+	return int(round(float(int(players[peer_id].get("current_salary", 0))) * years))
+
+
+func _dismiss_worker(worker: int, reason: String) -> int:
+	# reason: employer (layoff/term end/employer-initiated mutual) or own.
+	if not players.has(worker):
+		return 0
+	var employer_id := int(players[worker].get("employer", 0))
+	var cells := int(players[worker].get("job_cells_worked", 0))
+	var years := float(cells) / float(maxi(tiles.size(), 1))
+	var salary := int(players[worker].get("current_salary", 0))
+	var severance := _severance_pay(worker, reason == "employer")
+	if severance > 0:
+		if employer_id > 0 and players.has(employer_id):
+			_add_money(employer_id, -severance, "money_severance_out")
+		_add_money(worker, severance, "money_severance_in")
+		_log_key("severance_paid", [{"player": worker}, severance, {"employer": employer_id}])
+	players[worker]["employer"] = 0
+	players[worker]["contract_laps_left"] = 0
+	players[worker]["contract_expires"] = false
+	players[worker]["job_cells_worked"] = 0
+	if not sim_fast:
+		_logger().info("CONTRACT", "dismissal worker=%d employer=%s reason=%s job_cells_worked=%d years_worked=%.3f current_salary=%d severance_pay=%d" % [worker, _employer_display_name(employer_id), reason, cells, years, salary, severance])
+	return severance
+
+
+func _maybe_dismiss_negative_mood_bot(peer_id: int) -> bool:
+	if not players.has(peer_id) or not bool(players[peer_id].get("is_bot", false)):
+		return false
+	if int(players[peer_id].get("employer", 0)) == 0 or int(players[peer_id].get("joy", 0)) > -3:
+		return false
+	if not sim_fast:
+		_logger().info("CONTRACT", "negative_mood_dismissal bot=%d joy=%d threshold=-3" % [peer_id, int(players[peer_id].get("joy", 0))])
+	_dismiss_worker(peer_id, "bad_mood")  # no severance for bad-mood dismissal
+	return true
+
+
 func _study_gain_for(peer_id: int, tile_type: String, tile_index: int) -> int:
 	var tile_id := int(tiles[tile_index].get("id", -1)) if tile_index >= 0 and tile_index < tiles.size() else -1
 	var gain := ConceptRules.action_study_morality(tile_type, tile_index, tile_id)
@@ -14067,6 +14165,10 @@ func _advance_profession_learning(peer_id: int) -> void:
 	var owned: Array = _professions_of(peer_id)
 	var levels := _ability_levels(peer_id)
 	var replace_ability := str(learning.get("replace", ""))
+	if str(learning.get("action", "acquire")) == "acquire":
+		players[peer_id]["job_cells_worked"] = 0
+		if int(players[peer_id].get("employer", 0)) == 0:
+			players[peer_id]["current_salary"] = int(round(float(int(PROFESSION_PAY.get(ability, 80))) * 12.0 * float(ABILITY_LEVEL_MULT[clampi(int(learning.get("target_level", 1)), 1, 3) - 1])))
 	if replace_ability != "" and replace_ability in owned and replace_ability != ability:
 		owned.erase(replace_ability)
 		levels.erase(replace_ability)
@@ -14271,12 +14373,15 @@ func _host_roll(peer_id: int) -> void:
 		_logger().debug("MOVE", "player=%d %d -> %d tile=%s" % [peer_id, old_position, new_position, _tile_name(new_position)])
 	_log_key("dice_move", [{"player": peer_id}, die, {"tile": new_position}])
 	_queue_narration("narr_roll_detail", [{"player": peer_id}, die, {"tile": new_position}, _player_coefficient(peer_id)])
+	_advance_academic_year(peer_id, die)
+	_advance_job_tenure(peer_id, die)
 	_pay_contract_per_tile(peer_id, die)
+	_maybe_dismiss_negative_mood_bot(peer_id)
 	if raw_position >= tiles.size():
 		_log_lap_override = clampi(int(players[peer_id]["laps"]) + 1, 1, maxi(total_laps, 1))
 		players[peer_id]["laps"] = int(players[peer_id]["laps"]) + 1
 		_advance_profession_learning(peer_id)
-		var start_bonus := _cfg_int("pass_start_bonus", ConceptRules.BASE_SALARY)  # annual salary
+		var start_bonus := 0  # no START salary: income only via labor exchange/hire and other actions
 		var employer_id := int(players[peer_id].get("employer", 0))
 		var worker_salary := start_bonus  # contract pay is per-tile each turn, not at START
 		_add_money(peer_id, worker_salary, "money_start_in")
@@ -14295,7 +14400,7 @@ func _host_roll(peer_id: int) -> void:
 		if not sim_fast:
 			_logger().info("ECONOMY", "player=%d salary=%d reason money_start_in lap=%d" % [peer_id, start_bonus, int(players[peer_id]["laps"])])
 		_pay_asset_income(peer_id)
-		_pay_dividends(peer_id)
+		# No dividends: share income is via NPC demand/business only.
 		_pay_npc_demand(peer_id)
 		_maybe_bankruptcy_crisis(peer_id)
 		_settle_negative_balance_at_start(peer_id)
@@ -15119,7 +15224,7 @@ func _host_choose_action(peer_id: int, choice: String) -> void:
 	var tile: Dictionary = tiles[tile_index]
 	var tile_type := str(tile.get("type", ""))
 	var joy := int(players[peer_id].get("joy", 0))
-	var availability := ConceptRules.action_availability(tile_type, joy, int(players[peer_id].get("money", 0)))
+	var availability := _action_availability_for(peer_id, tile_type)
 	if not bool(availability.get(choice, false)):
 		if not sim_fast:
 			_logger().info("DECISION", "player=%d action=%s blocked tile_type=%s joy=%d tile=%d" % [peer_id, choice, tile_type, joy, tile_index])
@@ -15133,6 +15238,7 @@ func _host_choose_action(peer_id: int, choice: String) -> void:
 	# Study opens the quiz modal (top CanvasLayer); bonuses are applied
 	# in _host_answer after the player answers, joy cost included there.
 	if choice == "study":
+		_start_academic_year(peer_id, tile_index)
 		_apply_contract_study(peer_id)
 		var confession := _confession_of(peer_id)
 		var deck: Array = question_decks.get(confession, [])
@@ -15759,13 +15865,15 @@ func _finalize_contract(worker: int, employer_id: int, laps: int, rate: int = 0)
 	players[worker]["contract_rate"] = rate
 	players[worker]["contract_skill"] = int(players[worker].get("contract_skill", 0))
 	players[worker]["contract_expires"] = false
+	players[worker]["job_cells_worked"] = 0
+	players[worker]["current_salary"] = rate * tiles.size()
 	pending = {}
 	stats["contracts"] = int(stats["contracts"]) + 1
 	_stat_p(worker, "contracts_count", 1)
 	_log_key("contract_signed", [{"player": worker}, {"employer": employer_id}, laps])
 	_queue_narration("narr_contract_detail", [{"player": worker}, {"employer": employer_id}, laps])
 	if not sim_fast:
-		_logger().info("CONTRACT", "signed worker=%d employer=%s laps=%d rate_per_tile=%d" % [worker, _employer_display_name(employer_id), laps, rate])
+		_logger().info("CONTRACT", "labor_exchange_hire signed worker=%d employer=%s laps=%d rate_per_tile=%d" % [worker, _employer_display_name(employer_id), laps, rate])
 	_maybe_present_skill_choice(worker)
 
 
@@ -16001,9 +16109,7 @@ func _host_contract_end_offer(proposer: int, worker: int) -> bool:
 	if employer_id == 0 or (proposer != worker and proposer != employer_id):
 		return false
 	if employer_id == BANK_EMPLOYER:
-		players[worker]["employer"] = 0
-		players[worker]["contract_laps_left"] = 0
-		players[worker]["contract_expires"] = false
+		_dismiss_worker(worker, "employer" if proposer == employer_id else "own")
 		_log_key("contract_ended_mutual", [{"player": worker}, {"employer": employer_id}])
 		_broadcast_state()
 		return true
@@ -16022,11 +16128,10 @@ func _host_contract_end_response(peer_id: int, accept: bool) -> void:
 		return
 	var worker := int(pending.get("worker", -1))
 	var employer_id := int(pending.get("employer", 0))
+	var proposer := int(pending.get("proposer", worker))
 	pending = {}
 	if accept and players.has(worker) and int(players[worker].get("employer", 0)) == employer_id:
-		players[worker]["employer"] = 0
-		players[worker]["contract_laps_left"] = 0
-		players[worker]["contract_expires"] = false
+		_dismiss_worker(worker, "employer" if proposer == employer_id else "own")
 		_log_key("contract_ended_mutual", [{"player": worker}, {"employer": employer_id}])
 		_queue_narration("narr_contract_ended", [{"player": worker}])
 	else:
@@ -16053,9 +16158,7 @@ func _host_break_contract(peer_id: int) -> void:
 		_add_money(employer_id, penalty, "money_events_in")
 	elif employer_id == BANK_EMPLOYER:
 		_banker_commission(peer_id, penalty, "contract_penalty")
-	players[peer_id]["employer"] = 0
-	players[peer_id]["contract_laps_left"] = 0
-	players[peer_id]["contract_expires"] = false
+	_dismiss_worker(peer_id, "own")
 	_log_key("contract_broken", [{"player": peer_id}, penalty, {"employer": employer_id}])
 	_maybe_present_skill_choice(peer_id)
 	_broadcast_state()
@@ -16173,9 +16276,7 @@ func _host_end_turn(peer_id: int) -> void:
 		return
 	# Контракт, срок которого истёк на этом круге, завершается сейчас.
 	if bool(players[peer_id].get("contract_expires", false)):
-		players[peer_id]["employer"] = 0
-		players[peer_id]["contract_laps_left"] = 0
-		players[peer_id]["contract_expires"] = false
+		_dismiss_worker(peer_id, "employer")
 		_log_lap_override = clampi(int(players[peer_id].get("laps", 1)), 1, maxi(total_laps, 1))
 		_log_key("contract_finished", [{"player": peer_id}])
 		_log_lap_override = 0
@@ -16850,7 +16951,7 @@ func _perform_random_step() -> void:
 			_host_buy_counter_response(actor, randi_range(0, 1) == 0)
 		"action":
 			var test_tile := int(pending.get("tile", 0))
-			var test_availability := ConceptRules.action_availability(str(tiles[test_tile].get("type", "")), int(players[actor].get("joy", 0)), int(players[actor].get("money", 0)))
+			var test_availability := _action_availability_for(actor, str(tiles[test_tile].get("type", "")))
 			var test_choices: Array = []
 			for test_choice in ["business", "study", "relax"]:
 				if bool(test_availability.get(test_choice, false)):
@@ -17231,7 +17332,7 @@ func _perform_bot_step(actor: int) -> void:
 				_host_shabashka(actor)
 				return
 			var spiritual := tile_type in ["mitzvah", "start"] or pending_tile in ConceptRules.STUDY_TILES
-			var bot_choice := BotAI.post_landing_choice(int(player.get("joy", 0)), str(player.get("role", "sage")), tile_type, spiritual, int(player.get("money", 0)), ConceptRules.ACTION_RELAX_COST)
+			var bot_choice := BotAI.post_landing_choice(int(player.get("joy", 0)), str(player.get("role", "sage")), tile_type, spiritual, int(player.get("money", 0)), ConceptRules.ACTION_RELAX_COST, _study_allowed(actor))
 			if not sim_fast:
 				_logger().info("DECISION", "player=%d action=%s reason=%s joy=%d money=%d tile_type=%s" % [actor, bot_choice, BotAI.post_landing_reason(int(player.get("joy", 0)), tile_type, spiritual, int(player.get("money", 0)), ConceptRules.ACTION_RELAX_COST), int(player.get("joy", 0)), int(player.get("money", 0)), tile_type])
 			if bot_choice == "":
@@ -21350,7 +21451,7 @@ func _run_bot_self_test() -> void:
 	ok = ok and v603_ok
 	checks.append("v603_donate_tts_relax_stats")
 	# 6.0.4: contract term/auction/per-tile/study 50/50/modal.
-	var v604_ok := GAME_VERSION == "6.0.4" and GAME_VERSION_CODE == 76
+	var v604_ok := GAME_VERSION == "6.0.6" and GAME_VERSION_CODE == 78
 	v604_ok = v604_ok and [_contract_rate(1), _contract_rate(2), _contract_rate(3), _contract_rate(4), _contract_rate(5)] == [600, 750, 950, 1200, 1500]
 	if not players.has(3):
 		players[3] = {"name": "Bot 3", "money": 80000, "points": 0, "joy": 6, "laps": 0, "employer": 0, "contract_laps_left": 0, "role": "businessman", "is_bot": true, "position": 0}
@@ -21416,6 +21517,54 @@ func _run_bot_self_test() -> void:
 	if not v604_ok: print("BOT_TEST_BLOCK_FAIL v604_contract_auction employer=", players[1].get("employer"), " rate=", players[1].get("contract_rate"), " money=", players[1].get("money"), " points=", players[1].get("points"), " pending=", pending, " buttons=", contract_buttons_box.get_child_count(), " overlay=", contract_overlay.visible)
 	ok = ok and v604_ok
 	checks.append("v604_contract_auction")
+	# 6.0.5: academic year + pitzuim severance.
+	var v605_ok := true
+	players[1]["joy"] = 6
+	players[1]["money"] = 100000
+	players[1]["employer"] = 0
+	players[1]["professions"] = []
+	_start_academic_year(1, 7)
+	v605_ok = v605_ok and not _study_allowed(1) and not bool(_action_availability_for(1, "enterprise").get("study", true))
+	v605_ok = v605_ok and BotAI.post_landing_choice(6, "sage", "mitzvah", true, 100000, 14400, _study_allowed(1)) != "study"
+	_advance_academic_year(1, 39)
+	v605_ok = v605_ok and not _study_allowed(1) and int(players[1]["study_cells_passed"]) == 39
+	_advance_academic_year(1, 1)
+	v605_ok = v605_ok and _study_allowed(1) and int(players[1]["study_start_cell"]) == -1
+	players[1]["employer"] = 2
+	players[1]["current_salary"] = 40000
+	players[1]["job_cells_worked"] = 39
+	v605_ok = v605_ok and _severance_pay(1, true) == 0
+	players[1]["job_cells_worked"] = 60
+	v605_ok = v605_ok and _severance_pay(1, true) == 60000 and _severance_pay(1, false) == 0
+	players[1]["money"] = 10000
+	players[2]["money"] = 100000
+	v605_ok = v605_ok and _dismiss_worker(1, "employer") == 60000
+	v605_ok = v605_ok and int(players[1]["money"]) == 70000 and int(players[2]["money"]) == 40000 and int(players[1]["job_cells_worked"]) == 0 and int(players[1]["employer"]) == 0
+	players[1]["employer"] = 2
+	players[1]["job_cells_worked"] = 80
+	v605_ok = v605_ok and _dismiss_worker(1, "own") == 0 and int(players[1]["money"]) == 70000 and int(players[1]["job_cells_worked"]) == 0
+	if not v605_ok: print("BOT_TEST_BLOCK_FAIL v605_academic_pitzuim money=", players[1].get("money"), " employer_money=", players[2].get("money"))
+	ok = ok and v605_ok
+	checks.append("v605_academic_pitzuim")
+	var v606_ok := GAME_VERSION == "6.0.6" and GAME_VERSION_CODE == 78
+	players[2]["is_bot"] = true
+	players[2]["employer"] = 1
+	players[2]["joy"] = -3
+	players[2]["job_cells_worked"] = 40
+	players[2]["current_salary"] = 30000
+	players[2]["money"] = 10000
+	players[1]["money"] = 100000
+	for profile_i in CharacterProfiles.count():
+		v606_ok = v606_ok and CharacterProfiles.by_index(profile_i).get("starting_job", "missing") == null
+	v606_ok = v606_ok and _maybe_dismiss_negative_mood_bot(2)
+	v606_ok = v606_ok and int(players[2]["employer"]) == 0 and int(players[2]["money"]) == 10000 and int(players[1]["money"]) == 100000
+	players[2]["employer"] = 1
+	players[2]["joy"] = -2
+	v606_ok = v606_ok and not _maybe_dismiss_negative_mood_bot(2)
+	players[2]["employer"] = 0
+	if not v606_ok: print("BOT_TEST_BLOCK_FAIL v606_labor_exchange")
+	ok = ok and v606_ok
+	checks.append("v606_labor_exchange_no_start_no_dividends_bot_dismissal")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 

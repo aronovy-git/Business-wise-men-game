@@ -87,8 +87,8 @@ static func post_landing_reason(joy: int, tile_type: String, spiritual_tile: boo
 	return "profile_study"
 
 
-static func post_landing_choice(joy: int, _role: String, tile_type: String, _spiritual_tile: bool, money: int = 999999999, relax_cost: int = 14400) -> String:
+static func post_landing_choice(joy: int, _role: String, tile_type: String, _spiritual_tile: bool, money: int = 999999999, relax_cost: int = 14400, study_allowed: bool = true) -> String:
 	# Compatibility wrapper: BotUtility guarantees the returned choice
 	# is available.  In particular joy <= 0 now rests instead of
 	# repeatedly requesting blocked Business/Study.
-	return RulesFacade.bot_choice(joy, tile_type, money, relax_cost)
+	return RulesFacade.bot_choice(joy, tile_type, money, relax_cost, study_allowed)

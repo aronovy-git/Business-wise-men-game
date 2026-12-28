@@ -36,8 +36,8 @@ static func passive_wisdom(source: String = "") -> int:
 	return Morale.passive_wisdom(source)
 
 
-static func bot_choice(joy: int, tile_type: String, money: int = 999999999, relax_cost: int = 14400) -> String:
-	return BotUtility.post_landing_choice(joy, tile_type, money, relax_cost)
+static func bot_choice(joy: int, tile_type: String, money: int = 999999999, relax_cost: int = 14400, study_allowed: bool = true) -> String:
+	return BotUtility.post_landing_choice(joy, tile_type, money, relax_cost, study_allowed)
 
 
 static func bot_fallback_kind(pending_kind: String) -> String:
