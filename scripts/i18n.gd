@@ -708,6 +708,7 @@ const STRINGS := {
 	"ability_have_points": ["Ваши очки: %d", "החוכמה שלך: %d", "Your wisdom: %d"],
 	"ability_locked_shares": ["нужны акции на %d (у вас %d)", "צריך מניות בשווי %d (יש לך %d)", "needs shares worth %d (you have %d)"],
 	"ability_locked_points": ["нужно %d мудрости (у вас %d)", "צריך %d חוכמה (יש לך %d)", "needs %d wisdom (you have %d)"],
+	"profession_requirements": ["Мудрость %d (у вас %d) · Настроение %d (у вас %d)", "חוכמה %d (יש לך %d) · מצב רוח %d (יש לך %d)", "Wisdom %d (you have %d) · Mood %d (you have %d)"],
 	"ability_owned": ["%s · уровень %d", "%s · רמה %d", "%s · level %d"],
 	"ability_promote": ["Продвинуть до %d · %d монет", "קידום לרמה %d · %d מטבעות", "Promote to %d · %d coins"],
 	"ability_max": ["Уровень 3 — максимум", "רמה 3 — מקסימום", "Level 3 — maximum"],

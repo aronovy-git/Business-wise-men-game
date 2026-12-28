@@ -33,8 +33,8 @@ const LogHighlight := preload("res://scripts/log_highlight.gd")
 const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
-const GAME_VERSION := "6.0.6"
-const GAME_VERSION_CODE := 78
+const GAME_VERSION := "6.0.7"
+const GAME_VERSION_CODE := 79
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
 # external-config priority at startup. Log export still copies the
@@ -117,8 +117,7 @@ const EVENT_PAY := {"шохет": 75, "моэль": 100, "цадик": 95, "им
 # сильные профессии позже: строитель/банкир/врач/адвокат дают больше дохода.
 const CEO_COEFF := 1.25  # п.4: CEO — всё деловое улучшается на 25%
 const SPIRITUAL_COEFF := 8.0 / 6.0  # п.5: у обычного 6, у Цадика/наставника 8
-const PROFESSION_THRESHOLDS := {"CEO": 168000, "строитель": 108000, "банкир": 96000, "врач": 84000, "адвокат": 72000, "торговец": 60000, "повар": 48000, "водитель": 36000}  # стоимость акций в экономике ₪
-const PROFESSION_SLOT_THRESHOLDS := [36000, 78000, 120000]  # стоимость акций
+const PROFESSION_REQUIREMENTS := {"водитель": {"required_wisdom": 5, "required_mood": 0}, "повар": {"required_wisdom": 8, "required_mood": 0}, "торговец": {"required_wisdom": 12, "required_mood": 5}, "адвокат": {"required_wisdom": 18, "required_mood": 5}, "строитель": {"required_wisdom": 20, "required_mood": 5}, "врач": {"required_wisdom": 22, "required_mood": 10}, "банкир": {"required_wisdom": 25, "required_mood": 10}, "CEO": {"required_wisdom": 35, "required_mood": 15}}
 const PROFESSIONS := ["повар", "банкир", "торговец", "строитель", "врач", "водитель", "адвокат", "CEO"]
 const ABILITY_CAP := 3
 # Цены приобретения/продвижения (v1.14, пункт 3): сильные дороже, слабые дешевле.
@@ -9113,13 +9112,14 @@ func _refresh_ability_overlay() -> void:
 			label.text += " · " + _tr("ability_limit_reached" if level >= 3 else "ability_unavailable")
 			plate_box.modulate = Color(0.55, 0.55, 0.58, 0.75)
 		var promote_button := _make_button(_tr("ability_max") if level >= 3 else _tr("ability_promote") % [level + 1, _ability_price(ability, level + 1, my_id)], 18, level < 3 and not promote_blocked, "up", _tr("tip_ability"))
-		promote_button.disabled = promote_blocked or money <= _ability_price(ability, mini(level + 1, 3), my_id)
+		promote_button.disabled = promote_blocked or money <= _ability_price(ability, mini(level + 1, 3), my_id) or (track == "profession" and not bool(_profession_requirement_status(my_id, ability)["ok"]))
 		promote_button.pressed.connect(_on_ability_pressed.bind("promote", ability, ""))
 		row.add_child(promote_button)
 	for ability_variant in _all_choices(my_id, track):
 		var ability := str(ability_variant)
 		var threshold := _ability_threshold(ability, track)
-		var reached := have >= threshold
+		var req_status := _profession_requirement_status(my_id, ability) if track == "profession" else {}
+		var reached := bool(req_status.get("ok", false)) if track == "profession" else have >= threshold
 		var price := _ability_price(ability, 1, my_id)
 		var plate_box := _plate(ability_box)
 		var row := HBoxContainer.new()
@@ -9127,13 +9127,25 @@ func _refresh_ability_overlay() -> void:
 		plate_box.add_child(row)
 		row.add_child(_make_icon(_ability_icon_kind(ability), 40.0, _tr("tip_ability")))
 		var lock_text := ""
-		if not reached:
-			lock_text = " · " + (_tr("ability_locked_shares") % [threshold, _share_value(my_id)] if track == "profession" else _tr("ability_locked_points") % [threshold, have])
+		if track == "profession":
+			lock_text = " · " + _tr("profession_requirements") % [int(req_status["required_wisdom"]), int(req_status["wisdom"]), int(req_status["required_mood"]), int(req_status["mood"])]
+		elif not reached:
+			lock_text = " · " + (_tr("ability_locked_points") % [threshold, have])
 		var learn_text := (" · " + (_tr("profession_learning_laps") % _profession_learning_laps(ability, my_id))) if track == "profession" else ""
 		var label := _make_label("%s%s%s\n%d / %d / %d" % [I18n.skill_name(ability, language, my_confession), lock_text, learn_text, price, _ability_price(ability, 2, my_id), _ability_price(ability, 3, my_id)], 18)
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row.add_child(label)
+		if track == "profession":
+			var wisdom_req := _make_label("%s %d/%d" % [_tr("points_short"), int(req_status["wisdom"]), int(req_status["required_wisdom"])], 16)
+			if "wisdom" in req_status["missing"]: wisdom_req.modulate = Color(1, 0.25, 0.25)
+			row.add_child(_make_icon("points", 24.0, _tr("points_short")))
+			row.add_child(wisdom_req)
+			var mood_req := _make_label("%s %d/%d" % [_tr("joy_short"), int(req_status["mood"]), int(req_status["required_mood"])], 16)
+			if "mood" in req_status["missing"]: mood_req.modulate = Color(1, 0.25, 0.25)
+			row.add_child(_make_icon("joy", 24.0, _tr("joy_short")))
+			row.add_child(mood_req)
+			if money <= price: label.modulate = Color(1, 0.45, 0.45)
 		if not reached:
 			row.add_child(_make_icon("lock", 30.0, lock_text))
 		var limit_reached := track == "profession" and owned.size() >= ABILITY_CAP
@@ -12197,7 +12209,7 @@ func _show_player_popup(peer_id: int) -> void:
 				var next_prof := -1
 				for ability in _all_choices(peer_id, "profession"):
 					var threshold := _ability_threshold(str(ability), "profession")
-					if _choice_level(peer_id, "profession") < threshold and (next_prof < 0 or threshold < next_prof):
+					if not bool(_profession_requirement_status(peer_id, str(ability))["ok"]) and (next_prof < 0 or threshold < next_prof):
 						next_prof = threshold
 				lines.append(_tr("popup_shares_value") % [_share_value(peer_id), _capital_of(peer_id)])
 				lines.append(_tr("popup_professions") % [skills_text if skills_text != "" else _tr("popup_skills_none"), _tr("popup_next_profession") % next_prof if next_prof > 0 else ""])
@@ -13811,8 +13823,22 @@ func _add_points(peer_id: int, delta: int, source: String = "") -> void:
 	_update_choice_queues()
 
 
+func _profession_requirement(ability: String) -> Dictionary:
+	return PROFESSION_REQUIREMENTS.get(ability, {"required_wisdom": 999999, "required_mood": 999999})
+
+
+func _profession_requirement_status(peer_id: int, ability: String) -> Dictionary:
+	var req := _profession_requirement(ability)
+	var wisdom := int(players[peer_id].get("points", 0)) if players.has(peer_id) else 0
+	var mood := int(players[peer_id].get("joy", 0)) if players.has(peer_id) else 0
+	var missing: Array = []
+	if wisdom < int(req["required_wisdom"]): missing.append("wisdom")
+	if mood < int(req["required_mood"]): missing.append("mood")
+	return {"ok": missing.is_empty(), "missing": missing, "wisdom": wisdom, "mood": mood, "required_wisdom": int(req["required_wisdom"]), "required_mood": int(req["required_mood"])}
+
+
 func _ability_threshold(ability: String, track: String) -> int:
-	return int(PROFESSION_THRESHOLDS.get(ability, 999999)) if track == "profession" else int(SKILL_THRESHOLDS.get(ability, 999999))
+	return int(_profession_requirement(ability)["required_wisdom"]) if track == "profession" else int(SKILL_THRESHOLDS.get(ability, 999999))
 
 
 func _choice_level(peer_id: int, track: String) -> int:
@@ -13821,7 +13847,7 @@ func _choice_level(peer_id: int, track: String) -> int:
 	if not players.has(peer_id):
 		return 0
 	if track == "profession":
-		return maxi(_share_value(peer_id), int(players[peer_id].get("peak_shares", 0)))
+		return int(players[peer_id].get("points", 0))
 	return maxi(int(players[peer_id].get("points", 0)), int(players[peer_id].get("peak_points", 0)))
 
 
@@ -13850,7 +13876,10 @@ func _available_choices(peer_id: int, track: String) -> Array:
 	for ability in _all_choices(peer_id, track):
 		if str(ability) == learning_ability:
 			continue
-		if level >= _ability_threshold(str(ability), track):
+		if track == "profession":
+			if bool(_profession_requirement_status(peer_id, str(ability))["ok"]):
+				available.append(ability)
+		elif level >= _ability_threshold(str(ability), track):
 			available.append(ability)
 	return available
 
@@ -14051,8 +14080,6 @@ func _host_ability(peer_id: int, action: String, ability: String, replace_abilit
 				if not sim_fast:
 					_logger().info("DECISION", "player=%d action=acquire_ability blocked reason=duplicate_profession ability=%s" % [peer_id, ability])
 				return false
-			if _choice_level(peer_id, track) < _ability_threshold(ability, track):
-				return false
 			if owned.size() >= ABILITY_CAP and replace_ability not in owned:
 				return false
 			if owned.size() < ABILITY_CAP and replace_ability != "":
@@ -14061,7 +14088,11 @@ func _host_ability(peer_id: int, action: String, ability: String, replace_abilit
 		else:
 			return false
 		var learn_price := _ability_price(ability, target_level, peer_id)
-		if money <= learn_price:
+		var req_status := _profession_requirement_status(peer_id, ability)
+		var req_ok := bool(req_status["ok"]) and money > learn_price
+		if not sim_fast:
+			_logger().info("PROFESSION", "learning_start_attempt player=%d profession=%s wisdom=%d required_wisdom=%d mood=%d required_mood=%d money=%d price=%d result=%s missing=%s" % [peer_id, ability, int(req_status["wisdom"]), int(req_status["required_wisdom"]), int(req_status["mood"]), int(req_status["required_mood"]), money, learn_price, "success" if req_ok else "rejected", ",".join(req_status["missing"]) + (",money" if money <= learn_price else "")])
+		if not req_ok:
 			return false
 		if not sim_fast:
 			_logger().info("DECISION", "player=%d action=acquire_ability ability=%s amount=%d mode=%s" % [peer_id, ability, learn_price, action])
@@ -14180,6 +14211,8 @@ func _advance_profession_learning(peer_id: int) -> void:
 	players[peer_id]["profession_levels"] = levels
 	players[peer_id]["profession_learning"] = {}
 	players[peer_id]["profession_lap"] = int(players[peer_id].get("laps", 0))
+	if not sim_fast:
+		_logger().info("PROFESSION", "learning_complete player=%d profession=%s level=%d wisdom=%d mood=%d" % [peer_id, ability, target_level, int(players[peer_id].get("points", 0)), int(players[peer_id].get("joy", 0))])
 	var action := str(learning.get("action", "acquire"))
 	_add_joy(peer_id, PROFESSION_JOY_ACQUIRE if action == "acquire" else PROFESSION_JOY_PROMOTE, "profession_" + action)
 	if action == "acquire":
@@ -19260,8 +19293,8 @@ func _run_bot_self_test() -> void:
 		set_meta("bot_test_first_fail", checks[checks.size()-1])
 		print("BOT_TEST_FIRST_FAIL ", checks[checks.size()-1])
 	# П.20/21/22: допуск по акциям, иконки/тултипы, все окна компактны.
-	var v118_ok := PROFESSION_THRESHOLDS["водитель"] == 36000 and PROFESSION_THRESHOLDS["строитель"] == 108000
-	v118_ok = v118_ok and PROFESSION_SLOT_THRESHOLDS == [36000, 78000, 120000]
+	var v118_ok := int(_profession_requirement("водитель")["required_wisdom"]) == 5 and int(_profession_requirement("строитель")["required_wisdom"]) == 20
+	v118_ok = v118_ok and PROFESSION_REQUIREMENTS.size() == 8
 	v118_ok = v118_ok and _ability_icon_kind("банкир") == "bank" and _ability_icon_kind("цадик") == "synagogue" and _ability_icon_kind("имам") == "crescent"
 	var chip := _icon_caption("shares", "900", _tr("tip_shares"))
 	v118_ok = v118_ok and chip.get_child_count() == 2 and (chip.get_child(0) as Control).tooltip_text != ""
@@ -21565,6 +21598,19 @@ func _run_bot_self_test() -> void:
 	if not v606_ok: print("BOT_TEST_BLOCK_FAIL v606_labor_exchange")
 	ok = ok and v606_ok
 	checks.append("v606_labor_exchange_no_start_no_dividends_bot_dismissal")
+	var v607_ok := GAME_VERSION == "6.0.7" and GAME_VERSION_CODE == 79
+	players[1]["points"] = 4
+	players[1]["joy"] = 20
+	players[1]["money"] = 100000
+	v607_ok = v607_ok and not bool(_profession_requirement_status(1, "водитель")["ok"])
+	players[1]["points"] = 35
+	players[1]["joy"] = 14
+	v607_ok = v607_ok and not bool(_profession_requirement_status(1, "CEO")["ok"]) and "mood" in _profession_requirement_status(1, "CEO")["missing"]
+	players[1]["joy"] = 15
+	v607_ok = v607_ok and bool(_profession_requirement_status(1, "CEO")["ok"]) and _profession_learning_laps("CEO", 1) == 2
+	if not v607_ok: print("BOT_TEST_BLOCK_FAIL v607_profession_requirements")
+	ok = ok and v607_ok
+	checks.append("v607_profession_wisdom_mood")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
@@ -21948,7 +21994,7 @@ func _run_simulations(game_count: int, base_seed: int) -> void:
 	summary["ability_breakdown"] = ability_breakdown
 	summary["dice_move"] = _dice_stats(dice_audit_move)
 	summary["business_pct"] = {"negative": dice_audit_business[0], "zero": dice_audit_business[1], "positive": dice_audit_business[2], "mean_pct": snappedf(float(business_pct_sum) / float(maxi(dice_audit_business[0] + dice_audit_business[1] + dice_audit_business[2], 1)), 0.01)}
-	summary["weights"] = {"winner": "mitzvah_points", "donate_points_per_100": DONATE_POINTS_PER_100, "start_money": START_MONEY, "dividend_rate": DIVIDEND_RATE, "mitzvah": MITZVAH_POINTS, "mitzvah_only": MITZVAH_ONLY_POINTS, "event_chance": EVENT_CHANCE, "event_points": EVENT_POINTS, "skill_thresholds": SKILL_THRESHOLDS, "skill_slot_thresholds": SKILL_SLOT_THRESHOLDS, "profession_thresholds": PROFESSION_THRESHOLDS, "profession_slot_thresholds": PROFESSION_SLOT_THRESHOLDS, "banker_commission_rate": BANKER_COMMISSION_RATE, "profession_event_chance": PROFESSION_EVENT_CHANCE, "profession_event_points": PROFESSION_EVENT_POINTS, "penalty_profession_share": PENALTY_PROFESSION_SHARE, "professions": PROFESSIONS, "ability_prices": ABILITY_PRICES, "ability_level_mult": ABILITY_LEVEL_MULT, "ability_cap": ABILITY_CAP}
+	summary["weights"] = {"winner": "mitzvah_points", "donate_points_per_100": DONATE_POINTS_PER_100, "start_money": START_MONEY, "dividend_rate": DIVIDEND_RATE, "mitzvah": MITZVAH_POINTS, "mitzvah_only": MITZVAH_ONLY_POINTS, "event_chance": EVENT_CHANCE, "event_points": EVENT_POINTS, "skill_thresholds": SKILL_THRESHOLDS, "skill_slot_thresholds": SKILL_SLOT_THRESHOLDS, "profession_requirements": PROFESSION_REQUIREMENTS, "banker_commission_rate": BANKER_COMMISSION_RATE, "profession_event_chance": PROFESSION_EVENT_CHANCE, "profession_event_points": PROFESSION_EVENT_POINTS, "penalty_profession_share": PENALTY_PROFESSION_SHARE, "professions": PROFESSIONS, "ability_prices": ABILITY_PRICES, "ability_level_mult": ABILITY_LEVEL_MULT, "ability_cap": ABILITY_CAP}
 	print("SIM_SUMMARY %s elapsed_ms=%d" % [str(summary), Time.get_ticks_msec() - t0])
 	get_tree().quit(0 if finished_games == game_count else 1)
 
