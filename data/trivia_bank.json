@@ -1,0 +1,19 @@
+{
+ "generated_at": "seed",
+ "questions": [
+  {
+   "id": "seed1",
+   "question": "Which chemical element has atomic number 79?",
+   "answers": [
+    "Silver",
+    "Gold",
+    "Platinum",
+    "Mercury"
+   ],
+   "correct": 1,
+   "elo": 1200,
+   "difficulty": "medium",
+   "category": "science"
+  }
+ ]
+}

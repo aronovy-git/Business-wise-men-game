@@ -34,8 +34,8 @@ const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
 const TriviaManagerScript := preload("res://scripts/trivia_manager.gd")
-const GAME_VERSION := "6.0.9"
-const GAME_VERSION_CODE := 81
+const GAME_VERSION := "6.0.10"
+const GAME_VERSION_CODE := 82
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
 # external-config priority at startup. Log export still copies the
@@ -249,7 +249,6 @@ var _update_download_url: String = ""  # п.19: локальный игрок д
 # --- только на хосте ---
 var question_decks: Dictionary = {}
 var trivia = TriviaManagerScript.new()
-var trivia_endpoint := ""
 var trivia_elo := 1200
 var trivia_http: HTTPRequest  # конфессия -> колода индексов вопросов (только хост)
 var question_counter: int = 0
@@ -1468,36 +1467,35 @@ func _trivia_init() -> void:
 	var fallback: Array = []
 	for q in Questions.get_questions():
 		fallback.append({"question": str(q.get("question", "")), "answers": q.get("options", []), "correct": int(q.get("answer", 0)), "elo": 1200})
-	trivia.configure(trivia_endpoint, trivia_elo, fallback, language)
+	trivia.configure(trivia_elo, fallback, language)
 	if not sim_fast:
-		_logger().info("TRIVIA", "init source=%s buffer=%d elo=%d endpoint_set=%s" % [trivia.last_source, trivia.buffer.size(), trivia.elo, str(trivia_endpoint != "")])
+		_logger().info("TRIVIA", "init source=%s buffer=%d bank=%d elo=%d bank_status=%s" % [trivia.last_source, trivia.buffer.size(), trivia.bank.size(), trivia.elo, trivia.last_bank_status])
 
 
-func _trivia_prefetch() -> void:
+func _trivia_bank_download() -> void:
 	if trivia.buffer.is_empty():
 		_trivia_init()
-	if not trivia.needs_prefetch() or trivia_http != null:
+	if not trivia.needs_bank_refresh() or trivia_http != null:
 		return
 	trivia_http = HTTPRequest.new()
 	add_child(trivia_http)
-	trivia_http.request_completed.connect(_on_trivia_prefetch_done)
-	var err := trivia_http.request(trivia.prefetch_url(10))
+	trivia_http.request_completed.connect(_on_trivia_bank_download_done)
+	var err := trivia_http.request(trivia.BANK_URL)
 	if not sim_fast:
-		_logger().info("TRIVIA", "prefetch buffer=%d elo=%d err=%d" % [trivia.buffer.size(), trivia.elo, err])
+		_logger().info("TRIVIA", "bank_download buffer=%d elo=%d err=%d" % [trivia.buffer.size(), trivia.elo, err])
 	if err != OK:
 		trivia_http.queue_free()
 		trivia_http = null
 
 
-func _on_trivia_prefetch_done(_result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+func _on_trivia_bank_download_done(_result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	var added := 0
 	if code >= 200 and code < 300:
-		added = trivia.ingest(JSON.parse_string(body.get_string_from_utf8()))
-		trivia.last_proxy_status = "ok" if added > 0 else "fallback"
+		added = trivia.ingest_bank(JSON.parse_string(body.get_string_from_utf8()))
 	else:
-		trivia.last_proxy_status = "error"
+		trivia.last_bank_status = "error"
 	if not sim_fast:
-		_logger().info("TRIVIA", "prefetch_done code=%d added=%d buffer=%d source=%s fallback=local" % [code, added, trivia.buffer.size(), trivia.last_source])
+		_logger().info("TRIVIA", "bank_download_done code=%d bank=%d buffer=%d source=%s fallback=cache/local" % [code, added, trivia.buffer.size(), trivia.last_source])
 	if trivia_http != null:
 		trivia_http.queue_free()
 		trivia_http = null
@@ -1519,7 +1517,6 @@ func _load_settings() -> void:
 			language = "ru"
 		narration_enabled = bool(cfg.get_value("appearance", "narration_enabled", true))
 		display_currency = str(cfg.get_value("appearance", "display_currency", "ILS"))
-		trivia_endpoint = str(cfg.get_value("trivia", "endpoint", ""))
 		trivia_elo = clampi(int(cfg.get_value("trivia", "elo", 1200)), 100, 3000)
 		if display_currency not in ["ILS", "USD", "RUB"]:
 			display_currency = "ILS"
@@ -1578,7 +1575,6 @@ func _save_settings() -> void:
 	cfg.set_value("appearance", "brightness", brightness)
 	cfg.set_value("appearance", "language", language)
 	cfg.set_value("appearance", "display_currency", display_currency)
-	cfg.set_value("trivia", "endpoint", trivia_endpoint)
 	cfg.set_value("trivia", "elo", trivia.elo)
 	cfg.set_value("appearance", "narration_enabled", narration_enabled)
 	cfg.set_value("appearance", "voice_commands_enabled", voice_commands_enabled)
@@ -7982,13 +7978,14 @@ func _rebuild_trivia_stats() -> void:
 	if stats_chart_box == null:
 		return
 	var snap := trivia.stats_snapshot()
-	_logger().info("TRIVIA", "stats_open elo=%d accuracy=%.1f total=%d buffer=%d proxy=%s" % [int(snap["elo"]), float(snap["accuracy"]), int(snap["total"]), trivia.buffer.size(), str(snap["last_proxy_status"])])
+	_logger().info("TRIVIA", "stats_open elo=%d accuracy=%.1f total=%d buffer=%d bank=%s" % [int(snap["elo"]), float(snap["accuracy"]), int(snap["total"]), trivia.buffer.size(), str(snap["bank_status"])])
 	var box := _plate(stats_chart_box)
 	box.name = "TriviaStats"
 	box.add_child(_icon_caption("chart", _tr("trivia_stats_title"), _tr("tip_trivia_stats"), 26.0, 20))
 	var summary := _make_label(_tr("trivia_stats_summary") % [int(snap["elo"]), int(snap["session_delta"]), float(snap["accuracy"]), int(snap["correct"]), int(snap["total"]), int(snap["streak"]), int(snap["best_streak"]), int(snap["wisdom_earned"])], 17)
 	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(summary)
+	box.add_child(_make_label(_tr("trivia_stats_history") % [int(snap["history_count"]), int(snap["mastered_count"]), int(snap["bank_size"])], 16))
 	var by_diff: Dictionary = snap["by_difficulty"]
 	for diff in ["easy", "medium", "hard"]:
 		var row: Dictionary = by_diff.get(diff, {"total": 0, "correct": 0})
@@ -8010,7 +8007,7 @@ func _rebuild_trivia_stats() -> void:
 			var pct2 := 100.0 * float(correct2) / float(total2) if total2 > 0 else 0.0
 			box.add_child(_make_label(_tr("trivia_stats_row") % [str(cat), correct2, total2, pct2], 15))
 	var buffers: Dictionary = snap["buffers"]
-	var cache_label := _make_label(_tr("trivia_stats_cache") % [int(buffers.get("ru", 0)), int(buffers.get("en", 0)), int(buffers.get("he", 0)), int(snap["seen_count"]), str(snap["last_proxy_status"]), str(snap["source"])], 15)
+	var cache_label := _make_label(_tr("trivia_stats_cache") % [int(buffers.get("ru", 0)), int(buffers.get("en", 0)), int(buffers.get("he", 0)), int(snap["seen_count"]), str(snap["bank_status"]), str(snap["source"])], 15)
 	cache_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(cache_label)
 	if is_developer_mode():
@@ -15391,7 +15388,7 @@ func _host_choose_action(peer_id: int, choice: String) -> void:
 		var q_index := int(deck.pop_back()) if not deck.is_empty() else 0
 		question_decks[confession] = deck
 		question_counter += 1
-		_trivia_prefetch()
+		_trivia_bank_download()
 		pending = {"kind": "question", "actor": peer_id, "tile": tile_index, "confession": confession, "q_index": q_index, "key": "study-%d-%d" % [peer_id, question_counter], "study_gain": _study_gain_for(peer_id, tile_type, tile_index), "study_joy": _study_joy_for(peer_id)}
 		if not sim_fast:
 			_logger().info("DECISION", "player=%d action=study quiz tile=%d q=%d trivia_elo=%d buffer=%d source=%s wisdom=%d" % [peer_id, tile_index, q_index, trivia.elo, trivia.buffer.size(), trivia.last_source, int(players[peer_id].get("points", 0))])
@@ -15639,7 +15636,7 @@ func _host_answer(peer_id: int, answer_index: int) -> void:
 	var study_joy := int(pending.get("study_joy", 0))
 	var trivia_correct := answer_index == int(question["answer"]) or _mode_active(peer_id)
 	var trivia_wisdom_gain := 1 if trivia_correct else 0
-	trivia.record_answer(trivia.elo, trivia_correct, trivia.difficulty_for_elo(trivia.elo), q_confession, trivia_wisdom_gain)
+	trivia.record_answer(trivia.elo, trivia_correct, trivia.difficulty_for_elo(trivia.elo), q_confession, trivia_wisdom_gain, q_confession + ":" + str(q_index))
 	trivia_elo = trivia.elo
 	_save_settings()
 	if not sim_fast:
@@ -21729,15 +21726,17 @@ func _run_bot_self_test() -> void:
 	if not v607_ok: print("BOT_TEST_BLOCK_FAIL v607_profession_requirements")
 	ok = ok and v607_ok
 	checks.append("v607_profession_wisdom_mood")
-	var v608_ok := GAME_VERSION == "6.0.9" and GAME_VERSION_CODE == 81
+	var v608_ok := GAME_VERSION == "6.0.10" and GAME_VERSION_CODE == 82
 	var tm = TriviaManagerScript.new()
-	tm.configure("", 1200, [{"question": "q", "answers": ["a"], "correct": 0, "elo": 1200}])
-	v608_ok = v608_ok and tm.prefetch_url() == "" and not tm.next_question().is_empty() and tm.record_answer(1200, true) == 1216
-	tm.configure("https://example.invalid/trivia", 1200, [])
-	v608_ok = v608_ok and tm.needs_prefetch() and tm.ingest({"questions": [{"id": 1, "question": "x", "answers": ["a"], "correct": 0, "elo": 1300}]}) == 1
+	tm.stats_path = "user://trivia_stats_test.json"
+	tm.bank_cache_path = "user://trivia_bank_test.json"
+	tm.reset_stats()
+	tm.configure(1200, [{"id": "q1", "question": "q", "answers": ["a"], "correct": 0, "elo": 1200}])
+	v608_ok = v608_ok and not tm.next_question().is_empty() and tm.record_answer(1200, true, "medium", "general", 1, "q1") == 1216
+	v608_ok = v608_ok and tm.ingest_bank({"questions": [{"id": "b1", "question": "x", "answers": ["a"], "correct": 0, "elo": 1300}]}) == 1
 	if not v608_ok: print("BOT_TEST_BLOCK_FAIL v608_trivia")
 	ok = ok and v608_ok
-	checks.append("v608_trivia_proxy_buffer_elo")
+	checks.append("v608_trivia_bank_buffer_elo")
 	var v609_ok := str(ProjectSettings.get_setting("application/config/version", "")) == GAME_VERSION
 	tm.stats_path = "user://trivia_stats_test.json"
 	tm.reset_stats()
@@ -21749,6 +21748,21 @@ func _run_bot_self_test() -> void:
 	if not v609_ok: print("BOT_TEST_BLOCK_FAIL v609_trivia_stats")
 	ok = ok and v609_ok
 	checks.append("v609_debug_version_trivia_stats")
+	var v610_ok: bool = tm.NEW_SHARE == 0.75 and tm.REPEAT_MIN_GAP == 3
+	tm.reset_stats()
+	tm.configure(1200, [])
+	tm.ingest_bank({"questions": [{"id": "a", "question": "a?", "answers": ["a"], "correct": 0, "elo": 1200}, {"id": "b", "question": "b?", "answers": ["b"], "correct": 0, "elo": 1200}]}, 1000000)
+	tm.record_answer(1200, true, "medium", "general", 1, "a")
+	v610_ok = v610_ok and str(tm.next_question(true).get("id", "")) != "a"  # repeat gap <3 blocked
+	tm.record_answer(1200, true, "medium", "general", 1, "x1")
+	tm.record_answer(1200, true, "medium", "general", 1, "x2")
+	tm.record_answer(1200, true, "medium", "general", 1, "x3")
+	v610_ok = v610_ok and str(tm.next_question(true).get("id", "")) == "a"
+	tm.record_answer(1200, true, "medium", "general", 1, "a")
+	v610_ok = v610_ok and tm.mastered_count() >= 1 and not tm.needs_bank_refresh(1000000 + 3600) and tm.needs_bank_refresh(1000000 + 8 * 24 * 3600)
+	if not v610_ok: print("BOT_TEST_BLOCK_FAIL v610_trivia_7525_mastered_bank")
+	ok = ok and v610_ok
+	checks.append("v610_trivia_7525_history_mastered_weekly_bank")
 	print("BOT_TEST_%s elapsed_ms=%d checks=%s steps=%d stats=%s standings=%s" % ["OK" if ok else "FAIL", Time.get_ticks_msec() - test_t0, ",".join(checks), steps, str(stats), str(standings)])
 	get_tree().quit(0 if ok else 1)
 
