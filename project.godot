@@ -11,14 +11,14 @@ config_version=5
 [application]
 
 config/name="The Sage and the Businessman"
-config/version="6.0.16"
+config/version="6.0.17"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
 config/icon="res://icon.svg"
 run/low_processor_usage_mode=true
 run/low_processor_usage_mode_sleep_usec=33000
 run/max_fps=60
-boot_splash/bg_color=Color(0.88, 0.95, 0.88, 1)
+boot_splash/bg_color=Color(0.89, 0.95, 0.89, 1)
 
 [autoload]
 
@@ -46,7 +46,7 @@ theme/default_font_multichannel_signed_distance_field=true
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
-environment/defaults/default_clear_color=Color(0.88, 0.95, 0.88, 1)
+environment/defaults/default_clear_color=Color(0.89, 0.95, 0.89, 1)
 
 [audio]
 

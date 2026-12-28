@@ -310,6 +310,11 @@ func _build_header() -> Control:
 		var method := str(a[2])
 		b.pressed.connect(func() -> void: main.call(method))
 		row.add_child(b)
+	var trivia_b := _button(_tr("trivia_mode"), "chart", false, false, "тривия trivia טריוויה")
+	trivia_b.custom_minimum_size = Vector2(150, 48)
+	trivia_b.size_flags_horizontal = Control.SIZE_SHRINK_END
+	trivia_b.pressed.connect(func() -> void: main.call("_open_trivia_mode"))
+	row.add_child(trivia_b)
 	logs_button = _button("", "journal", false, false, "логи дебаг logs debug יומנים")
 	logs_button.tooltip_text = _tr("logs_debug_title")
 	logs_button.custom_minimum_size = Vector2(52, 48)

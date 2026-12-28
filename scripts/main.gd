@@ -34,8 +34,8 @@ const GameMath := preload("res://scripts/game_math.gd")
 const HostCode := preload("res://scripts/host_code.gd")
 const SaveRefs := preload("res://scripts/save_refs.gd")
 const TriviaManagerScript := preload("res://scripts/trivia_manager.gd")
-const GAME_VERSION := "6.0.16"
-const GAME_VERSION_CODE := 88
+const GAME_VERSION := "6.0.17"
+const GAME_VERSION_CODE := 89
 # Crash-isolation safe build: no injected Android plugin/provider,
 # no storage/microphone permissions, no Downloads config unpack or
 # external-config priority at startup. Log export still copies the
@@ -256,6 +256,9 @@ var trivia_token := ""
 var trivia_backoff := 6.0
 var trivia_bank_page := 0
 var trivia_bank_filter := ""
+var trivia_overlay: Control = null
+var trivia_body: VBoxContainer = null
+var trivia_session := {"total":0,"correct":0,"streak":0,"wisdom":0}
 var trivia_current := {}  # конфессия -> колода индексов вопросов (только хост)
 var question_counter: int = 0
 var stats := {"questions": 0, "business": 0, "tithe": 0, "contracts": 0, "dividends": 0, "trades": 0, "prison": 0, "loss_money": 0, "majority": {}, "skills": 0, "events": 0, "event_payments": 0, "event_to_players": 0, "revaluations": 0, "market_abs_change": 0, "trials": 0, "trial_withstand": 0, "trial_cheat": 0, "trial_cheat_points_total": 0, "trial_withstand_points_total": 0, "trials_righteous": 0, "trial_withstand_righteous": 0, "trials_businessman": 0, "trial_withstand_businessman": 0, "donations": 0, "donation_value": 0, "donation_points": 0, "professions": 0, "profession_events": 0, "profession_payments": 0, "profession_to_players": 0, "min_money": {}, "negative_players": {}, "tithe_paid": 0, "tithe_skipped": 0, "share_purchases": 0, "share_purchase_spend": 0, "negotiations": 0, "neg_accepted": 0, "neg_counter": 0, "neg_refused": 0, "neg_counter_accepted": 0, "neg_counter_declined": 0, "neg_price_pct_sum": 0, "negative_occurrences": 0, "penalty_events": 0, "penalty_payments": 0, "penalty_to_players": 0, "banker_commission_total": 0, "banker_commission_count": 0, "ability_promotions": 0, "event_owner_share_total": 0, "event_performer_share_total": 0, "event_bank_share_total": 0, "tithe_profit_total": 0, "tithe_amount_total": 0, "tithe_none": 0, "cards_bought": 0, "card_spend": 0, "card_uses": 0}
@@ -2735,6 +2738,13 @@ func _cleanup_debug_dir() -> void:
 				deleted += 1
 	if _logger() != null:
 		_logger().debug("CLEANUP", "debug_dir deleted_count=%d dir=%s" % [deleted, dir_path])
+func _media_scan_file(path: String) -> void:
+	if OS.get_name() != "Android" or path == "":
+		return
+	var output: Array = []
+	var code := OS.execute("am", ["broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + path], output, true)
+	if _logger() != null:
+		_logger().info("DEBUG", "media_scan path=%s code=%d" % [path, code])
 func save_debug_dump_to_downloads(source: String = "hud_button") -> void:
 	_logger().info("INPUT", "dump_trigger source=%s" % source)
 	if not is_debug_user():
@@ -2747,6 +2757,7 @@ func save_debug_dump_to_downloads(source: String = "hud_button") -> void:
 	var downloads := _debug_download_dir()
 	var shot_path := downloads.path_join("bwm_shot_%s.png" % stamp)
 	var log_path := downloads.path_join("bwm_log_%s.log" % stamp)
+	var log_txt_path := downloads.path_join("bwm_log_%s.txt" % stamp)
 	var image := get_viewport().get_texture().get_image()
 	var shot_err := image.save_png(shot_path) if image != null else ERR_CANT_CREATE
 	var source_log := str(_logger().current_match_path())
@@ -2760,7 +2771,13 @@ func save_debug_dump_to_downloads(source: String = "hud_button") -> void:
 		if FileAccess.file_exists(log_path):
 			DirAccess.remove_absolute(log_path)
 		log_err = DirAccess.copy_absolute(source_log, log_path)
-	_logger().info("DEBUG", "dump_to_downloads shot=%s shot_err=%d log=%s log_err=%d source_log=%s" % [shot_path, shot_err, log_path, log_err, source_log])
+	var txt_err := ERR_FILE_NOT_FOUND
+	if log_err == OK and FileAccess.file_exists(log_path):
+		if FileAccess.file_exists(log_txt_path): DirAccess.remove_absolute(log_txt_path)
+		txt_err = DirAccess.copy_absolute(log_path, log_txt_path)
+	for fp in [shot_path, log_path, log_txt_path]:
+		if FileAccess.file_exists(fp): _media_scan_file(fp)
+	_logger().info("DEBUG", "dump_to_downloads shot=%s shot_err=%d log=%s log_txt=%s log_err=%d txt_err=%d source_log=%s" % [shot_path, shot_err, log_path, log_txt_path, log_err, txt_err, source_log])
 	_set_status(_tr("debug_dump_saved") if shot_err == OK and log_err == OK else _tr("debug_dump_failed"))
 
 func _refresh_developer_tools() -> void:
@@ -4791,6 +4808,7 @@ func _build_ui() -> void:
 	_build_turn_card_overlay()
 	_build_save_overlay()
 	_build_tooltip_overlay()
+	_build_trivia_overlay()
 	_energy_dim = ColorRect.new()
 	_energy_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_energy_dim.color = Color(0, 0, 0, 0)
@@ -6242,6 +6260,58 @@ func _overlay_vbox(overlay: Control) -> VBoxContainer:
 	margin.add_child(root)
 	return root
 
+
+func _build_trivia_overlay() -> void:
+	trivia_overlay = _build_overlay(Vector2(1040, 640), true)
+	trivia_overlay.name = "StandaloneTriviaOverlay"
+	var outer := _overlay_vbox(trivia_overlay)
+	_overlay_header(trivia_overlay, outer, _tr("trivia_mode"), 28, "chart")
+	trivia_body = _overlay_scroll(outer)
+	var exit_b := _make_button(_tr("trivia_exit"), 20, true, "back", _tr("tip_close"))
+	exit_b.pressed.connect(func(): trivia_overlay.visible = false; _logger().info("TRIVIA", "standalone_exit total=%d correct=%d elo=%d" % [int(trivia_session.total), int(trivia_session.correct), trivia.elo]))
+	outer.add_child(exit_b)
+
+func _open_trivia_mode() -> void:
+	_trivia_init(); _trivia_fetch_start()
+	trivia_session = {"total":0,"correct":0,"streak":0,"wisdom":0}
+	_logger().info("TRIVIA", "standalone_open user=%s elo=%d total_bank=%d" % [trivia.user_name, trivia.elo, trivia.all_questions().size()])
+	_raise_overlay(trivia_overlay); trivia_overlay.visible = true
+	_trivia_next_standalone()
+
+func _trivia_next_standalone() -> void:
+	for c in trivia_body.get_children(): c.queue_free()
+	trivia_current = trivia.next_question()
+	trivia_body.add_child(_make_label(_tr("trivia_session") % [int(trivia_session.total), int(trivia_session.correct), int(trivia_session.streak), trivia.elo, int(trivia_session.wisdom)], 18))
+	if trivia_current.is_empty():
+		trivia_body.add_child(_make_label(_tr("trivia_empty"), 20)); return
+	_logger().info("TRIVIA", "standalone_question id=%s difficulty=%s elo=%d %s" % [str(trivia_current.get("id","")), str(trivia_current.get("difficulty","")), trivia.elo, trivia.last_selection_log])
+	trivia_body.add_child(_make_label(str(trivia_current.get("question","")), 24))
+	var answers: Array = trivia_current.get("answers", []).duplicate()
+	var correct_text := str(answers[int(trivia_current.get("correct",0))]) if not answers.is_empty() else ""
+	answers.shuffle()
+	for ans in answers:
+		var b := _make_button(str(ans), 20, false)
+		b.custom_minimum_size = Vector2(0, 56)
+		var chosen := str(ans)
+		b.pressed.connect(func(): _trivia_answer_standalone(chosen, correct_text))
+		trivia_body.add_child(b)
+
+func _trivia_answer_standalone(chosen: String, correct_text: String) -> void:
+	var correct := chosen == correct_text
+	var gain := 2 if correct else 0
+	trivia_session.total = int(trivia_session.total) + 1
+	trivia_session.correct = int(trivia_session.correct) + (1 if correct else 0)
+	trivia_session.streak = int(trivia_session.streak) + 1 if correct else 0
+	trivia_session.wisdom = int(trivia_session.wisdom) + gain
+	trivia.record_answer(int(trivia_current.get("elo", trivia.elo)), correct, str(trivia_current.get("difficulty","")), str(trivia_current.get("category","general")), gain, str(trivia_current.get("id","")))
+	trivia_elo = trivia.elo
+	_logger().info("TRIVIA", "standalone_answer id=%s correct=%s elo=%d wisdom_gain=%d session=%d/%d streak=%d" % [str(trivia_current.get("id","")), str(correct), trivia.elo, gain, int(trivia_session.correct), int(trivia_session.total), int(trivia_session.streak)])
+	for c in trivia_body.get_children(): c.queue_free()
+	trivia_body.add_child(_make_label(_tr("trivia_correct") if correct else _tr("trivia_wrong") % correct_text, 22))
+	trivia_body.add_child(_make_label(_tr("trivia_session") % [int(trivia_session.total), int(trivia_session.correct), int(trivia_session.streak), trivia.elo, int(trivia_session.wisdom)], 18))
+	var next_b := _make_button(_tr("trivia_next"), 20, true, "play")
+	next_b.pressed.connect(_trivia_next_standalone)
+	trivia_body.add_child(next_b)
 
 func _build_character_overlay() -> void:
 	character_overlay = _build_overlay(Vector2(1040, 640), true)
